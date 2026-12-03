@@ -163,8 +163,12 @@ describe("aegis report <run>", () => {
     expect(await runReport(parseReportFlags(["demo", "--format", "sarif"]))).toBe(0);
     const sarif = JSON.parse(out.join(""));
     expect(sarif.version).toBe("2.1.0");
-    expect(sarif.runs[0].results).toHaveLength(2);
-    expect(sarif.runs[0].results[0].properties.cwe).toEqual(["CWE-798"]);
+    // One run per tool; results stay with the tool that reported them.
+    const results = sarif.runs.flatMap((r: { results: unknown[] }) => r.results);
+    expect(results).toHaveLength(2);
+    const th = sarif.runs.find((r: { tool: { driver: { name: string } } }) => r.tool.driver.name === "trufflehog");
+    expect(th.results[0].properties.cwe).toEqual(["CWE-798"]);
+    expect(th.results[0].properties.scanner).toBe("trufflehog");
 
     out.length = 0;
     expect(await runReport(parseReportFlags(["demo"]))).toBe(0);

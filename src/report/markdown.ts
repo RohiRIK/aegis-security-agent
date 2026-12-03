@@ -1,4 +1,5 @@
 import { SEVERITY_ORDER, severityRank, type NormalizedFinding } from "../core/findings.ts";
+import { contextNote } from "../core/path-context.ts";
 import { fixGuidance } from "./fix-guide.ts";
 import type { ScanReport } from "./types.ts";
 
@@ -57,7 +58,7 @@ export function renderReportMarkdown(report: ScanReport): string {
     );
     for (const f of sorted) {
       lines.push(
-        `| ${escapeMdCell(f.severity)} | ${escapeMdCell(f.ruleId)}<br>${escapeMdCell(f.message)} | ${escapeMdCell(location(f))} | ${escapeMdCell((f.tools ?? [f.scanner]).join(", "))} | ${escapeMdCell((f.cwe ?? []).join(", ") || "—")} | ${escapeMdCell(fixGuidance(f))} |`,
+        `| ${escapeMdCell(f.severity)}${contextNote(f) ? ` (${escapeMdCell(contextNote(f)!)})` : ""} | ${escapeMdCell(f.ruleId)}<br>${escapeMdCell(f.message)} | ${escapeMdCell(location(f))} | ${escapeMdCell((f.tools ?? [f.scanner]).join(", "))} | ${escapeMdCell((f.cwe ?? []).join(", ") || "—")} | ${escapeMdCell(fixGuidance(f))} |`,
       );
     }
   }
@@ -68,7 +69,7 @@ export function renderReportMarkdown(report: ScanReport): string {
   lines.push("| Tool | Version | Status | Duration | Notes |");
   lines.push("|---|---|---|---|---|");
   for (const s of report.scanners) {
-    const notes = [s.error, s.installHint ? `install: ${s.installHint}` : undefined, s.detail].filter(Boolean).join(" — ");
+    const notes = [s.error, s.warning, s.installHint ? `install: ${s.installHint}` : undefined, s.detail].filter(Boolean).join(" — ");
     lines.push(
       `| ${escapeMdCell(s.name)} | ${escapeMdCell(s.version)} | ${escapeMdCell(s.status)} | ${s.status === "skipped" ? "—" : duration(s.durationMs)} | ${escapeMdCell(notes || "—")} |`,
     );

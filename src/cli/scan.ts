@@ -3,14 +3,14 @@ import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
-import { runCommandCapture } from "../lib/base.ts";
 import { emptySelection, type ScannerSelection } from "../core/rules-config.ts";
 import { ALL_SCAN_TOOLS, EXTERNAL_TOOLS, scanDirectory } from "../core/orchestrator.ts";
 import { SCAN_ERROR_EXIT_CODE, USAGE_EXIT_CODE } from "../core/severity.ts";
+import { installScanSignalHandlers, interruptedExitCode, onScanInterrupt, runTrackedCommandCapture } from "../lib/scanner.ts";
 import { findingsToSarif } from "../sarif/builder.ts";
 import { renderReportHtml } from "../report/html.ts";
 import { renderReportMarkdown } from "../report/markdown.ts";
-import { buildReportDocument } from "../report/document.ts";
+import { buildReportDocument, buildSummary } from "../report/document.ts";
 import { writeReportCatalog } from "../report/catalog.ts";
 import type { ScanReport } from "../report/types.ts";
 
@@ -225,6 +225,8 @@ function printSummary(report: ScanReport, catalogPath: string | null): void {
   for (const s of report.scanners) {
     if (s.status === "timeout" || s.status === "error") {
       process.stderr.write(`[AEGIS]   ${s.name}: ${s.status}${s.error ? ` — ${s.error}` : ""}\n`);
+    } else if (s.warning) {
+      process.stderr.write(`[AEGIS]   ${s.name}: ${s.status}, warning — ${s.warning}\n`);
     } else if (s.status === "skipped" && s.installHint) {
       process.stderr.write(`[AEGIS]   ${s.name}: skipped (not installed) — ${s.installHint}\n`);
     }
@@ -239,6 +241,8 @@ type ResolvedTarget = {
   repoName?: string;
   tempCloneDir: string | null;
   error?: string;
+  /** Unregister the temp-clone signal cleanup; set when a clone dir still exists. */
+  unregisterCleanup?: () => void;
 };
 
 /** True for http(s)/ssh/git URLs, false for local filesystem paths.
@@ -299,6 +303,17 @@ export async function resolveScanTarget(flags: ScanFlags): Promise<ResolvedTarge
 
   const cloneRoot = await mkdtemp(join(tmpdir(), "aegis-clone-"));
   await chmod(cloneRoot, 0o700);
+  // Register before `git clone` so a SIGINT/SIGTERM during the clone still
+  // removes the temp dir. The handler calls process.exit, so the `finally`
+  // in runScan would not run.
+  const unregisterCleanup = onScanInterrupt(() =>
+    rm(cloneRoot, { recursive: true, force: true }).then(() => {}),
+  );
+  const fail = async (error: string): Promise<ResolvedTarget> => {
+    unregisterCleanup();
+    await rm(cloneRoot, { recursive: true, force: true }).catch(() => {});
+    return { dir: target, tempCloneDir: null, error };
+  };
 
   const repoName = repoNameFromUrl(target);
   const cloneArgs = ["git", "clone", "--depth", "1", "--quiet"];
@@ -307,39 +322,34 @@ export async function resolveScanTarget(flags: ScanFlags): Promise<ResolvedTarge
   }
   cloneArgs.push(target, cloneRoot);
 
-  const clone = await runCommandCapture(cloneArgs);
-  if (clone.exitCode !== 0) {
+  try {
+    const clone = await runTrackedCommandCapture(cloneArgs);
+    if (clone.exitCode !== 0) {
+      return fail(`git clone failed (exit ${clone.exitCode}): ${clone.stderr.trim() || "unknown error"}`);
+    }
+
+    // Size guard — post-clone disk usage, before scanning.
+    const sizeMb = await dirSizeMb(cloneRoot);
+    if (sizeMb > flags.maxRepoSizeMb) {
+      return fail(`Repo exceeds size guard: ${sizeMb}MB > ${flags.maxRepoSizeMb}MB (--max-repo-size-mb to raise)`);
+    }
+
+    const dir = await confineSubpath(cloneRoot, flags.subpath);
+    if (!dir) {
+      return fail(`--subpath escapes clone root: ${flags.subpath}`);
+    }
+
+    // Catalog identity: repo name (+ subpath slug when scoped).
+    const catalogName = flags.subpath
+      ? `${repoName}-${flags.subpath.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "")}`
+      : repoName;
+
+    return { dir, repoName: catalogName, tempCloneDir: cloneRoot, unregisterCleanup };
+  } catch (error) {
+    unregisterCleanup();
     await rm(cloneRoot, { recursive: true, force: true }).catch(() => {});
-    return {
-      dir: target,
-      tempCloneDir: null,
-      error: `git clone failed (exit ${clone.exitCode}): ${clone.stderr.trim() || "unknown error"}`,
-    };
+    throw error;
   }
-
-  // Size guard — post-clone disk usage, before scanning.
-  const sizeMb = await dirSizeMb(cloneRoot);
-  if (sizeMb > flags.maxRepoSizeMb) {
-    await rm(cloneRoot, { recursive: true, force: true }).catch(() => {});
-    return {
-      dir: target,
-      tempCloneDir: null,
-      error: `Repo exceeds size guard: ${sizeMb}MB > ${flags.maxRepoSizeMb}MB (--max-repo-size-mb to raise)`,
-    };
-  }
-
-  const dir = await confineSubpath(cloneRoot, flags.subpath);
-  if (!dir) {
-    await rm(cloneRoot, { recursive: true, force: true }).catch(() => {});
-    return { dir: cloneRoot, tempCloneDir: null, error: `--subpath escapes clone root: ${flags.subpath}` };
-  }
-
-  // Catalog identity: repo name (+ subpath slug when scoped).
-  const catalogName = flags.subpath
-    ? `${repoName}-${flags.subpath.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "")}`
-    : repoName;
-
-  return { dir, repoName: catalogName, tempCloneDir: cloneRoot };
 }
 
 /** Resolves subpath under root and rejects escapes (path traversal). Returns null on escape.
@@ -361,7 +371,7 @@ async function confineSubpath(root: string, subpath?: string): Promise<string | 
 
 /** Directory size in whole MB (du -sm), 0 on error. */
 async function dirSizeMb(dir: string): Promise<number> {
-  const res = await runCommandCapture(["du", "-sm", dir]);
+  const res = await runTrackedCommandCapture(["du", "-sm", dir]);
   if (res.exitCode !== 0) return 0;
   const mb = Number.parseInt(res.stdout.trim().split(/\s+/)[0] ?? "0", 10);
   return Number.isFinite(mb) ? mb : 0;
@@ -395,14 +405,18 @@ export async function runScan(flags: ScanFlags): Promise<number> {
     return USAGE_EXIT_CODE;
   }
 
+  // Ctrl-C / SIGTERM must not leave tool process groups (Semgrep workers) or a temp clone behind.
+  installScanSignalHandlers();
   let tempCloneDir: string | null = null;
+  let unregisterCleanup: (() => void) | undefined;
   try {
     const resolved = await resolveScanTarget(flags);
     if (resolved.error) {
       process.stderr.write(`[AEGIS] ${resolved.error}\n`);
-      return SCAN_ERROR_EXIT_CODE;
+      return interruptedExitCode() ?? SCAN_ERROR_EXIT_CODE;
     }
     tempCloneDir = resolved.tempCloneDir;
+    unregisterCleanup = resolved.unregisterCleanup;
     const dir = resolved.dir;
     if (!(await isDirectory(dir))) {
       process.stderr.write(`[AEGIS] Scan target is not a directory: ${dir}\n`);
@@ -432,20 +446,12 @@ export async function runScan(flags: ScanFlags): Promise<number> {
     const version = await getPackageVersion();
     report.toolVersion = version;
     const doc = buildReportDocument(report, version);
-    const sarif = findingsToSarif(report.findings, version);
+    const sarif = findingsToSarif(report.findings, version, {
+      tools: report.scanners,
+      ...(report.startedAt ? { startTimeUtc: report.startedAt } : {}),
+    });
     const html = renderReportHtml(report);
-    const summary = {
-      schema: doc.schema,
-      repo: report.repo,
-      target: report.target,
-      date: report.date,
-      commit: report.commit,
-      findings: report.counts,
-      total: report.findings.length,
-      rawFindingCount: doc.rawFindingCount,
-      degraded: report.degraded,
-      skipped: doc.skipped,
-    };
+    const summary = buildSummary(doc);
 
     let catalogPath: string | null = null;
     if (!flags.noCatalog) {
@@ -485,9 +491,14 @@ export async function runScan(flags: ScanFlags): Promise<number> {
     process.stderr.write(`[AEGIS] Scan error: ${error instanceof Error ? error.message : String(error)}\n`);
     return SCAN_ERROR_EXIT_CODE;
   } finally {
+    unregisterCleanup?.();
     if (tempCloneDir) {
       await rm(tempCloneDir, { recursive: true, force: true }).catch(() => {});
     }
+    // If a signal arrived (e.g. during `git clone`), don't let a "clone
+    // failed" return of 3 race the handler's process.exit(130/143).
+    const signalCode = interruptedExitCode();
+    if (signalCode !== undefined) return signalCode;
   }
 }
 

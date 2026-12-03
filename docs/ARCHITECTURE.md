@@ -48,6 +48,9 @@ Source, tests, `.github/`, and most of `docs/` are not published. There are no r
 - Detection: provisioned pin first, then `PATH` (`Bun.which`). Not installed → `skipped` with an install hint, not degraded.
 - Timeout → `timeout`; unexpected exit code → `error` with the exit code and stderr tail. Both are **degraded** (named in `report.json`, `summary.json`, the HTML banner and the stderr summary) and contribute no findings. The process still exits 0, or 3 with `--strict-tools`.
 - TruffleHog always gets `--no-update`, and `--no-verification` unless `--verify-secrets`.
+- A tool that ran but reported its own problems (Semgrep's `errors[]`, e.g. files it could only partly parse) stays `ok` with a `warning`, shown in every report and in `summary.json`.
+- SIGINT / SIGTERM to `aegis scan` stops every running tracked process group (tools, `git clone`, `--version` probes; SIGTERM, SIGKILL after 2 s; a second signal kills at once), removes a temp clone (cleanup is registered as soon as the directory is created), and exits 130 / 143. Tools and the clone run in their own process group, so without this an interrupted scan left Semgrep's workers, a temp clone, or a git process running.
+- Findings on test / fixture / QA / example paths are kept, marked `context`, and capped at `low` (`src/core/path-context.ts`).
 - Findings are made root-relative, filtered by `exclude_paths` (from a trusted local `aegis-rules.json`; a cloned remote's file is ignored), then de-duplicated across tools (`src/core/dedupe.ts`, rules in [SCHEMA.md](SCHEMA.md#de-duplication)).
 - Exit 0 if the scan ran; 2 on a usage error; 3 if it could not run (bad target, refused git URL, clone failure, size guard, unexpected throw) or, with `--strict-tools`, a tool failed.
 
@@ -59,8 +62,8 @@ Git URL handling, symlink canonicalization, temp-clone cleanup and cache rules a
 
 - `report.json` — canonical `aegis/v2` document ([SCHEMA.md](SCHEMA.md)); `aegis report <run>` re-renders from it
 - `report.html` — self-contained HTML (severity heatmap, per-scanner cards, fix-guide column, CWE and contributing tools per finding, dark mode)
-- `report.sarif` — SARIF 2.1.0 from `findingsToSarif`
-- `summary.json` — `{ schema, repo, target, date, commit, findings: <severity counts>, total, rawFindingCount, degraded, skipped }`
+- `report.sarif` — SARIF 2.1.0 from `findingsToSarif`, one run per tool (see [SCHEMA.md](SCHEMA.md#sarif))
+- `summary.json` — severity counts, totals, per-tool counts (`byTool`), each tool's status, and the `degraded`, `skipped`, `disabled` and `warnings` tool lists (see [SCHEMA.md](SCHEMA.md#summaryjson))
 
 The `<YYYY-MM-DD>` and `<HHMMSS>` segments come from `Date.toISOString()` and are **UTC**. Intermediate catalog directories are `0700`; files are `0600`, so repo identity in the path is not world-listable. `resolveCatalogRun()` maps `latest`, `<repo>`, `<repo>/<date>[/<runId>]` or a path back to a run directory.
 

@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { basename } from "node:path";
 
 import { runCommandCapture } from "../lib/base.ts";
@@ -21,6 +22,7 @@ import {
   njsscanToNormalized,
 } from "./external-scanners.ts";
 import type { NormalizedFinding } from "./findings.ts";
+import { applyPathContext } from "./path-context.ts";
 import { BUILTIN_SCANNERS, rulesForScanner, type BuiltinScannerName } from "./patterns.ts";
 import {
   defaultRulesConfig,
@@ -33,7 +35,7 @@ import {
   type RulesConfig,
   type ScannerSelection,
 } from "./rules-config.ts";
-import { parseSemgrepFindings, semgrepToNormalized, trivyToNormalized, trufflehogToNormalized } from "./security.ts";
+import { parseSemgrepFindings, semgrepToNormalized, semgrepWarnings, trivyToNormalized, trufflehogToNormalized } from "./security.ts";
 import { tallySeverities } from "./severity.ts";
 import type { ScanReport, ScannerRun } from "../report/types.ts";
 
@@ -142,6 +144,8 @@ type ExternalSpec = {
   detail: string;
   run: (dir: string, timeoutMs: number | undefined) => Promise<ScannerResult>;
   parse: (stdout: string, dir: string) => NormalizedFinding[];
+  /** The tool's own warnings about the run (coverage gaps), shown with its status. */
+  warnings?: (stdout: string, dir: string) => string | undefined;
 };
 
 function externalSpecs(opts: { verifySecrets: boolean }): ExternalSpec[] {
@@ -151,6 +155,7 @@ function externalSpecs(opts: { verifySecrets: boolean }): ExternalSpec[] {
       detail: `rule packs: ${SEMGREP_CONFIGS.join(", ")} (fetched from the registry at run time) — ERROR-severity results only`,
       run: (dir, timeoutMs) => wrapSemgrep(dir, { timeoutMs }),
       parse: (stdout, dir) => semgrepToNormalized(parseSemgrepFindings(stdout), dir, dir),
+      warnings: (stdout, dir) => semgrepWarnings(stdout, dir),
     },
     {
       tool: "trivy",
@@ -204,6 +209,7 @@ async function runExternal(
   const { status, error } = classifyResult(tool, result);
   const failed = status === "error" || status === "timeout";
   const findings = failed ? [] : spec.parse(result.stdout, dir);
+  const warning = failed ? undefined : spec.warnings?.(result.stdout, dir);
   return {
     run: {
       name: tool,
@@ -212,6 +218,7 @@ async function runExternal(
       durationMs: result.durationMs,
       detail: spec.detail,
       ...(error ? { error } : {}),
+      ...(warning ? { warning } : {}),
     },
     findings,
     degraded: failed,
@@ -315,11 +322,14 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
   // already skipped these files; the external scanners did not, and dropping
   // their findings here is what makes the setting mean the same thing for all.
   const isExcluded = createPathExcluder(dir, config.exclude_paths);
+  // Tools may echo either the path they were given or its realpath (macOS
+  // /tmp → /private/tmp); both must come out repo-relative.
+  const realDir = await realpath(dir).catch(() => dir);
   const outcomes: ScannerOutcome[] = [...externals, ...builtinResult.outcomes].map((o) => ({
     ...o,
     findings: o.findings
       .filter((f) => !isExcluded(f.location?.file))
-      .map((f) => relativizeFinding(f, dir)),
+      .map((f) => applyPathContext(relativizeFinding(f, dir, realDir))),
   }));
 
   const raw = outcomes.flatMap((o) => o.findings);

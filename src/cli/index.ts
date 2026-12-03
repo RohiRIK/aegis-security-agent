@@ -42,7 +42,7 @@ const SCAN_HELP_TEXT = [
   `    ${c.cyan("--help, -h")}                   ${c.dim("Show this help")}`,
   "",
   `  ${c.bold("Names")} ${c.dim("semgrep, trivy, trufflehog, gitleaks, njsscan, custom-patterns, gitleaks-replacement, path-traversal, hardcoded-ip, weak-crypto")}`,
-  `  ${c.bold("Exit")}  ${c.dim("0 scan ran (whatever it found) · 2 usage error · 3 could not run, or a tool failed with --strict-tools")}`,
+  `  ${c.bold("Exit")}  ${c.dim("0 scan ran (whatever it found) · 2 usage error · 3 could not run, or a tool failed with --strict-tools · 130/143 interrupted")}`,
 ].join("\n");
 
 async function main(): Promise<number> {

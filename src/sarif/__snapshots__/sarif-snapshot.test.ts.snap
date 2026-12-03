@@ -16,6 +16,7 @@ exports[`SARIF golden output mixed Semgrep + Trivy findings 1`] = `
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "src/auth.ts",
+                  "uriBaseId": "%SRCROOT%",
                 },
                 "region": {
                   "startLine": 42,
@@ -36,6 +37,9 @@ exports[`SARIF golden output mixed Semgrep + Trivy findings 1`] = `
             "owasp": [
               "A07:2021 - Identification and Authentication Failures",
             ],
+            "scanner": "semgrep",
+            "security-severity": "8.0",
+            "severity": "high",
             "tools": [
               "semgrep",
               "trufflehog",
@@ -53,6 +57,7 @@ exports[`SARIF golden output mixed Semgrep + Trivy findings 1`] = `
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "src/auth.ts",
+                  "uriBaseId": "%SRCROOT%",
                 },
                 "region": {
                   "endLine": 90,
@@ -71,12 +76,62 @@ exports[`SARIF golden output mixed Semgrep + Trivy findings 1`] = `
             "cwe": [
               "CWE-89",
             ],
+            "scanner": "semgrep",
+            "security-severity": "8.0",
+            "severity": "high",
             "tools": [
               "semgrep",
             ],
           },
           "ruleId": "semgrep/sql-injection",
         },
+      ],
+      "tool": {
+        "driver": {
+          "informationUri": "https://semgrep.dev",
+          "name": "semgrep",
+          "properties": {
+            "orchestrator": "aegis-security-agent",
+            "orchestratorVersion": "0.3.0",
+          },
+          "rules": [
+            {
+              "defaultConfiguration": {
+                "level": "error",
+              },
+              "id": "semgrep/jwt-hardcoded-secret",
+              "properties": {
+                "security-severity": "8.0",
+                "tags": [
+                  "CWE-798",
+                ],
+              },
+              "shortDescription": {
+                "text": "Hardcoded JWT secret",
+              },
+            },
+            {
+              "defaultConfiguration": {
+                "level": "error",
+              },
+              "id": "semgrep/sql-injection",
+              "properties": {
+                "security-severity": "8.0",
+                "tags": [
+                  "CWE-89",
+                ],
+              },
+              "shortDescription": {
+                "text": "SQL injection via string concat",
+              },
+            },
+          ],
+          "version": "unknown",
+        },
+      },
+    },
+    {
+      "results": [
         {
           "fingerprints": {
             "aegis/v2": "ghi789jkl012",
@@ -87,6 +142,7 @@ exports[`SARIF golden output mixed Semgrep + Trivy findings 1`] = `
               "physicalLocation": {
                 "artifactLocation": {
                   "uri": "package-lock.json",
+                  "uriBaseId": "%SRCROOT%",
                 },
               },
             },
@@ -102,6 +158,9 @@ exports[`SARIF golden output mixed Semgrep + Trivy findings 1`] = `
               "CWE-77",
             ],
             "package": "lodash",
+            "scanner": "trivy",
+            "security-severity": "9.5",
+            "severity": "critical",
             "tools": [
               "trivy",
             ],
@@ -111,43 +170,20 @@ exports[`SARIF golden output mixed Semgrep + Trivy findings 1`] = `
       ],
       "tool": {
         "driver": {
-          "informationUri": "https://github.com/RohiRIK/aegis-security-agent",
-          "name": "aegis-security-agent",
+          "informationUri": "https://trivy.dev",
+          "name": "trivy",
+          "properties": {
+            "orchestrator": "aegis-security-agent",
+            "orchestratorVersion": "0.3.0",
+          },
           "rules": [
-            {
-              "defaultConfiguration": {
-                "level": "error",
-              },
-              "id": "semgrep/jwt-hardcoded-secret",
-              "properties": {
-                "tags": [
-                  "CWE-798",
-                ],
-              },
-              "shortDescription": {
-                "text": "Hardcoded JWT secret",
-              },
-            },
-            {
-              "defaultConfiguration": {
-                "level": "error",
-              },
-              "id": "semgrep/sql-injection",
-              "properties": {
-                "tags": [
-                  "CWE-89",
-                ],
-              },
-              "shortDescription": {
-                "text": "SQL injection via string concat",
-              },
-            },
             {
               "defaultConfiguration": {
                 "level": "error",
               },
               "id": "CVE-2021-23337",
               "properties": {
+                "security-severity": "9.5",
                 "tags": [
                   "CWE-77",
                 ],
@@ -157,7 +193,7 @@ exports[`SARIF golden output mixed Semgrep + Trivy findings 1`] = `
               },
             },
           ],
-          "semanticVersion": "0.3.0",
+          "version": "unknown",
         },
       },
     },
@@ -176,8 +212,13 @@ exports[`SARIF golden output no findings — valid SARIF with no results 1`] = `
         "driver": {
           "informationUri": "https://github.com/RohiRIK/aegis-security-agent",
           "name": "aegis-security-agent",
+          "properties": {
+            "orchestrator": "aegis-security-agent",
+            "orchestratorVersion": "0.3.0",
+          },
           "rules": [],
           "semanticVersion": "0.3.0",
+          "version": "0.3.0",
         },
       },
     },

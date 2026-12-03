@@ -59,6 +59,41 @@ export function parseSemgrepFindings(stdout: string): SemgrepFinding[] {
     }));
 }
 
+type SemgrepError = { type?: unknown; level?: unknown; path?: unknown };
+
+/**
+ * Summarises Semgrep's own `errors` array — files it could only partly parse,
+ * rules that failed — so a clean result is not mistaken for full coverage.
+ * Returns undefined when Semgrep reported none. Paths are made relative to
+ * `root`. Semgrep error text never carries a matched value.
+ */
+export function semgrepWarnings(stdout: string, root?: string): string | undefined {
+  let parsed: { errors?: unknown };
+  try {
+    parsed = JSON.parse(stdout) as { errors?: unknown };
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(parsed?.errors) || parsed.errors.length === 0) return undefined;
+  const byType = new Map<string, string[]>();
+  for (const raw of parsed.errors as SemgrepError[]) {
+    if (!raw || typeof raw !== "object") continue;
+    const type = Array.isArray(raw.type) ? String(raw.type[0]) : typeof raw.type === "string" ? raw.type : "error";
+    const files = byType.get(type) ?? [];
+    if (typeof raw.path === "string") {
+      const rel = root ? toRelativePath(raw.path, root) : raw.path;
+      if (!files.includes(rel)) files.push(rel);
+    }
+    byType.set(type, files);
+  }
+  const parts = [...byType.entries()].map(([type, files]) => {
+    const shown = files.slice(0, 3).join(", ");
+    const more = files.length > 3 ? ` +${files.length - 3} more` : "";
+    return files.length > 0 ? `${type} in ${files.length} file(s): ${shown}${more}` : type;
+  });
+  return `semgrep reported ${parsed.errors.length} error(s) — ${parts.join("; ")}`;
+}
+
 function toStringList(value: unknown): string[] {
   if (typeof value === "string") return value.trim() ? [value.trim()] : [];
   if (!Array.isArray(value)) return [];
@@ -178,6 +213,9 @@ export function trivyToNormalized(stdout: string, packageName: string): Normaliz
         message: vuln.Title || `${ruleId} in ${pkg}`,
         severity: mapTrivySeverity(vuln.Severity ?? "UNKNOWN"),
         package: `${pkg}${version}`,
+        ...(pkg ? { packageName: pkg } : {}),
+        ...(vuln.InstalledVersion ? { installedVersion: vuln.InstalledVersion } : {}),
+        ...(vuln.FixedVersion ? { fixedVersion: vuln.FixedVersion } : {}),
         ...(target ? { location: { file: target } } : {}),
         fingerprint: computeFingerprint(["trivy", ruleId, pkg, vuln.InstalledVersion ?? "", target ?? ""]),
         ...(vuln.FixedVersion ? { fix: `Upgrade ${pkg} to ${vuln.FixedVersion} or later.` } : {}),

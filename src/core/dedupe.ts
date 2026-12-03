@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { isAbsolute, relative, sep } from "node:path";
+import { isAbsolute, posix as posixPath, relative, sep } from "node:path";
 
 import { severityRank, type AegisFinding, type NormalizedFinding } from "./findings.ts";
 
@@ -7,23 +7,46 @@ import { severityRank, type AegisFinding, type NormalizedFinding } from "./findi
 export const DEDUPE_LINE_WINDOW = 2;
 
 /**
- * Rewrites a file path to be relative to the scan root (POSIX separators).
- * Scanners disagree: Semgrep, TruffleHog, Gitleaks and njsscan echo the
- * absolute target, Trivy and the built-ins report root-relative paths. Paths
- * outside the root are left as they are. Parsers call this *before*
- * fingerprinting, so a fingerprint never depends on where the tree is checked out.
+ * Rewrites a file path to be relative to the scan root, with POSIX separators
+ * and no `./` or `a/../` segments. Scanners disagree: Semgrep, TruffleHog,
+ * Gitleaks and njsscan echo the absolute target, Trivy and the built-ins report
+ * root-relative paths, and on some systems a tool reports the root's realpath
+ * (`/private/tmp/...` for `/tmp/...`) — pass it as `realRoot`. The scan root
+ * itself is `.`. A path outside the root is left absolute (intentionally),
+ * so it is never mistaken for a repo file — including a relative path that
+ * would normalise to `../…`, which is rewritten as an absolute path. A
+ * `..hidden` directory name is not treated as an escape. Parsers call this
+ * *before* fingerprinting, so a fingerprint never depends on where the tree
+ * is checked out.
  */
-export function toRelativePath(file: string, root: string): string {
-  let rel = isAbsolute(file) ? relative(root, file) : file;
-  if (rel.startsWith("..") || isAbsolute(rel)) rel = file;
-  return rel.split(sep).join("/").replace(/^\.\//, "");
+export function toRelativePath(file: string, root: string, realRoot?: string): string {
+  if (isAbsolute(file)) {
+    for (const base of realRoot && realRoot !== root ? [root, realRoot] : [root]) {
+      const rel = relative(base, file);
+      if (rel === "") return ".";
+      const escapes = rel === ".." || rel.startsWith(".." + sep);
+      if (!escapes && !isAbsolute(rel)) return rel.split(sep).join("/");
+    }
+    // Out-of-tree absolute paths stay absolute so they are never mistaken
+    // for a file inside the repo.
+    return file;
+  }
+  const posix = file.split(sep).join("/");
+  const normalized = posixPath.normalize(posix).replace(/^(?:\.\/)+/, "");
+  if (normalized === "." || normalized === "") return ".";
+  // A relative path that walks out of the root must not be emitted as
+  // `../etc/passwd`. Resolve it against the root and leave it absolute.
+  if (normalized === ".." || normalized.startsWith("../")) {
+    return posixPath.resolve(root.split(sep).join("/"), normalized);
+  }
+  return normalized;
 }
 
 /** Applies {@link toRelativePath} to a finding's location (a no-op when already relative). */
-export function relativizeFinding(finding: NormalizedFinding, root: string): NormalizedFinding {
+export function relativizeFinding(finding: NormalizedFinding, root: string, realRoot?: string): NormalizedFinding {
   const file = finding.location?.file;
   if (!file) return finding;
-  const rel = toRelativePath(file, root);
+  const rel = toRelativePath(file, root, realRoot);
   if (rel === file) return finding;
   return { ...finding, location: { ...finding.location!, file: rel } };
 }
@@ -160,6 +183,11 @@ export function toAegisFinding(f: NormalizedFinding): AegisFinding {
     fingerprint: f.fingerprint ?? fallbackFingerprint(f),
     tools: f.tools && f.tools.length > 0 ? f.tools : [f.scanner],
     ...(f.package ? { package: f.package } : {}),
+    ...(f.packageName ? { packageName: f.packageName } : {}),
+    ...(f.installedVersion ? { installedVersion: f.installedVersion } : {}),
+    ...(f.fixedVersion ? { fixedVersion: f.fixedVersion } : {}),
+    ...(f.context ? { context: f.context } : {}),
+    ...(f.originalSeverity ? { originalSeverity: f.originalSeverity } : {}),
   };
 }
 
@@ -172,6 +200,11 @@ export function fromAegisFinding(a: AegisFinding): NormalizedFinding {
     severity: a.severity,
     ...(a.file ? { location: { file: a.file, ...(a.line != null ? { startLine: a.line } : {}) } } : {}),
     ...(a.package ? { package: a.package } : {}),
+    ...(a.packageName ? { packageName: a.packageName } : {}),
+    ...(a.installedVersion ? { installedVersion: a.installedVersion } : {}),
+    ...(a.fixedVersion ? { fixedVersion: a.fixedVersion } : {}),
+    ...(a.context ? { context: a.context } : {}),
+    ...(a.originalSeverity ? { originalSeverity: a.originalSeverity } : {}),
     fingerprint: a.fingerprint,
     ...(a.fix ? { fix: a.fix } : {}),
     ...(a.cwe.length > 0 ? { cwe: a.cwe } : {}),

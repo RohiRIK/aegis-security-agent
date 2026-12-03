@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { dedupeFindings, fromAegisFinding, isSameFinding, relativizeFinding, toAegisFinding } from "./dedupe.ts";
+import { dedupeFindings, fromAegisFinding, isSameFinding, relativizeFinding, toAegisFinding, toRelativePath } from "./dedupe.ts";
 import type { NormalizedFinding } from "./findings.ts";
 
 function f(partial: Partial<NormalizedFinding> & Pick<NormalizedFinding, "scanner" | "ruleId">): NormalizedFinding {
@@ -159,5 +159,77 @@ describe("aegis/v2 conversion", () => {
 
   test("fills a fingerprint when the scanner gave none", () => {
     expect(toAegisFinding(f({ scanner: "semgrep", ruleId: "x" })).fingerprint).toMatch(/^[0-9a-f]{12}$/);
+  });
+});
+
+describe("toRelativePath / relativizeFinding — consistent repo-relative paths", () => {
+  test.each([
+    ["/repo/src/a.ts", "src/a.ts"],
+    ["./src/a.ts", "src/a.ts"],
+    ["src/./lib/../a.ts", "src/a.ts"],
+    ["src/a.ts", "src/a.ts"],
+    ["/elsewhere/a.ts", "/elsewhere/a.ts"],
+    ["/repository/a.ts", "/repository/a.ts"],
+    ["/repo", "."],
+    ["/repo/", "."],
+    ["/repo/..hidden/a.ts", "..hidden/a.ts"],
+    ["src/../../etc/passwd", "/etc/passwd"],
+    ["../etc/passwd", "/etc/passwd"],
+  ])("%s → %s", (input, expected) => {
+    expect(toRelativePath(input, "/repo")).toBe(expected);
+  });
+
+  test("the scan root itself is '.', not the absolute path", () => {
+    expect(toRelativePath("/repo", "/repo")).toBe(".");
+    expect(toRelativePath("/tmp/scan", "/tmp/scan")).toBe(".");
+  });
+
+  test("a '..hidden' directory name is not treated as an escape", () => {
+    expect(toRelativePath("/repo/..hidden/key.pem", "/repo")).toBe("..hidden/key.pem");
+    expect(toRelativePath("..hidden/key.pem", "/repo")).toBe("..hidden/key.pem");
+  });
+
+  test("a relative path that would walk out of the root is emitted as an absolute path, never as '../…'", () => {
+    expect(toRelativePath("src/../../etc/passwd", "/repo")).toBe("/etc/passwd");
+    expect(toRelativePath("../etc/passwd", "/repo")).not.toMatch(/^\.\./);
+    expect(toRelativePath("/etc/passwd", "/repo")).toBe("/etc/passwd");
+  });
+
+  test("a tool that echoes the root's realpath still gets a repo-relative path", () => {
+    expect(toRelativePath("/private/tmp/scan/src/a.ts", "/tmp/scan", "/private/tmp/scan")).toBe("src/a.ts");
+    const out = relativizeFinding(
+      f({ scanner: "trufflehog", ruleId: "r", location: { file: "/private/tmp/scan/k.pem", startLine: 1 } }),
+      "/tmp/scan",
+      "/private/tmp/scan",
+    );
+    expect(out.location?.file).toBe("k.pem");
+  });
+});
+
+describe("toAegisFinding / fromAegisFinding — new fields round-trip", () => {
+  test("package versions and path context survive report.json", () => {
+    const original = f({
+      scanner: "trivy",
+      ruleId: "CVE-1",
+      severity: "low",
+      location: { file: "tests/fixtures/bun.lock" },
+      package: "lodash@4.17.20",
+      packageName: "lodash",
+      installedVersion: "4.17.20",
+      fixedVersion: "4.17.21",
+      context: "test",
+      originalSeverity: "critical",
+      fingerprint: "abc",
+      tools: ["trivy"],
+    });
+    const back = fromAegisFinding(toAegisFinding(original));
+    expect(back).toMatchObject({
+      packageName: "lodash",
+      installedVersion: "4.17.20",
+      fixedVersion: "4.17.21",
+      context: "test",
+      originalSeverity: "critical",
+      severity: "low",
+    });
   });
 });

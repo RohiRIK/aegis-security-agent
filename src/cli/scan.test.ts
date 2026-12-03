@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { chmod, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
   isGitUrl,
@@ -260,4 +260,101 @@ describe("review hardening", () => {
   test("no warning when at least one external tool ran", () => {
     expect(noExternalScannerWarning(reportWith({ semgrep: "ok", trivy: "skipped-missing" }))).toBeNull();
   });
+});
+
+describe("SIGINT/SIGTERM during git clone", () => {
+  async function processExists(pid: number): Promise<boolean> {
+    const proc = Bun.spawn(["kill", "-0", String(pid)], { stdout: "ignore", stderr: "ignore" });
+    return (await proc.exited) === 0;
+  }
+
+  test("SIGTERM during clone leaves no aegis-clone-* dir and no git process", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "aegis-clone-sig-"));
+    const isolatedTmp = join(tempDir, "tmp");
+    const binDir = join(tempDir, "bin");
+    const pidFile = join(tempDir, "git.pid");
+    const childPidFile = join(tempDir, "git-child.pid");
+    await mkdir(isolatedTmp, { recursive: true });
+    await mkdir(binDir, { recursive: true });
+    const gitBin = join(binDir, "git");
+    await Bun.write(
+      gitBin,
+      `#!/usr/bin/env bash
+if [[ "\${1-}" == "clone" ]]; then
+  dest="\${!#}"
+  mkdir -p "$dest"
+  echo $$ > ${JSON.stringify(pidFile)}
+  sleep 60 &
+  echo $! > ${JSON.stringify(childPidFile)}
+  wait
+  exit 1
+fi
+exit 1
+`,
+    );
+    await chmod(gitBin, 0o755);
+
+    const script = join(tempDir, "parent.ts");
+    await Bun.write(
+      script,
+      `import { installScanSignalHandlers } from ${JSON.stringify(join(import.meta.dir, "../lib/scanner.ts"))};
+import { resolveScanTarget } from ${JSON.stringify(join(import.meta.dir, "scan.ts"))};
+installScanSignalHandlers();
+await resolveScanTarget({
+  target: "https://example.com/slow-clone.git",
+  noCatalog: true,
+  json: false,
+  allowUntrusted: true,
+  maxRepoSizeMb: 2048,
+});
+`,
+    );
+
+    const parent = Bun.spawn([process.execPath, script], {
+      stdout: "ignore",
+      stderr: "pipe",
+      env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}`, TMPDIR: isolatedTmp },
+    });
+    try {
+      let gitPid = NaN;
+      let childPid = NaN;
+      const ready = Date.now() + 10_000;
+      while (Date.now() < ready) {
+        const gitText = await readFile(pidFile, "utf8").catch(() => "");
+        const childText = await readFile(childPidFile, "utf8").catch(() => "");
+        gitPid = Number(gitText.trim());
+        childPid = Number(childText.trim());
+        if (gitText.trim() && childText.trim() && Number.isFinite(gitPid) && Number.isFinite(childPid)) break;
+        await Bun.sleep(25);
+      }
+      expect(Number.isFinite(gitPid)).toBe(true);
+      expect(await processExists(gitPid)).toBe(true);
+
+      const midClones = (await readdir(isolatedTmp)).filter((n) => n.startsWith("aegis-clone-"));
+      expect(midClones.length).toBeGreaterThan(0);
+
+      parent.kill("SIGTERM");
+      const code = await parent.exited;
+      expect(code).toBe(143);
+
+      const deadline = Date.now() + 3_000;
+      let gitAlive = true;
+      let childAlive = true;
+      let leftover: string[] = midClones;
+      while (Date.now() < deadline) {
+        gitAlive = await processExists(gitPid);
+        childAlive = await processExists(childPid);
+        leftover = (await readdir(isolatedTmp)).filter((n) => n.startsWith("aegis-clone-"));
+        if (!gitAlive && !childAlive && leftover.length === 0) break;
+        await Bun.sleep(25);
+      }
+      expect(gitAlive).toBe(false);
+      expect(childAlive).toBe(false);
+      expect(leftover).toEqual([]);
+      expect(await new Response(parent.stderr).text()).toContain("SIGTERM");
+    } finally {
+      parent.kill("SIGKILL");
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  }, 20_000);
 });

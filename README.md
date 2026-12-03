@@ -93,8 +93,8 @@ A successful run writes, unless you pass `--no-catalog`:
 ~/.aegis/<repo>/<YYYY-MM-DD>/<HHMMSS>/
   report.json      # canonical aegis/v2 report (see docs/SCHEMA.md)
   report.html      # self-contained HTML (heatmap, scanner cards, fix guidance, dark mode)
-  report.sarif     # SARIF 2.1.0
-  summary.json     # repo, commit, severity counts, totals, degraded and skipped tools
+  report.sarif     # SARIF 2.1.0, one run per tool
+  summary.json     # repo, commit, severity counts, totals, per-tool counts and status, degraded/skipped/disabled tools
 ```
 
 The `<YYYY-MM-DD>` and `<HHMMSS>` path segments are **UTC** (`Date.toISOString()`), not the local timezone. Override the catalog root with `AEGIS_HOME`. Directories are `0700` and files `0600`. `--out <file>` also writes a report where you choose (format from the extension: `.html`, `.md`, `.sarif`, `.json`). `--json` prints the `aegis/v2` report on stdout.
@@ -116,7 +116,7 @@ bun src/cli/index.ts scan ~/projects/my-app
 bun src/cli/index.ts scan https://github.com/example/repo.git --allow-untrusted
 ```
 
-**Exit codes:** `0` = the scan ran (whatever it found); `2` = usage error (unknown command or flag, bad flag value, unknown scanner name); `3` = it could not run (bad target, clone failure, runtime error), or, only with `--strict-tools`, a tool timed out or crashed. Aegis does not gate on findings. To fail a pipeline on severity, read `summary.json`, `report.json` or the SARIF yourself.
+**Exit codes:** `0` = the scan ran (whatever it found); `2` = usage error (unknown command or flag, bad flag value, unknown scanner name); `3` = it could not run (bad target, clone failure, runtime error), or, only with `--strict-tools`, a tool timed out or crashed; `130` / `143` = interrupted by SIGINT / SIGTERM (running tools, an in-flight `git clone` and `--version` probes are stopped first, and a temp clone is removed). Aegis does not gate on findings. To fail a pipeline on severity, read `summary.json`, `report.json` or the SARIF yourself.
 
 Full command reference: [`docs/CLI.md`](docs/CLI.md). Report schema: [`docs/SCHEMA.md`](docs/SCHEMA.md). Tool licences, network behaviour and install details: [`docs/TOOLS.md`](docs/TOOLS.md).
 

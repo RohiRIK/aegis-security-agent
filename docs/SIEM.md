@@ -5,8 +5,8 @@ Every catalogued scan has machine-readable files next to the HTML report (paths 
 | Artifact | Path | Use |
 |----------|------|-----|
 | `report.json` | `$AEGIS_HOME/<repo>/<YYYY-MM-DD>/<HHMMSS>/report.json` | Canonical `aegis/v2` report: every finding (de-duplicated, with CWE ids and contributing tools) plus per-tool status. See [SCHEMA.md](SCHEMA.md) |
-| SARIF 2.1.0 | same directory, `report.sarif` | Code-scanning / SIEM tools that already speak SARIF |
-| `summary.json` | same directory | Repo, commit, severity counts, totals, degraded and skipped tools. No `verdict` field |
+| SARIF 2.1.0 | same directory, `report.sarif` | Code-scanning / SIEM tools that already speak SARIF. One run per tool; Aegis severity in `properties.severity` and `security-severity` |
+| `summary.json` | same directory | Repo, commit, severity counts, totals, per-tool counts (`byTool`) and status, degraded / skipped / disabled tools. No `verdict` field |
 | `--json` | stdout from `aegis scan --json` | The same `aegis/v2` document as `report.json` |
 
 Override the catalog root with `AEGIS_HOME` (default `~/.aegis`). `aegis report <run> --format json|sarif` prints either file again for any catalogued run (see [CLI.md](CLI.md#aegis-report---help)).

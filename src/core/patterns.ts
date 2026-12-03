@@ -1,4 +1,5 @@
 import type { Severity, InternalScannerName } from "./findings.ts";
+import { EXAMPLE_PATH, TEST_PATH } from "./path-context.ts";
 
 /**
  * Built-in regex scanners. Each family is surfaced as its own scanner in the
@@ -86,22 +87,20 @@ export type PatternRule = {
 };
 
 /**
- * Paths whose contents are deliberately unrealistic: test fixtures, examples and
- * generated snapshots. Rules prone to firing on illustrative code opt out of
- * these via `pathExcludes`.
+ * Test, fixture, QA and example paths (see `core/path-context.ts`). Built-in
+ * rules no longer *drop* matches on these paths: every tool's finding there is
+ * kept, marked `context: test|example`, and capped at `low` by the
+ * orchestrator. Exported for callers that need the combined shape.
  */
-export const TEST_OR_EXAMPLE_PATH =
-  /(?:^|\/)(?:tests?|__tests__|__mocks__|__fixtures__|fixtures?|examples?|samples?|spec|specs|e2e|testdata|mocks?)(?:\/|$)|\.(?:test|spec|snap|stories)\.[a-z]+$|(?:^|\/)conftest\.py$|_test\.[a-z]+$/i;
+export const TEST_OR_EXAMPLE_PATH = new RegExp(`${TEST_PATH.source}|${EXAMPLE_PATH.source}`, "i");
 
 /**
- * `TEST_OR_EXAMPLE_PATH` plus the places a security *marker* is narrative rather
- * than actionable: release notes, contributor/security docs, and build output.
- * Composed from the source above so the two never drift apart.
+ * Places a security *marker* is narrative rather than actionable: release
+ * notes, contributor/security docs, and build output. Matches here are dropped
+ * by the rules that opt in (test and example paths are marked, not dropped).
  */
-export const DOC_OR_GENERATED_PATH = new RegExp(
-  `${TEST_OR_EXAMPLE_PATH.source}|(?:^|/)(?:CHANGELOG|CONTRIBUTING|SECURITY|HISTORY|RELEASE[-_]?NOTES)[^/]*$|(?:^|/)(?:generated|out|dist)/`,
-  "i",
-);
+export const DOC_OR_GENERATED_PATH =
+  /(?:^|\/)(?:CHANGELOG|CONTRIBUTING|SECURITY|HISTORY|RELEASE[-_]?NOTES)[^/]*$|(?:^|\/)(?:generated|out|dist)\//i;
 
 /** True when a rule should run against a file of this language. */
 export function ruleAppliesTo(rule: PatternRule, language: Language): boolean {
@@ -136,6 +135,68 @@ const PLACEHOLDER_RE =
 
 export function looksLikePlaceholder(text: string): boolean {
   return PLACEHOLDER_RE.test(text);
+}
+
+/**
+ * True when the whole string is a character-set literal (an alphabet or
+ * digit run, possibly with a few skipped ambiguous letters such as
+ * `abcdefghjkmnpqrstuvwxyz…23456789`). A real random secret that merely
+ * contains a short run like `12345` or `ABCDE` is not treated as one.
+ */
+function isCharacterSetLiteral(value: string): boolean {
+  if (value.length < 8 || !/^[A-Za-z0-9]+$/.test(value)) return false;
+  if (new Set(value).size < value.length * 0.9) return false;
+  let monotonic = 0;
+  for (let i = 1; i < value.length; i++) {
+    const d = value.charCodeAt(i) - value.charCodeAt(i - 1);
+    const prev = value[i - 1]!;
+    const next = value[i]!;
+    if (d > 0 && d <= 3) monotonic++;
+    else if (
+      (prev === "z" && next === "A") ||
+      (prev === "Z" && (next === "0" || next === "2")) ||
+      (prev === "9" && /[A-Za-z]/.test(next))
+    ) {
+      monotonic++;
+    }
+  }
+  return monotonic / (value.length - 1) >= 0.8;
+}
+
+/**
+ * True for strings that are high-entropy only because they are long, not
+ * because they are random: kebab/snake-case ids (`m365-groups-activity`),
+ * lower-case URL paths (`/api/auth/callback`), and character-set literals
+ * that spell out an alphabet run (`abcdef…`, `ABCDE…`, `23456…`).
+ */
+export function looksLikeIdentifier(value: string): boolean {
+  // Every segment must hold a non-hex letter: a UUID or hex key split by
+  // dashes (some providers issue UUID API keys) is not an identifier.
+  if (/^[a-z0-9]+(?:[-_.][a-z0-9]+)+$/.test(value) && value.split(/[-_.]/).every((seg) => /[g-z]/.test(seg))) {
+    return true;
+  }
+  if (/^\/[a-z0-9_\-./{}:]*$/.test(value)) return true;
+  return isCharacterSetLiteral(value);
+}
+
+/**
+ * True when an `rm` option list is both recursive and forced: `-rf`, `-fr`,
+ * `-r -f`, `-Rf`, `--recursive --force`. `rm -f` alone removes one file and
+ * `rm -r` alone prompts on write-protected files; neither is the `rm -rf` risk.
+ */
+export function isRecursiveForce(flags: string): boolean {
+  let recursive = false;
+  let force = false;
+  for (const token of flags.trim().split(/\s+/)) {
+    if (token.startsWith("--")) {
+      if (token === "--recursive") recursive = true;
+      if (token === "--force") force = true;
+    } else if (token.startsWith("-")) {
+      if (/[rR]/.test(token)) recursive = true;
+      if (/f/.test(token)) force = true;
+    }
+  }
+  return recursive && force;
 }
 
 /** Inline suppression: a line carrying this marker is skipped by all rules. */
@@ -386,6 +447,9 @@ const SECRET_RULES: PatternRule[] = [
     title: "PEM private key block",
     severity: "critical",
     regex: /-----BEGIN\s+(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)?\s*PRIVATE KEY-----/g,
+    // The header alone in a string literal (`toContain("-----BEGIN PRIVATE
+    // KEY-----")`, a format check) carries no key material.
+    lineExcludes: /PRIVATE KEY-----["'`]/,
     fix: "Treat the key as compromised: re-issue the key pair, purge from git history, and store keys outside the repo.",
   },
   {
@@ -448,7 +512,6 @@ const SECRET_RULES: PatternRule[] = [
       /\b(?:api[_-]?key|apikey|api[_-]?secret|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?token)\s*[:=]\s*["'`]([0-9a-f]{32,})["'`]/gi,
     fix: "Read the value from the environment at runtime and rotate the exposed credential.",
     minEntropy: 3.0,
-    pathExcludes: TEST_OR_EXAMPLE_PATH,
   },
   {
     scanner: "gitleaks-replacement",
@@ -461,7 +524,6 @@ const SECRET_RULES: PatternRule[] = [
     // ("Tr0ub4dor&3" scores ~3.3, "hunter22" ~2.5). Reviewed and kept as-is —
     // raising it here trades a whole class of real findings for little noise.
     minEntropy: 2.2,
-    pathExcludes: TEST_OR_EXAMPLE_PATH,
   },
   {
     scanner: "gitleaks-replacement",
@@ -475,7 +537,7 @@ const SECRET_RULES: PatternRule[] = [
     regex: /\b\w+\s*[:=]\s*["'`]([A-Za-z0-9_\-+/.=]{20,})["'`]/g,
     fix: "Verify this value is a placeholder or move it to a secret manager and rotate it.",
     minEntropy: 4.0,
-    pathExcludes: TEST_OR_EXAMPLE_PATH,
+    classify: (value) => (looksLikeIdentifier(value) ? null : "low"),
   },
 ];
 
@@ -589,8 +651,17 @@ const PATH_TRAVERSAL_RULES: PatternRule[] = [
 // Hardcoded-IP rules
 // ---------------------------------------------------------------------------
 
+// The lookarounds reject a four-number window inside a longer dotted run, so
+// ASN.1 OIDs (1.3.6.1.5.5.7.3.2) and long version strings never match.
 const IPV4_RE =
-  /\b((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})\b/g;
+  /(?<![\d.])((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})(?!\.?\d)/g;
+
+/**
+ * Lines whose dotted numbers are not addresses: versioning metadata, OIDs named
+ * as such, spec section references (§3.1.3.7), and SVG path / point data.
+ */
+const IPV4_LINE_EXCLUDES =
+  /(?:version|semver|\bv\d+\.\d+|@\d+\.\d+\.\d+|\bchangelog\b|\breleases?\b|copyright|©|\boids?\b|\boid_|_oid\b|§|<(?:path|polygon|polyline)\b|\b(?:d|points|viewBox)\s*=\s*["'{])/i;
 
 const HARDCODED_IP_RULES: PatternRule[] = [
   {
@@ -600,10 +671,9 @@ const HARDCODED_IP_RULES: PatternRule[] = [
     severity: "medium",
     regex: IPV4_RE,
     fix: "Move the address to configuration. Baked-in IPs break on redeploy and leak internal topology.",
-    // Version strings, semver ranges and dotted numeric IDs dominate the false
-    // positives; drop the whole line when it reads like versioning metadata.
-    lineExcludes:
-      /(?:version|semver|\bv\d+\.\d+|@\d+\.\d+\.\d+|\bchangelog\b|\breleases?\b|copyright|©)/i,
+    // Version strings, OIDs, section numbers and SVG coordinates dominate the
+    // false positives; drop the whole line when it reads like one of those.
+    lineExcludes: IPV4_LINE_EXCLUDES,
     classify: classifyIpv4,
   },
   {
@@ -626,13 +696,16 @@ const HARDCODED_IP_RULES: PatternRule[] = [
 // Weak-crypto rules
 // ---------------------------------------------------------------------------
 
+const MD5_CONSTRUCTOR_RE = /(?:createHash\s*\(\s*["'`]md5["'`]|hashlib\.md5\s*\(|MD5\.new\s*\(|md5\.New\s*\()/gi;
+const SHA1_CONSTRUCTOR_RE = /(?:createHash\s*\(\s*["'`]sha-?1["'`]|hashlib\.sha1\s*\(|SHA1\.new\s*\(|sha1\.New\s*\()/gi;
+
 const WEAK_CRYPTO_RULES: PatternRule[] = [
   {
     scanner: "weak-crypto",
     id: "weak-hash-md5",
     title: "MD5 hash construction",
     severity: "medium",
-    regex: /(?:createHash\s*\(\s*["'`]md5["'`]|hashlib\.md5\s*\(|MD5\.new\s*\(|md5\.New\s*\()/gi,
+    regex: MD5_CONSTRUCTOR_RE,
     fix: "MD5 is collision-broken. Use SHA-256 for integrity, or argon2id/bcrypt for passwords.",
   },
   {
@@ -640,7 +713,7 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     id: "weak-hash-sha1",
     title: "SHA-1 hash construction",
     severity: "medium",
-    regex: /(?:createHash\s*\(\s*["'`]sha-?1["'`]|hashlib\.sha1\s*\(|SHA1\.new\s*\(|sha1\.New\s*\()/gi,
+    regex: SHA1_CONSTRUCTOR_RE,
     fix: "SHA-1 is collision-broken. Move to SHA-256 or SHA-3.",
   },
   {
@@ -734,7 +807,6 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     severity: "medium",
     regex: /\bsalt\s*[:=]\s*["'`]([^"'`\n]{4,})["'`]/gi,
     fix: "A shared salt lets one rainbow table cover every user. Generate a random per-user salt.",
-    pathExcludes: TEST_OR_EXAMPLE_PATH,
   },
   {
     scanner: "weak-crypto",
@@ -745,7 +817,9 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     // Java MessageDigest, PHP's md5 builtin, C# MD5.Create and Rust's Md5 type.
     regex: /(?:["'`]MD5["'`]|\.getInstance\s*\(\s*["'`]MD5["'`]|md5\s*\(|MD5\.Create\s*\(|Md5::new\s*\()/gi,
     fix: "MD5 is collision-broken. Use SHA-256 for integrity, argon2id/bcrypt for passwords.",
-    pathExcludes: /(?:node_modules|\.test\.[a-z]+$|spec\.[a-z]+$)/i,
+    // One finding per line: leave lines the language-specific rule already reports.
+    lineExcludes: new RegExp(MD5_CONSTRUCTOR_RE.source, "i"),
+    pathExcludes: /(?:^|\/)node_modules\//,
   },
   {
     scanner: "weak-crypto",
@@ -754,7 +828,9 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     severity: "medium",
     regex: /(?:["'`]SHA-?1["'`]|\.getInstance\s*\(\s*["'`]SHA-?1["'`]|sha1\s*\(|SHA1\.Create\s*\(|Sha1::new\s*\()/gi,
     fix: "SHA-1 is collision-broken. Move to SHA-256 or SHA-3.",
-    pathExcludes: /(?:node_modules|\.test\.[a-z]+$|spec\.[a-z]+$)/i,
+    // One finding per line: leave lines the language-specific rule already reports.
+    lineExcludes: new RegExp(SHA1_CONSTRUCTOR_RE.source, "i"),
+    pathExcludes: /(?:^|\/)node_modules\//,
   },
 ];
 
@@ -833,7 +909,6 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     regex: /^\s*assert\s+(?:request|user|token|auth|is_|has_|permission)/gm,
     fix: "`python -O` strips asserts. Raise an explicit exception for security checks.",
     // Asserting on request/user objects is the whole point of a test suite.
-    pathExcludes: TEST_OR_EXAMPLE_PATH,
   },
   {
     scanner: "custom-patterns",
@@ -895,7 +970,11 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     title: "Shell command built from a template string",
     severity: "high",
     languages: ["javascript"],
-    regex: /\b(?:exec|execSync|spawn|spawnSync|execFile)\s*\(\s*`[^`]*\$\{/g,
+    // A bare call (`exec(...)`, from `import { exec } from "node:child_process"`)
+    // or one on a child_process handle. Other `.exec` methods — SQLite/Drizzle
+    // `db.exec`, `RegExp#exec` — are not shell execution and must not match.
+    regex:
+      /(?:\b(?:child_process|childProcess|cp)\s*\.\s*|(?<![.\w$]))(?:exec|execSync|spawn|spawnSync|execFile|execFileSync)\s*\(\s*`[^`]*\$\{/g,
     fix: "Interpolation makes the value part of the command. Pass an argument array to execFile/spawn instead.",
   },
 
@@ -1001,7 +1080,10 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     title: "rm -rf against a root-anchored or unquoted path",
     severity: "high",
     languages: ["shell", "any"],
-    regex: /\brm\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*\s+)*-?[a-zA-Z]*f?[a-zA-Z]*\s+(?:\/|"?\$\{?\w+)/g,
+    // Group 1 is the option list; `classifyRmFlags` keeps only recursive *and*
+    // forced removals, so `rm -f "$pidfile"` and `rm -r dir` do not match.
+    regex: /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/|"?\$\{?\w+)/g,
+    classify: (flags) => (isRecursiveForce(flags) ? "high" : null),
     fix: "Guard the target: `[ -n \"$dir\" ] && [ -d \"$dir\" ] || exit 1`. An empty variable turns this into `rm -rf /`.",
   },
   {
@@ -1023,7 +1105,6 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     regex: /["'`]([A-Za-z0-9+/]{120,}={0,2})["'`]/g,
     fix: "Embedded blobs hide payloads and credentials from review. Store the artifact as a file with a checksum.",
     minEntropy: 4.5,
-    pathExcludes: TEST_OR_EXAMPLE_PATH,
     // Uniqueness guard independent of the entropy gate: an operator who lowers
     // the custom-patterns gate through aegis-rules.json would otherwise start
     // matching runs of a few repeated characters. Real base64 of compressed or
@@ -1039,9 +1120,9 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     regex:
       /(?:TODO|FIXME|HACK|XXX)\b[^\n]{0,80}?\b(?:secur|auth|authz|vulnerab|inject|sanitiz|escap|encrypt|permission|exploit|csrf|xss)/gi,
     fix: "Track it as an issue with an owner; an inline marker is not a plan.",
-    // Beyond the test/example paths: a changelog entry describing a *fixed* auth
-    // bug, contributor docs telling people to report vulnerabilities, and
-    // generated output are all markers nobody can action here.
+    // A changelog entry describing a *fixed* auth bug, contributor docs telling
+    // people to report vulnerabilities, and generated output are all markers
+    // nobody can action here. (Test and example paths are marked, not dropped.)
     pathExcludes: DOC_OR_GENERATED_PATH,
   },
   {

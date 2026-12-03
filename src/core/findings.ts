@@ -14,6 +14,9 @@
 
 export type Severity = "critical" | "high" | "medium" | "low" | "info";
 
+/** Where a finding sits: a test/fixture/QA path or an example/sample path. */
+export type PathContext = "test" | "example";
+
 export const SEVERITY_ORDER: readonly Severity[] = ["critical", "high", "medium", "low", "info"];
 
 export function severityRank(severity: Severity): number {
@@ -44,6 +47,18 @@ export type NormalizedFinding = {
     endLine?: number;
   };
   package?: string;
+  /** Dependency findings: package name, installed and first fixed version (Trivy). */
+  packageName?: string;
+  installedVersion?: string;
+  fixedVersion?: string;
+  /**
+   * Set when the file is a test, fixture, QA or example path. The finding is
+   * kept, its severity is capped at `low`, and the rule's own severity is kept
+   * in `originalSeverity`. See `core/path-context.ts`.
+   */
+  context?: PathContext;
+  /** Severity before the path-context cap; only set when the cap changed it. */
+  originalSeverity?: Severity;
   fingerprint?: string;
   /** Remediation guidance shown in the report's Fix Guide column. */
   fix?: string;
@@ -75,6 +90,14 @@ export type AegisFinding = {
   fingerprint: string;
   /** Every tool that reported this finding. */
   tools: string[];
-  /** Affected package, for dependency findings. */
+  /** Affected package, for dependency findings (`name@installedVersion`). */
   package?: string;
+  /** Dependency findings: package name, installed version, first fixed version. */
+  packageName?: string;
+  installedVersion?: string;
+  fixedVersion?: string;
+  /** `test` or `example` when the file is on such a path; severity is then capped at `low`. */
+  context?: PathContext;
+  /** The severity the rule or tool gave before the path-context cap. */
+  originalSeverity?: Severity;
 };
