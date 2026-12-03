@@ -27,8 +27,8 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
 - CI now runs on pull requests to any base branch, so stacked PRs are checked.
 - `src/smoke-test.ts` drops checks for the removed sandbox, router, pre-commit and `.env.schema` features.
 - CI and the Release Please workflow pin Bun 1.4.5 instead of `latest`. `package.json` now declares `engines.bun` as `>=1.4.5`.
-- `dist/` is no longer committed (it was already listed in `.gitignore`). CI runs `bun run build`, and `prepublishOnly` still builds before npm publish. The `aegis` bin and `package.json` `main`/`exports`/`files` entries continue to point at `dist/` after that build.
-- npm publish lives only in `.github/workflows/release-please.yml`, and only when a GitHub release was actually created (`release_created == 'true'`). This fixes the Release Please check failure on main: v4's `releases_created` output can be true when only the release PR is updated, so ordinary pushes (including the MIT license merge) attempted `npm publish` of 0.3.0 and failed with E404.
+- `dist/` is no longer committed (it was already listed in `.gitignore`). CI runs `bun run build`, and `prepublishOnly` and `prepack` build before packing. The `aegis` bin and `package.json` `files` entry continue to point at `dist/` after that build, and `prepack` now builds it too, so `npm pack` and `npm publish` never ship a stale or empty `dist/`.
+- npm publish lives only in `.github/workflows/release-please.yml`, and only when a GitHub release was actually created (`release_created == 'true'`). This fixes the Release Please check failure on main: the publish steps were guarded by a bare `if:` on the action output, and outputs are strings, so the string `"false"` is truthy. Ordinary pushes (including the MIT license merge) therefore attempted `npm publish` of 0.3.0 and failed with E404.
 - Added `release-please-config.json` and `.release-please-manifest.json` with baseline `0.3.0`, so release-please will not reopen a 0.2.0 downgrade PR now that #3 is closed. A later 1.0.0 cut will use a `Release-As: 1.0.0` footer.
 
 ### Removed

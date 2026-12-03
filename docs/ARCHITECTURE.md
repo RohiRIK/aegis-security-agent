@@ -490,48 +490,25 @@ This directory is automatically added to `.gitignore` — it should never be com
 
 ## 12. npm Publish Pipeline
 
-### What triggers a release
-
-Pushing a `v*` tag triggers the `release.yml` workflow:
-
-```
-git tag v0.1.9
-git push origin v0.1.9
-```
-
-### Release workflow steps (`release.yml`)
-
-```
-push tag v* →
-  checkout →
-  setup Bun →
-  bun install --frozen-lockfile →
-  bun test →
-  bun run build →
-  npm publish --access public
-```
-
-The build step (`bun run build`) does two things:
-1. Compiles `src/opencode/index.ts` → `dist/index.js` (ESM, Bun target)
-2. Compiles `src/cli/index.ts` → `dist/cli/index.js`
-3. Emits TypeScript declarations via `tsc --emitDeclarationOnly`
-
-The publish step uses `NPM_TOKEN` from GitHub Secrets.
+There is a single release path: `.github/workflows/release-please.yml`. There is no tag-triggered `release.yml` and no manual tag push.
 
 ### Release Please (`release-please.yml`)
 
-Runs on every push to `main`. Automatically:
-- Parses conventional commits (`feat:`, `fix:`, `chore:` etc.)
-- Opens a "Release PR" that bumps `package.json` version and updates `CHANGELOG.md`
-- When the Release PR is merged, creates a GitHub Release
+Runs on every push to `main` (Bun 1.4.5 is pinned for every job step):
 
-Note: Release Please creates the GitHub Release but **does not push the tag**. The tag must be pushed manually to trigger the npm publish. Current workflow: bump version in `package.json` + commit + `git tag vX.Y.Z` + `git push origin vX.Y.Z`.
+1. `googleapis/release-please-action@v4` parses conventional commits and opens or updates a Release PR that bumps `package.json` and `CHANGELOG.md` (config in `release-please-config.json`, baseline in `.release-please-manifest.json`).
+2. When the Release PR is merged, the same action creates the GitHub Release and tag.
+3. **Only when the action's `release_created` output equals the string `'true'`** do the remaining steps run: checkout → setup Bun 1.4.5 → `bun install --frozen-lockfile` → version sync check → `bun test` → `bun run build` → `npm publish --access public` (using `NPM_TOKEN` from GitHub Secrets; skipped if that version is already on npm).
+
+Every publish step is guarded with `if: ${{ steps.release.outputs.release_created == 'true' }}`. A bare `if: ${{ steps.release.outputs.… }}` is not safe, because action outputs are strings and the string `"false"` is truthy.
+
+`bun run build` compiles `src/cli/index.ts` → `dist/cli/index.js` (ESM, Bun target) and emits TypeScript declarations via `tsc --emitDeclarationOnly`. `dist/` is not committed; `prepack` and `prepublishOnly` both build it.
 
 ### CI workflow (`ci.yml`)
 
-Runs on every push to `main` and every PR:
+Runs on every push to `main` and every pull request, with read-only permissions (`contents: read`) and Bun 1.4.5:
 ```
-checkout → setup Bun → bun install --frozen-lockfile → bunx tsc --noEmit → bun test
+checkout → setup Bun → bun install --frozen-lockfile → bunx tsc --noEmit → version sync → bun test → bun run build
 ```
 
 ---
