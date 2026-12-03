@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
 import * as manager from "../lib/provisioner/manager.ts";
 import type { ProvisionResult, ToolInfo } from "../lib/provisioner/types.ts";
-import { parseToolsFlags, runToolsCommand, runToolsInstall, runToolsRemove, runToolsStatus } from "./tools.ts";
+import { STATUS_COLUMNS, formatToolRow, parseToolsFlags, runToolsCommand, runToolsInstall, runToolsRemove, runToolsStatus } from "./tools.ts";
 
 let installSpy: ReturnType<typeof spyOn>;
 let removeSpy: ReturnType<typeof spyOn>;
@@ -231,5 +231,19 @@ describe("runToolsCommand", () => {
     const { code, output } = await captureOutput(() => runToolsCommand("install", ["--help"]));
     expect(code).toBe(0);
     expect(output).toContain("no tool = all tools");
+  });
+});
+
+describe("formatToolRow", () => {
+  const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  test("pads plain text before colouring, so State and Version never run together", () => {
+    const row = strip(formatToolRow({ name: "trivy", state: "installed", version: "0.70.0", path: "/x/trivy" } as ToolInfo));
+    expect(row).toBe(`  ${"trivy".padEnd(STATUS_COLUMNS.name)}${"installed".padEnd(STATUS_COLUMNS.state)}${"0.70.0".padEnd(STATUS_COLUMNS.version)}/x/trivy`);
+    expect(row).not.toContain("installed0.70.0");
+  });
+
+  test("a missing version and path render as dashes in their columns", () => {
+    const row = strip(formatToolRow({ name: "zizmor", state: "missing", version: "", path: "" } as unknown as ToolInfo));
+    expect(row).toBe(`  ${"zizmor".padEnd(STATUS_COLUMNS.name)}${"missing".padEnd(STATUS_COLUMNS.state)}${"—".padEnd(STATUS_COLUMNS.version)}—`);
   });
 });

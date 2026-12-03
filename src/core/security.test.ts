@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { semgrepToNormalized, trivyToNormalized, type SemgrepFinding } from "./security";
+import { semgrepToNormalized, semgrepWarnings, trivyToNormalized, type SemgrepFinding } from "./security";
 
 describe("semgrepToNormalized", () => {
   const findings: SemgrepFinding[] = [
@@ -92,5 +92,57 @@ describe("trivyToNormalized", () => {
 
   test("handles empty Results array", () => {
     expect(trivyToNormalized(JSON.stringify({ Results: [] }), "pkg")).toEqual([]);
+  });
+});
+
+describe("trivyToNormalized — package versions", () => {
+  test("keeps the lockfile location plus package name, installed and fixed version", () => {
+    const stdout = JSON.stringify({
+      Results: [
+        {
+          Target: "bun.lock",
+          Vulnerabilities: [
+            { VulnerabilityID: "CVE-2025-1", Severity: "HIGH", PkgName: "next", InstalledVersion: "15.0.0", FixedVersion: "15.0.5, 16.0.1" },
+            { VulnerabilityID: "CVE-2025-2", Severity: "CRITICAL", PkgName: "tar", InstalledVersion: "6.0.0" },
+          ],
+        },
+      ],
+    });
+    const [a, b] = trivyToNormalized(stdout, "");
+    expect(a).toMatchObject({
+      location: { file: "bun.lock" },
+      package: "next@15.0.0",
+      packageName: "next",
+      installedVersion: "15.0.0",
+      fixedVersion: "15.0.5, 16.0.1",
+    });
+    expect(b?.fixedVersion).toBeUndefined();
+    expect(b?.severity).toBe("critical");
+  });
+});
+
+describe("semgrepWarnings", () => {
+  test("summarises Semgrep's own errors with repo-relative paths", () => {
+    const stdout = JSON.stringify({
+      results: [],
+      errors: [
+        { type: ["PartialParsing", []], level: "warn", path: "/repo/src/a.tsx" },
+        { type: ["PartialParsing", []], level: "warn", path: "/repo/src/b.ts" },
+        { type: "Timeout", level: "warn", path: "/repo/src/c.ts" },
+      ],
+    });
+    const w = semgrepWarnings(stdout, "/repo");
+    expect(w).toBe("semgrep reported 3 error(s) — PartialParsing in 2 file(s): src/a.tsx, src/b.ts; Timeout in 1 file(s): src/c.ts");
+  });
+
+  test("lists at most three files per type", () => {
+    const errors = ["a", "b", "c", "d", "e"].map((n) => ({ type: ["PartialParsing"], path: `/r/${n}.ts` }));
+    expect(semgrepWarnings(JSON.stringify({ errors }), "/r")).toContain("a.ts, b.ts, c.ts +2 more");
+  });
+
+  test("is undefined with no errors or unparsable output", () => {
+    expect(semgrepWarnings(JSON.stringify({ results: [], errors: [] }))).toBeUndefined();
+    expect(semgrepWarnings("not json")).toBeUndefined();
+    expect(semgrepWarnings("null")).toBeUndefined();
   });
 });

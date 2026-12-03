@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { dedupeFindings, fromAegisFinding, isSameFinding, relativizeFinding, toAegisFinding } from "./dedupe.ts";
+import { dedupeFindings, fromAegisFinding, isSameFinding, relativizeFinding, toAegisFinding, toRepoRelative } from "./dedupe.ts";
 import type { NormalizedFinding } from "./findings.ts";
 
 function f(partial: Partial<NormalizedFinding> & Pick<NormalizedFinding, "scanner" | "ruleId">): NormalizedFinding {
@@ -159,5 +159,56 @@ describe("aegis/v2 conversion", () => {
 
   test("fills a fingerprint when the scanner gave none", () => {
     expect(toAegisFinding(f({ scanner: "semgrep", ruleId: "x" })).fingerprint).toMatch(/^[0-9a-f]{12}$/);
+  });
+});
+
+describe("toRepoRelative / relativizeFinding — consistent repo-relative paths", () => {
+  test.each([
+    ["/repo/src/a.ts", "src/a.ts"],
+    ["./src/a.ts", "src/a.ts"],
+    ["src/./lib/../a.ts", "src/a.ts"],
+    ["src/a.ts", "src/a.ts"],
+    ["/elsewhere/a.ts", "/elsewhere/a.ts"],
+    ["/repository/a.ts", "/repository/a.ts"],
+  ])("%s → %s", (input, expected) => {
+    expect(toRepoRelative(input, "/repo")).toBe(expected);
+  });
+
+  test("a tool that echoes the root's realpath still gets a repo-relative path", () => {
+    expect(toRepoRelative("/private/tmp/scan/src/a.ts", "/tmp/scan", "/private/tmp/scan")).toBe("src/a.ts");
+    const out = relativizeFinding(
+      f({ scanner: "trufflehog", ruleId: "r", location: { file: "/private/tmp/scan/k.pem", startLine: 1 } }),
+      "/tmp/scan",
+      "/private/tmp/scan",
+    );
+    expect(out.location?.file).toBe("k.pem");
+  });
+});
+
+describe("toAegisFinding / fromAegisFinding — new fields round-trip", () => {
+  test("package versions and path context survive report.json", () => {
+    const original = f({
+      scanner: "trivy",
+      ruleId: "CVE-1",
+      severity: "low",
+      location: { file: "tests/fixtures/bun.lock" },
+      package: "lodash@4.17.20",
+      packageName: "lodash",
+      installedVersion: "4.17.20",
+      fixedVersion: "4.17.21",
+      context: "test",
+      originalSeverity: "critical",
+      fingerprint: "abc",
+      tools: ["trivy"],
+    });
+    const back = fromAegisFinding(toAegisFinding(original));
+    expect(back).toMatchObject({
+      packageName: "lodash",
+      installedVersion: "4.17.20",
+      fixedVersion: "4.17.21",
+      context: "test",
+      originalSeverity: "critical",
+      severity: "low",
+    });
   });
 });

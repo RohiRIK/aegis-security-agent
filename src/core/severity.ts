@@ -28,5 +28,30 @@ export function tallySeverities(findings: NormalizedFinding[]): SeverityCounts {
   return counts;
 }
 
+/** Per-tool tally: findings it is the primary tool for, plus how many it reported at all. */
+export type ToolCounts = SeverityCounts & {
+  /** Findings this tool is the primary (kept) tool for. Sums to the report total across tools. */
+  total: number;
+  /** Findings this tool reported, including ones merged under another tool. */
+  reported: number;
+};
+
+/**
+ * Counts per tool, keyed by tool name. Every tool in `toolNames` appears, so a
+ * tool that ran clean shows zeros rather than being absent.
+ */
+export function countsByTool(findings: NormalizedFinding[], toolNames: string[] = []): Record<string, ToolCounts> {
+  const out: Record<string, ToolCounts> = {};
+  const entry = (name: string) => (out[name] ??= { ...emptyCounts(), total: 0, reported: 0 });
+  for (const name of toolNames) entry(name);
+  for (const f of findings) {
+    const primary = entry(f.scanner);
+    primary[f.severity] += 1;
+    primary.total += 1;
+    for (const tool of new Set(f.tools && f.tools.length > 0 ? f.tools : [f.scanner])) entry(tool).reported += 1;
+  }
+  return out;
+}
+
 /** Exit code for a usage error: unknown command or flag, missing or invalid flag value. */
 export const USAGE_EXIT_CODE = 2;

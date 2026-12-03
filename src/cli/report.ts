@@ -96,7 +96,10 @@ export async function runReport(flags: ReportFlags): Promise<number> {
         output = JSON.stringify(doc, null, 2) + "\n";
         break;
       case "sarif":
-        output = JSON.stringify(findingsToSarif(report.findings, doc.aegisVersion), null, 2) + "\n";
+        output = JSON.stringify(findingsToSarif(report.findings, doc.aegisVersion, {
+          tools: report.scanners,
+          ...(report.startedAt ? { startTimeUtc: report.startedAt } : {}),
+        }), null, 2) + "\n";
         break;
       case "html":
         output = renderReportHtml(report);

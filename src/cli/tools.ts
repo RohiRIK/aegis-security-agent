@@ -52,13 +52,29 @@ export function parseToolsFlags(args: string[]): ToolsFlags {
   return { tool, all, ci, help, usageErrors };
 }
 
-function stateColor(info: ToolInfo): string {
+function stateColor(info: ToolInfo, text: string = info.state): string {
   switch (info.state) {
-    case "installed": return c.green(info.state);
-    case "system": return c.cyan(info.state);
-    case "outdated": return c.yellow(info.state);
-    default: return c.dim(info.state);
+    case "installed": return c.green(text);
+    case "system": return c.cyan(text);
+    case "outdated": return c.yellow(text);
+    default: return c.dim(text);
   }
+}
+
+/** Column widths of `aegis tools status`, matching the header row. */
+export const STATUS_COLUMNS = { name: 18, state: 15, version: 13 } as const;
+
+/**
+ * One `tools status` row. Pads the *plain* text before colouring it: padding a
+ * string that already holds ANSI escapes counts the escapes as width, which is
+ * what ran the State and Version columns together (`installed0.70.0`).
+ */
+export function formatToolRow(info: ToolInfo): string {
+  const name = info.name.padEnd(STATUS_COLUMNS.name);
+  const state = stateColor(info, info.state.padEnd(STATUS_COLUMNS.state));
+  const version = info.version ? info.version.padEnd(STATUS_COLUMNS.version) : c.dim("—".padEnd(STATUS_COLUMNS.version));
+  const path = info.path ? c.dim(info.path) : c.dim("—");
+  return `  ${name}${state}${version}${path}`;
 }
 
 /**
@@ -101,16 +117,12 @@ export async function runToolsStatus(_flags: ToolsFlags): Promise<number> {
   const tools = await manager.listTools();
 
   printHeader();
-  println(`  ${c.bold("Tool")}${"".padEnd(14)}${c.bold("State")}${"".padEnd(10)}${c.bold("Version")}${"".padEnd(6)}${c.bold("Path")}`);
+  println(
+    `  ${c.bold("Tool".padEnd(STATUS_COLUMNS.name))}${c.bold("State".padEnd(STATUS_COLUMNS.state))}${c.bold("Version".padEnd(STATUS_COLUMNS.version))}${c.bold("Path")}`,
+  );
   println(c.dim("  " + "─".repeat(72)));
 
-  for (const info of tools) {
-    const name = info.name.padEnd(18);
-    const state = stateColor(info).padEnd(18);
-    const version = (info.version || c.dim("—")).padEnd(14);
-    const path = info.path ? c.dim(info.path) : c.dim("—");
-    println(`  ${name}${state}${version}${path}`);
-  }
+  for (const info of tools) println(formatToolRow(info));
 
   println();
   return 0;

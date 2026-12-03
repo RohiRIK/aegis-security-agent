@@ -147,3 +147,40 @@ describe("scanDirectory", () => {
     }
   });
 });
+
+describe("scanDirectory — round-1 fixes", () => {
+  test("a secret on a test path stays in the report, marked test and capped at low", async () => {
+    const token = ["ghp", "zQ8vT2mKwRnLyHbC5dFgJsXaPeUiOwQrTvZm"].join("_"); // aegis:ignore
+    const dir = await tempRepo({ "creds.test.ts": `const t = "${token}";\n`, "src.ts": `const t = "${token}";\n` });
+    const report = await scanDirectory(dir, { locate: nothingInstalled });
+    const hits = report.findings.filter((f) => f.ruleId === "gitleaks-replacement/github-token");
+    const test = hits.find((f) => f.location?.file === "creds.test.ts");
+    const prod = hits.find((f) => f.location?.file === "src.ts");
+    expect(test).toMatchObject({ severity: "low", context: "test", originalSeverity: "critical" });
+    expect(prod?.severity).toBe("critical");
+    expect(prod?.context).toBeUndefined();
+    expect(report.counts.critical).toBe(1);
+    expect(JSON.stringify(report)).not.toContain(token);
+  });
+
+  test("Semgrep's own parse errors surface as a warning on an ok run", async () => {
+    const dir = await tempRepo({ "a.txt": "hello" });
+    const run = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue({
+      status: "ok",
+      exitCode: 0,
+      stdout: JSON.stringify({ results: [], errors: [{ type: ["PartialParsing"], level: "warn", path: join(dir, "x.tsx") }] }),
+      stderr: "",
+      degraded: false,
+      durationMs: 5,
+    });
+    try {
+      const report = await scanDirectory(dir, { locate: (tool) => (tool === "semgrep" ? "/fake/semgrep" : null) });
+      const semgrep = report.scanners.find((s) => s.name === "semgrep")!;
+      expect(semgrep.status).toBe("ok");
+      expect(semgrep.warning).toBe("semgrep reported 1 error(s) — PartialParsing in 1 file(s): x.tsx");
+      expect(report.degraded).toEqual([]);
+    } finally {
+      run.mockRestore();
+    }
+  });
+});

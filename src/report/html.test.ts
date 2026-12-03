@@ -343,3 +343,26 @@ describe("renderReportHtml — dark mode", () => {
     expect(html).toContain("var(--text)");
   });
 });
+
+describe("renderReportHtml — round-1 marks", () => {
+  test("shows the test-path mark with the original severity, and a tool's own warning", () => {
+    const html = renderReportHtml(
+      report({
+        findings: [
+          {
+            scanner: "gitleaks-replacement",
+            ruleId: "gitleaks-replacement/github-token",
+            message: "GitHub token",
+            severity: "low",
+            location: { file: "tests/a.test.ts", startLine: 2 },
+            context: "test",
+            originalSeverity: "critical",
+          },
+        ],
+        scanners: [{ name: "semgrep", version: "1.158.0", status: "ok", durationMs: 12, warning: "PartialParsing in 2 file(s)" }],
+      }),
+    );
+    expect(html).toContain("test path; was critical");
+    expect(html).toContain("warning: PartialParsing in 2 file(s)");
+  });
+});

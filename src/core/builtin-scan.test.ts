@@ -10,7 +10,7 @@ import {
   scanContent,
   scanPath,
 } from "./builtin-scan.ts";
-import { BUILTIN_SCANNERS } from "./patterns.ts";
+import { BUILTIN_SCANNERS, isRecursiveForce, looksLikeIdentifier } from "./patterns.ts";
 
 /**
  * Fixture credentials. These are syntactically valid *shapes* that no provider
@@ -510,5 +510,109 @@ describe("runBuiltinScan", () => {
     const outcome = await runBuiltinScan(join(tmpdir(), "aegis-does-not-exist-xyz"));
     expect(outcome.findings).toHaveLength(0);
     expect(outcome.filesScanned).toBe(0);
+  });
+});
+
+describe("scanContent — round-1 rule noise (Argus)", () => {
+  const rules = (path: string, content: string) => scanContent(path, content).map((f) => f.ruleId);
+  const CP = "custom-patterns/js-child-process-template-string";
+  const RM = "custom-patterns/shell-recursive-force-remove-root";
+
+  test.each([
+    "getRawDb().exec(`VACUUM INTO '${target}'`);",
+    "db.exec(`PRAGMA busy_timeout=${ms}`);",
+    "const m = /x/.exec(`${s}`);",
+    "sqlite.execSync?.(`x`)",
+  ])("a non-child_process .exec is not shell execution: %s", (line) => {
+    expect(rules("src/db.ts", line)).not.toContain(CP);
+  });
+
+  test.each([
+    "exec(`git log ${ref}`);",
+    "execSync(`rm ${file}`)",
+    "child_process.exec(`ls ${dir}`)",
+    "cp.spawn(`sh -c ${cmd}`)",
+    "await execFile(`${bin}`)",
+  ])("shell execution from a template string still fires: %s", (line) => {
+    expect(rules("src/run.ts", line)).toContain(CP);
+  });
+
+  test.each([
+    'rm -f "$ARGUS_DB_PATH" "$ARGUS_DB_PATH-shm"',
+    "rm -f /tmp/app.pid",
+    "rm -r $DIR",
+    "rm -i /etc/x",
+  ])("not recursive *and* forced is not rm -rf: %s", (line) => {
+    expect(rules("scripts/clean.sh", line)).not.toContain(RM);
+  });
+
+  test.each(["rm -rf /", 'rm -rf "$stage"', "rm -fr $DIR", "rm -r -f /var/x", "rm --recursive --force ${ROOT}", "rm -Rf /opt"])(
+    "recursive forced removal still fires: %s",
+    (line) => {
+      expect(rules("scripts/clean.sh", line)).toContain(RM);
+    },
+  );
+
+  test("a PEM header alone inside a string literal (a format assertion) is not a key", () => {
+    const line = `expect(pem).toContain("${FAKE.pemHeader}");`;
+    expect(rules("src/cert.ts", line)).not.toContain("gitleaks-replacement/private-key-block");
+    // The bare header, as it appears in a .pem file, still fires.
+    expect(rules("k.txt", `${FAKE.pemHeader}\nMIIEpAIBAAKCAQEA`)).toContain("gitleaks-replacement/private-key-block");
+  });
+
+  test.each([
+    'const OID_COMMON_NAME = "2.5.4.3";',
+    'const OID_CLIENT_AUTH = "1.3.6.1.5.5.7.3.2";',
+    'expect(x.keyUsage).toEqual(["1.3.6.1.5.5.7.3.1"]);',
+    " * per OIDC Core §3.1.3.7 its claims are validated",
+    '<path d="m15.3 14.5.9.9 1.6-1.7" stroke="#FFF" />',
+    '<polygon points="1.2.3.4 5 6" />',
+    "release 10.20.30.40.50",
+  ])("dotted numbers that are not addresses do not fire: %s", (line) => {
+    expect(rules("src/icons.tsx", line).filter((r) => r.startsWith("hardcoded-ip/"))).toEqual([]);
+  });
+
+  test("a real address still fires, including at end of sentence", () => {
+    expect(rules("src/net.ts", 'const host = "8.8.4.4";')).toContain("hardcoded-ip/hardcoded-ipv4");
+    expect(rules("src/net.ts", "// connect to 10.0.0.9.")).toContain("hardcoded-ip/hardcoded-ipv4");
+  });
+
+  test.each([
+    'id: "m365-groups-activity-report-x",',
+    'export const AUTHORIZE_CALLBACK_PATH = "/api/graph/consent/authorize/callback";',
+    'const alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789";',
+  ])("identifiers, URL paths and alphabets are not high-entropy secrets: %s", (line) => {
+    expect(rules("src/a.ts", line)).not.toContain("gitleaks-replacement/high-entropy-string-assignment");
+  });
+
+  test("a random-looking value still reports; a dashed hex/UUID key is not treated as an id", () => {
+    expect(rules("src/a.ts", 'const token = "Zq8vT2mKwRnLyHbC5dFgJsXa";')).toContain( // aegis:ignore
+      "gitleaks-replacement/high-entropy-string-assignment",
+    );
+    expect(looksLikeIdentifier("9f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f")).toBe(false);
+    expect(looksLikeIdentifier("m365-groups-activity")).toBe(true);
+    expect(looksLikeIdentifier("/api/auth/callback")).toBe(true);
+    expect(looksLikeIdentifier("Zq8vT2mKwRnLyHbC5dFgJsXa")).toBe(false); // aegis:ignore
+  });
+
+  test.each([
+    ["-rf", true], ["-fr", true], ["-r -f", true], ["-Rf", true], ["--recursive --force", true], ["-rfv", true],
+    ["-f", false], ["-r", false], ["-rv", false], ["--force", false], ["-i", false],
+  ] as const)("isRecursiveForce(%s) is %s", (flags, expected) => {
+    expect(isRecursiveForce(`${flags} `)).toBe(expected);
+  });
+
+  test("one SHA-1 / MD5 construction is one finding, not narrow + broad", () => {
+    const sha = rules("src/cert.ts", 'const h = createHash("sha1").update(der).digest();').filter((r) => r.startsWith("weak-crypto/"));
+    expect(sha).toEqual(["weak-crypto/weak-hash-sha1"]);
+    const md5 = rules("src/a.ts", 'createHash("md5")').filter((r) => r.startsWith("weak-crypto/"));
+    expect(md5).toEqual(["weak-crypto/weak-hash-md5"]);
+    // The broad rule still covers constructors the narrow one does not know.
+    expect(rules("App.java", 'MessageDigest.getInstance("SHA-1")')).toContain("weak-crypto/weak-hash-sha1-broad");
+  });
+
+  test("built-in rules no longer drop test-path matches; the orchestrator marks them instead", () => {
+    const hits = rules("tests/fixtures/creds.test.ts", `token: "${FAKE.githubToken}"`);
+    expect(hits).toContain("gitleaks-replacement/github-token");
   });
 });

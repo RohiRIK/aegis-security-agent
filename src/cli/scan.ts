@@ -10,7 +10,7 @@ import { SCAN_ERROR_EXIT_CODE, USAGE_EXIT_CODE } from "../core/severity.ts";
 import { findingsToSarif } from "../sarif/builder.ts";
 import { renderReportHtml } from "../report/html.ts";
 import { renderReportMarkdown } from "../report/markdown.ts";
-import { buildReportDocument } from "../report/document.ts";
+import { buildReportDocument, buildSummary } from "../report/document.ts";
 import { writeReportCatalog } from "../report/catalog.ts";
 import type { ScanReport } from "../report/types.ts";
 
@@ -182,6 +182,8 @@ function printSummary(report: ScanReport, catalogPath: string | null): void {
   for (const s of report.scanners) {
     if (s.status === "timeout" || s.status === "error") {
       process.stderr.write(`[AEGIS]   ${s.name}: ${s.status}${s.error ? ` — ${s.error}` : ""}\n`);
+    } else if (s.warning) {
+      process.stderr.write(`[AEGIS]   ${s.name}: ${s.status}, warning — ${s.warning}\n`);
     } else if (s.status === "skipped" && s.installHint) {
       process.stderr.write(`[AEGIS]   ${s.name}: skipped (not installed) — ${s.installHint}\n`);
     }
@@ -387,20 +389,12 @@ export async function runScan(flags: ScanFlags): Promise<number> {
     const version = await getPackageVersion();
     report.toolVersion = version;
     const doc = buildReportDocument(report, version);
-    const sarif = findingsToSarif(report.findings, version);
+    const sarif = findingsToSarif(report.findings, version, {
+      tools: report.scanners,
+      ...(report.startedAt ? { startTimeUtc: report.startedAt } : {}),
+    });
     const html = renderReportHtml(report);
-    const summary = {
-      schema: doc.schema,
-      repo: report.repo,
-      target: report.target,
-      date: report.date,
-      commit: report.commit,
-      findings: report.counts,
-      total: report.findings.length,
-      rawFindingCount: doc.rawFindingCount,
-      degraded: report.degraded,
-      skipped: doc.skipped,
-    };
+    const summary = buildSummary(doc);
 
     let catalogPath: string | null = null;
     if (!flags.noCatalog) {

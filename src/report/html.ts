@@ -1,4 +1,5 @@
 import type { Severity, NormalizedFinding } from "../core/findings.ts";
+import { contextNote } from "../core/path-context.ts";
 import { buildRecommendations, fixGuidance } from "./fix-guide.ts";
 import type { ScanReport, ScannerRun } from "./types.ts";
 
@@ -70,6 +71,8 @@ function renderTags(f: NormalizedFinding): string {
   if (f.cwe && f.cwe.length > 0) parts.push(f.cwe.join(", "));
   const others = (f.tools ?? []).filter((t) => t !== f.scanner);
   if (others.length > 0) parts.push(`also: ${others.join(", ")}`);
+  const note = contextNote(f);
+  if (note) parts.push(note);
   return parts.length > 0 ? `<div class="msg">${escapeHtml(parts.join(" · "))}</div>` : "";
 }
 
@@ -209,7 +212,7 @@ function renderScannerRows(report: ScanReport): string {
         <td><span class="status status-${escapeHtml(s.status)}">${escapeHtml(s.status)}</span></td>
         <td class="num">${rules}</td>
         <td class="num">${escapeHtml(duration)}</td>
-        <td class="detail">${escapeHtml(s.detail ?? "—")}${s.error ? `<div class="msg">${escapeHtml(s.error)}</div>` : ""}${s.installHint ? `<div class="msg">install: ${escapeHtml(s.installHint)}</div>` : ""}</td>
+        <td class="detail">${escapeHtml(s.detail ?? "—")}${s.error ? `<div class="msg">${escapeHtml(s.error)}</div>` : ""}${s.warning ? `<div class="msg">warning: ${escapeHtml(s.warning)}</div>` : ""}${s.installHint ? `<div class="msg">install: ${escapeHtml(s.installHint)}</div>` : ""}</td>
       </tr>`;
     })
     .join("\n");
