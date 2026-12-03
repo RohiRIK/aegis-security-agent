@@ -257,4 +257,3 @@ describe("runToolsCommand", () => {
     expect(output).toContain("no tool = all tools");
   });
 });
-

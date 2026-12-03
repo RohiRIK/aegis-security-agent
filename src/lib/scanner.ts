@@ -86,6 +86,69 @@ async function killProcessGroup(proc: { pid: number; kill: (signal?: number | No
   }
 }
 
+type GroupLeader = { pid: number; kill: (signal?: number | NodeJS.Signals) => void };
+
+/**
+ * Tool processes currently running. Each leads its own process group
+ * (`detached`), so a Ctrl-C to the terminal does not reach them and nothing
+ * else would stop them if `aegis scan` were interrupted.
+ */
+const inFlight = new Set<GroupLeader>();
+
+/** How many tool processes are running right now (for tests and diagnostics). */
+export function inFlightScannerCount(): number {
+  return inFlight.size;
+}
+
+/** Stops every running tool's process group (SIGTERM, then SIGKILL after `graceMs`). */
+export async function killInFlightScanners(graceMs = KILL_GRACE_MS): Promise<void> {
+  await Promise.all([...inFlight].map((proc) => killProcessGroup(proc, graceMs)));
+  inFlight.clear();
+}
+
+/** Extra work to do on SIGINT/SIGTERM, e.g. removing a temp clone. */
+const signalCleanups = new Set<() => Promise<void> | void>();
+
+/** Registers cleanup for an interrupted scan. Returns a function that unregisters it. */
+export function onScanInterrupt(fn: () => Promise<void> | void): () => void {
+  signalCleanups.add(fn);
+  return () => signalCleanups.delete(fn);
+}
+
+/** Exit code for a signal, shell convention: 128 + signal number (SIGINT 130, SIGTERM 143). */
+export const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const;
+
+let signalHandlersInstalled = false;
+let interrupted = false;
+
+/**
+ * Installs SIGINT/SIGTERM handlers (once per process) that stop every running
+ * tool's process group, run registered cleanups, and exit 130 / 143. Without
+ * this, interrupting `aegis scan` left semgrep-core / pysemgrep running in
+ * their own groups. A second signal while cleaning up SIGKILLs at once.
+ */
+export function installScanSignalHandlers(exit: (code: number) => void = (code) => process.exit(code)): void {
+  if (signalHandlersInstalled) return;
+  signalHandlersInstalled = true;
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => {
+      const code = SIGNAL_EXIT_CODES[signal];
+      if (interrupted) {
+        // Second signal: no more grace.
+        void killInFlightScanners(0).finally(() => exit(code));
+        return;
+      }
+      interrupted = true;
+      process.stderr.write(`\n[AEGIS] ${signal}: stopping ${inFlight.size} running tool(s)…\n`);
+      void (async () => {
+        await killInFlightScanners(KILL_GRACE_MS).catch(() => {});
+        for (const fn of signalCleanups) await Promise.resolve(fn()).catch(() => {});
+        exit(code);
+      })();
+    });
+  }
+}
+
 export async function runScannerWithTimeout(
   argv: string[],
   budgetMs: number,
@@ -101,6 +164,8 @@ export async function runScannerWithTimeout(
       // Own process group, so a timeout can kill grandchildren (see killProcessGroup).
       detached: true,
     });
+    inFlight.add(proc);
+    void proc.exited.then(() => inFlight.delete(proc), () => inFlight.delete(proc));
 
     const timeout = new Promise<{ status: "timeout" }>((resolve) => {
       timer = setTimeout(() => resolve({ status: "timeout" }), budgetMs);

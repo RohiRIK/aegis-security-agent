@@ -18,6 +18,7 @@ No field ever holds a plaintext secret. Secret scanners hash the matched value (
 | `durationMs` | number | Wall-clock time for the whole scan |
 | `filesScanned` | number | Files read by the built-in walker |
 | `counts` | object | `{ critical, high, medium, low, info }` after de-duplication |
+| `countsByTool` | object | Per tool name: `{ critical, high, medium, low, info, total, reported }`. `total` counts findings this tool is the primary for (the totals add up to `findings.length`); `reported` also counts findings it reported that merged under another tool. Every tool in `tools[]` appears, with zeros when it found nothing. Recomputed from `findings` when a `report.json` is loaded |
 | `rawFindingCount` | number | Findings before cross-tool de-duplication |
 | `degraded` | string[] | Tools that timed out or crashed |
 | `skipped` | string[] | Tools skipped because they are not installed |
@@ -36,6 +37,7 @@ No field ever holds a plaintext secret. Secret scanners hash the matched value (
 | `ruleCount` | number? | Built-in families only |
 | `installHint` | string? | Set when `skipped` because the tool is not installed |
 | `error` | string? | Set on `timeout` / `error`: exit code and the last lines of stderr |
+| `warning` | string? | Set when the tool ran but reported problems of its own, e.g. `semgrep reported 2 error(s) — PartialParsing in 2 file(s): …` (files Semgrep could only partly analyse). The status stays `ok` |
 
 ### `findings[]`
 
@@ -44,7 +46,7 @@ No field ever holds a plaintext secret. Secret scanners hash the matched value (
 | `tool` | string | Primary tool: the one whose hit was kept when duplicates merged (the worst severity) |
 | `ruleId` | string | Rule id, prefixed by tool for external SAST/secret tools (`semgrep/…`, `trufflehog/…`); a CVE / GHSA id for Trivy |
 | `title` | string | Short description from the tool |
-| `severity` | string | `critical`, `high`, `medium`, `low` or `info` |
+| `severity` | string | `critical`, `high`, `medium`, `low` or `info`. Capped at `low` on test and example paths (see `context`) |
 | `file` | string? | Path relative to the scan root (for Trivy: the lockfile) |
 | `line` | number? | 1-based start line, when the tool reports one |
 | `cwe` | string[] | `CWE-<n>` ids from the tool's own metadata (Semgrep rule metadata, Trivy advisories, njsscan), `CWE-798` for secret hits. Empty when the tool gives none. A mapping table for the built-in rules lands in a later slice |
@@ -53,10 +55,26 @@ No field ever holds a plaintext secret. Secret scanners hash the matched value (
 | `fingerprint` | string | 12 hex chars: a hash of the tool, rule id and **repo-relative** path and line (Trivy: package, installed version and lockfile). It does not depend on where the tree is checked out, and TruffleHog's `verified` flag is not part of it, so `--verify-secrets` does not change it. Stable across runs for the same tool, rule and location |
 | `tools` | string[] | Every tool that reported this finding, sorted |
 | `package` | string? | `name@installedVersion` for dependency findings |
+| `packageName` | string? | Dependency findings (Trivy): the package name |
+| `installedVersion` | string? | Dependency findings: the version in the lockfile |
+| `fixedVersion` | string? | Dependency findings: the first fixed version(s), as Trivy reports them (may be a comma-separated list) |
+| `context` | string? | `test` or `example` when `file` is on such a path (see [Path context](#path-context)) |
+| `originalSeverity` | string? | The tool's or rule's severity before the path-context cap; set only when the cap lowered it |
+
+## Path context
+
+A finding whose `file` is a test, fixture, QA or example path is **kept**, marked with `context`, and its `severity` is capped at `low`; the severity it had is kept in `originalSeverity`. This applies to every tool (built-in rules, Semgrep, TruffleHog, Trivy, …), before de-duplication, so merged findings agree. Nothing is dropped because of its path; to drop a path use `exclude_paths` in `aegis-rules.json`.
+
+| `context` | Paths (repo-relative, case-insensitive) |
+|-----------|------------------------------------------|
+| `test` | a `test/`, `tests/`, `__tests__/`, `__mocks__/`, `__fixtures__/`, `__snapshots__/`, `fixture(s)/`, `spec(s)/`, `e2e/`, `testdata/`, `test-data/`, `mock(s)/` directory; `scripts/qa/`; files named `*.test.*`, `*.spec.*`, `*.snap`, `*.stories.*`, `*.e2e.*`, `*_test.*`, `test_*.py`, `*_spec.rb`, `conftest.py` |
+| `example` | an `example(s)/` or `sample(s)/` directory (including `docs/examples/`); files named `*.example` / `*.sample` (optionally with a further extension, `config.sample.json`) |
+
+A real credential committed to a fixture is still a leaked credential, which is why these findings stay in the report (at `low`) instead of disappearing. Source: `src/core/path-context.ts`.
 
 ## De-duplication
 
-After paths are made root-relative and `exclude_paths` is applied, findings from **different** tools merge when all of these hold:
+After paths are made root-relative (POSIX separators, no `./` or `a/../` segments; a tool that reports the root's realpath, such as `/private/tmp/…` for `/tmp/…` on macOS, is handled too; a path outside the root stays absolute), `exclude_paths` is applied and path context is marked, findings from **different** tools merge when all of these hold:
 
 1. same `file`, and
 2. both have a line within ±2 of each other, or neither has a line, and
@@ -66,8 +84,30 @@ Two findings from the **same** tool are never merged (the tool already de-duplic
 
 ## `summary.json`
 
-Small companion file in each run directory: `schema`, `repo`, `target`, `date`, `commit`, `findings` (severity counts), `total`, `rawFindingCount`, `degraded`, `skipped`.
+Small companion file in each run directory, for cron jobs and dashboards that should not parse `report.json`:
+
+| Field | Meaning |
+|-------|---------|
+| `schema`, `aegisVersion`, `repo`, `target`, `date`, `startedAt`, `commit` | As in the document |
+| `findings` | Severity counts after de-duplication |
+| `total`, `rawFindingCount` | Findings after / before de-duplication |
+| `byTool` | Per-tool counts, the same shape as `countsByTool` |
+| `tools` | One entry per tool: `name`, `version`, `status`, plus `error`, `warning`, `installHint`, or `reason` (why a disabled tool was skipped) when set |
+| `degraded` | Tools that timed out or crashed |
+| `skipped` | Tools not installed |
+| `disabled` | Tools turned off by `--scanners` / `--scanner-disable` / `aegis-rules.json` |
+| `warnings` | Tools that ran but reported problems of their own (`tools[].warning`) |
 
 ## SARIF
 
-`report.sarif` (and `aegis report <run> --format sarif`) is SARIF 2.1.0 with one result per de-duplicated finding. Each result has `fingerprints["aegis/v2"]` and `partialFingerprints["aegis/v2"]` (both the finding's fingerprint; GitHub code scanning matches alerts between uploads by `partialFingerprints`) and `properties.tools`, plus `properties.cwe`, `properties.owasp` and `properties.package` when set. Each rule carries its CWE ids as `properties.tags`.
+`report.sarif` (and `aegis report <run> --format sarif`) is SARIF 2.1.0 with **one run per tool**: `runs[].tool.driver.name` is the tool (`semgrep`, `trivy`, `trufflehog`, `gitleaks`, `njsscan`, or a built-in family such as `gitleaks-replacement`), `driver.version` is that tool's version (`semanticVersion` too when it is semver; the built-ins carry the Aegis version and `driver.properties.builtin: true`), and `driver.properties.orchestrator` is `aegis-security-agent` with `orchestratorVersion`. A tool that ran and found nothing still gets a run with no results; a skipped tool gets none. Each run's `invocations[0]` has `executionSuccessful` (false for `timeout` / `error`), `startTimeUtc`, `properties.status` and `properties.durationMs`, and the tool's error or warning as `toolExecutionNotifications`. With no tools and no findings the log holds a single empty `aegis-security-agent` run.
+
+There is one result per de-duplicated finding, in its primary tool's run. Each result has:
+
+- `fingerprints["aegis/v2"]` and `partialFingerprints["aegis/v2"]` (both the finding's fingerprint; GitHub code scanning matches alerts between uploads by `partialFingerprints`);
+- `locations[0].physicalLocation.artifactLocation.uri` repo-relative with `uriBaseId: "%SRCROOT%"` (for Trivy: the lockfile, with no `region`); an absolute path outside the scan root is a `file://` URI without a base;
+- `properties.scanner` (primary tool), `properties.tools` (every tool), `properties.severity` (the Aegis severity, so `critical` and `high` stay distinct although both are SARIF `level: error`) and `properties["security-severity"]` (`9.5` critical, `8.0` high, `5.5` medium, `2.0` low, `0.0` info — the score GitHub code scanning shows as Critical / High / Medium / Low);
+- `properties.context` and `properties.originalSeverity` for test / example paths;
+- `properties.cwe`, `properties.owasp`, `properties.package`, `properties.packageName`, `properties.installedVersion` and `properties.fixedVersion` when set.
+
+Each rule carries its CWE ids as `properties.tags`, and its `defaultConfiguration.level` and `properties["security-severity"]` follow the worst result of that rule.

@@ -28,6 +28,8 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
 - SARIF result `fingerprints` are now keyed `aegis/v2` (they were `aegis/v1`), and results now also carry `partialFingerprints["aegis/v2"]`, which is what GitHub code scanning matches alerts on. The fingerprint values themselves change (repo-relative paths; see Fixed), so code-scanning tools treat existing alerts as new once.
 - **`--timeout` is clamped to 24 h** (86400 s); larger values used to overflow the timer.
 - `aegis scan --out` and `aegis report --output` write files with mode `0600`.
+- **SARIF has one run per tool** (round 1, Argus). `runs[].tool.driver` is the tool that found the issue (`semgrep`, `trivy`, `trufflehog`, a built-in family, …) with that tool's version; it used to be a single `aegis-security-agent` run that credited every result to Aegis. Results carry `properties.scanner`, `properties.severity` (the Aegis severity, so critical and high stay distinct) and `properties["security-severity"]`; repo-relative URIs use `uriBaseId: "%SRCROOT%"`. Consumers that read `runs[0]` only must iterate `runs`. See `docs/SCHEMA.md#sarif`.
+- **Findings on test, fixture, QA and example paths are kept, marked and capped at `low`** instead of being reported at full severity (secret rules) or silently dropped (rules that had a test-path exclude). They carry `context: "test" | "example"` and `originalSeverity`. The test-path pattern now also covers `test_*.py`, `scripts/qa/`, `__snapshots__/`, `test-data/`, `*.e2e.*`, `*_spec.rb` and `*.example` / `*.sample` files. See `docs/SCHEMA.md#path-context`.
 - `.aegisignore` in the scan target is now only read for a trusted local target (never for a git-URL clone); see `--ignore-target-config` under Added.
 
 ### Added
@@ -40,6 +42,10 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
 - `aegis scan --ignore-target-config`: skip the target's own `aegis-rules.json` and `.aegisignore` (for a local checkout you don't trust). A clone from a git URL always ignores both. Documented in `docs/CLI.md`.
 - A `WARNING: no external scanner ran` line on stderr when no external tool was installed or selected, since the result is then built-in pattern checks only.
 - Built-in secret matches carry an in-memory sha256 of the matched value (never serialized), so two different credentials on nearby lines are no longer merged by the cross-tool de-duplication.
+- `summary.json` gains `aegisVersion`, `startedAt`, `byTool` (per-tool severity counts, plus `reported` for findings merged under another tool), `tools` (each tool's version, status, error / warning / install hint / disabled reason), `disabled` and `warnings`. `report.json` gains `countsByTool`.
+- Trivy findings carry `packageName`, `installedVersion` and `fixedVersion` as separate fields in `report.json` and SARIF, next to `package` (`name@version`) and the lockfile location.
+- A tool that ran but reported its own problems gets a `warning` (kept `ok`): Semgrep's `errors[]` (for example files it could only partly parse) used to be discarded, so a clean Semgrep result could hide files it never analysed. Shown on stderr, in HTML / Markdown, in `summary.json` and as a SARIF `toolExecutionNotifications` entry.
+- `aegis scan` handles SIGINT / SIGTERM: every running tool's process group is stopped (SIGTERM, SIGKILL after 2 s; a second signal kills at once), a temp clone is removed, and the scan exits `130` / `143`. Before, tools in their own process group (Semgrep's semgrep-core / pysemgrep workers) kept running after Ctrl-C or a SIGTERM.
 - Tests: the orchestrator (timeouts, crashes, missing tools, selection), de-duplication, the report document round trip, and that auto-update stays off unless `AEGIS_TOOLS_AUTO_UPDATE=1`.
 
 ### Changed
@@ -64,6 +70,14 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
 - `parseReportDocument` (used by `aegis report`) did not validate what it read: a hand-edited `report.json` could put a string in `counts` or an arbitrary `severity` and have it printed into the HTML and Markdown output. Counts are now non-negative integers, severities must be one of the five levels (otherwise the report is rejected), and text and list fields are forced to strings. Markdown output also escapes `degraded`, `skipped` and `severity`, and `escapeMdCell` now escapes `[ ] ( ) !` so a value cannot become a link or an image.
 - A timed-out tool left its child processes running (Semgrep's workers): tools now run in their own process group, which gets SIGTERM and then SIGKILL after 2 s. The timeout timer is cleared when the tool finishes.
 - `aegis tools status` column padding: the State and Version columns were padded after colouring, so the escape codes were counted as width and the columns did not line up.
+- Round 1 (Argus) rule noise in the built-in families:
+  - `js-child-process-template-string` matched any `.exec(`…`)`, including SQLite / Drizzle `db.exec` and `RegExp#exec`. It now matches bare `exec` / `execSync` / `spawn` / `execFile` calls and calls on a `child_process` / `cp` handle only.
+  - `shell-recursive-force-remove-root` matched `rm -f "$file"` (the `-r` was optional). It now needs both recursive and force (`-rf`, `-fr`, `-r -f`, `--recursive --force`).
+  - `private-key-block` fired on a PEM header alone inside a string literal (a format check such as `toContain("-----BEGIN … KEY-----")`), which carries no key material.
+  - `hardcoded-ipv4` fired on ASN.1 OIDs (`1.3.6.1.5.5.7.3.2`, `OID_… = "2.5.4.3"`), spec section numbers (`§3.1.3.7`) and SVG path / point data. Four-number windows inside a longer dotted run no longer match, and those lines are skipped.
+  - `high-entropy-string-assignment` fired on kebab-case ids (`m365-groups-activity`), lower-case URL paths and character-set literals (`abcdef…`). Dashed hex / UUID-style values still report.
+  - `weak-hash-sha1-broad` / `weak-hash-md5-broad` duplicated the language-specific rule on the same `createHash("sha1")` line; each construction is now one finding.
+- Paths in every output are repo-relative and normalised (`./` and `a/../` segments removed), including when a tool reports the scan root's realpath (macOS `/private/tmp` for `/tmp`).
 - `aegis-rules.json` `custom_scanners` was never read (the parser only knew `scanners`). Both keys are now accepted; `scanners` wins per scanner. This repo's own config is renamed to `scanners`, so its `hardcoded-ip: false` now takes effect.
 - `aegis scan --help` now lists `--scanners` (and every other accepted flag).
 - `aegis tools install --ci` was ignored; it now fails unless the tool ends up installed at its pin.

@@ -7,6 +7,7 @@ import { runCommandCapture } from "../lib/base.ts";
 import { emptySelection, type ScannerSelection } from "../core/rules-config.ts";
 import { ALL_SCAN_TOOLS, EXTERNAL_TOOLS, scanDirectory } from "../core/orchestrator.ts";
 import { SCAN_ERROR_EXIT_CODE, USAGE_EXIT_CODE } from "../core/severity.ts";
+import { installScanSignalHandlers, onScanInterrupt } from "../lib/scanner.ts";
 import { findingsToSarif } from "../sarif/builder.ts";
 import { renderReportHtml } from "../report/html.ts";
 import { renderReportMarkdown } from "../report/markdown.ts";
@@ -397,7 +398,10 @@ export async function runScan(flags: ScanFlags): Promise<number> {
     return USAGE_EXIT_CODE;
   }
 
+  // Ctrl-C / SIGTERM must not leave tool process groups (Semgrep workers) or a temp clone behind.
+  installScanSignalHandlers();
   let tempCloneDir: string | null = null;
+  let unregisterCleanup: (() => void) | undefined;
   try {
     const resolved = await resolveScanTarget(flags);
     if (resolved.error) {
@@ -405,6 +409,10 @@ export async function runScan(flags: ScanFlags): Promise<number> {
       return SCAN_ERROR_EXIT_CODE;
     }
     tempCloneDir = resolved.tempCloneDir;
+    if (tempCloneDir) {
+      const cloneDir = tempCloneDir;
+      unregisterCleanup = onScanInterrupt(() => rm(cloneDir, { recursive: true, force: true }).then(() => {}));
+    }
     const dir = resolved.dir;
     if (!(await isDirectory(dir))) {
       process.stderr.write(`[AEGIS] Scan target is not a directory: ${dir}\n`);
@@ -479,6 +487,7 @@ export async function runScan(flags: ScanFlags): Promise<number> {
     process.stderr.write(`[AEGIS] Scan error: ${error instanceof Error ? error.message : String(error)}\n`);
     return SCAN_ERROR_EXIT_CODE;
   } finally {
+    unregisterCleanup?.();
     if (tempCloneDir) {
       await rm(tempCloneDir, { recursive: true, force: true }).catch(() => {});
     }

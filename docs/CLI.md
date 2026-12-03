@@ -50,7 +50,7 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
     --help, -h                   Show this help
 
   Names semgrep, trivy, trufflehog, gitleaks, njsscan, custom-patterns, gitleaks-replacement, path-traversal, hardcoded-ip, weak-crypto
-  Exit  0 scan ran (whatever it found) · 2 usage error · 3 could not run, or a tool failed with --strict-tools
+  Exit  0 scan ran (whatever it found) · 2 usage error · 3 could not run, or a tool failed with --strict-tools · 130/143 interrupted
 ```
 
 A positional non-flag argument is the target (same as `--target`). A second positional, an unknown flag, a flag missing its value, a bad `--timeout` / `--max-repo-size-mb`, or an unknown name in `--scanners` / `--scanner-disable` is a usage error (exit 2) and nothing is scanned.
@@ -79,6 +79,8 @@ TruffleHog always runs with `--no-update`, so it cannot replace its own sha256-p
 - File paths in findings are made relative to the scan root, then `exclude_paths` is applied and findings are de-duplicated across tools (see [SCHEMA.md](SCHEMA.md#de-duplication)).
 - Catalog (unless `--no-catalog`): `~/.aegis/<repo>/<YYYY-MM-DD>/<HHMMSS>/` containing `report.json`, `report.html`, `report.sarif` and `summary.json`. The date and `HHMMSS` segments are **UTC**. Override the root with `AEGIS_HOME`.
 - `--out <file>` writes one more report; the format comes from the extension (`.md`/`.markdown`, `.sarif`, `.json`, anything else HTML). The file is created with mode `0600`, and an existing file is tightened to `0600`, like the catalog. `aegis report --output` does the same.
+- Findings on test, fixture, QA and example paths are kept but marked `context: test|example` and capped at `low` (the tool's severity stays in `originalSeverity`); see [SCHEMA.md](SCHEMA.md#path-context).
+- A tool that ran but reported its own problems (for Semgrep: files it could only partly parse) stays `ok` and gets a `warning`, printed on stderr and kept in every report.
 - `--json` writes the `aegis/v2` report document ([SCHEMA.md](SCHEMA.md)) to stdout. Without `--json`, a one-line summary plus one line per failed or not-installed tool goes to stderr.
 - When **no** external tool ran (none installed, or none selected), stderr gets a `WARNING: no external scanner ran` line, in both modes: the result is then built-in pattern checks only and is weak evidence of a clean tree.
 
@@ -101,6 +103,7 @@ Use `--ignore-target-config` for a local checkout of a repo you do not trust (a 
 | 0 | The scan ran, including when it found issues and when a tool was skipped, timed out or crashed |
 | 2 | Usage error: unknown command or flag, missing or invalid flag value, unknown scanner name |
 | 3 | The scan could not run (bad target, `--subpath` escape, refused git URL, clone failure, size guard, runtime error), or `--strict-tools` was given and a tool timed out or crashed |
+| 130 / 143 | Interrupted by SIGINT (Ctrl-C) / SIGTERM. Every running tool's process group is stopped first (SIGTERM, then SIGKILL after 2 s), and a temp clone is removed |
 
 There is no verdict exit code and no `--fail-on`.
 
