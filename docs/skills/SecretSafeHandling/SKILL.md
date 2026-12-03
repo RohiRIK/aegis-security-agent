@@ -27,5 +27,5 @@ Reference secret interfaces without exposing secret values.
 
 ## Not This Skill
 
-- Not for secret scanning, incident verdicts, or provider-side breach analysis.
-- Hand off to @aegis for detection runs, deep audits, or formal security judgments.
+- Not for secret scanning or provider-side breach analysis.
+- Run `aegis scan` for detection runs and read its report for findings.

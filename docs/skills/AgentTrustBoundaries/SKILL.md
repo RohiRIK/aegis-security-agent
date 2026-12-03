@@ -27,5 +27,5 @@ Keep instruction authority separate from external payloads.
 
 ## Not This Skill
 
-- Not for scanner execution, exploit confirmation, or security verdicts.
-- Hand off to @aegis for repo scans, deep audits, or SAFE/RISKY/BLOCKED judgments.
+- Not for scanner execution or exploit confirmation.
+- Run `aegis scan` for repo scans and read its report for findings.

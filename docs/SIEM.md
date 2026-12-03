@@ -1,68 +1,50 @@
-# SIEM Integration Guide
+# SIEM and machine-readable output
 
-Aegis Security Agent provides a structured audit trail designed for ingestion by Security Information and Event Management (SIEM) systems. All security decisions, scanner findings, and policy matches are recorded in a machine-readable format.
+> **Legacy for the event log.** The `aegis/v1` NDJSON audit trail documented here is still defined in `src/events/types.ts`, and `aegis report` can still convert a file of those events to SARIF. **`aegis scan` does not write this log.** Nothing in the current scan path calls `emitEvent()`. Treat shipper configs for `.aegis/audit.jsonl` as useful only if you still have a file from an older Aegis, or a tool of your own that writes the schema.
 
-## NDJSON Format Reference
+## What to ingest today
 
-Aegis emits events in Newline Delimited JSON (NDJSON) format using the `aegis/v1` schema. Each line in the audit log is a self-contained JSON object.
+For a current scan, use the catalog (paths are **UTC**):
 
-### Event Schema
+| Artifact | Path | Use |
+|----------|------|-----|
+| SARIF 2.1.0 | `$AEGIS_HOME/<repo>/<YYYY-MM-DD>/<HHMMSS>/report.sarif` | Code-scanning / SIEM tools that already speak SARIF |
+| `summary.json` | same directory | Repo, commit, severity counts, degraded scanner list. No `verdict` field. |
+| `--json` | stdout from `aegis scan --json` | Summary plus the `findings` array |
+
+Override the catalog root with `AEGIS_HOME` (default `~/.aegis`).
+
+`aegis report` reads `.aegis/audit.jsonl` under the current working directory (or `--input`) and writes SARIF to stdout or `--output`. A missing file produces an empty SARIF and exit 0. See [CLI.md](CLI.md#aegis-report).
+
+A 1.0 merged schema (`aegis/v2` with CWE / OWASP fields) is planned and is not emitted today.
+
+## Legacy `aegis/v1` schema
+
+Each line of an old audit log is one JSON object:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `schema` | string | Always `aegis/v1`. |
-| `id` | string | Unique UUID for the event. |
-| `ts` | string | ISO 8601 timestamp of the event. |
-| `source` | string | Origin of the event: `plugin`, `hook`, `agent`, or `cli`. |
-| `kind` | string | The type of event (e.g., `policy.match`, `scanner.finding`). |
-| `severity` | string | Event severity: `critical`, `high`, `medium`, `low`, or `info`. |
-| `subject` | string | The primary object of the event (e.g., a file path or command). |
-| `outcome` | string | The action taken: `allow`, `warn`, `block`, or `skip`. |
-| `message` | string | Human-readable summary of the event. |
-| `evidence` | object | (Optional) Supporting data such as scanner findings or raw output. |
-| `policy` | object | (Optional) The policy rule and action that triggered the event. |
-| `correlation`| object | (Optional) IDs to link events to a `sessionId` or `toolCall`. |
-| `degraded` | boolean | (Optional) True if Aegis is running in a degraded state. |
+| `schema` | string | Always `aegis/v1` |
+| `id` | string | UUID |
+| `ts` | string | ISO 8601 timestamp |
+| `source` | string | `plugin`, `hook`, `agent`, or `cli` (plugin/hook sources are from removed features) |
+| `kind` | string | e.g. `policy.match`, `scanner.finding`, `scanner.summary`, `session.start` |
+| `severity` | string | `critical`, `high`, `medium`, `low`, or `info` |
+| `subject` | string | Primary object (path or command) |
+| `outcome` | string | `allow`, `warn`, `block`, or `skip` (`block` is leftover; Aegis no longer blocks) |
+| `message` | string | Human-readable summary |
+| `evidence` | object | Optional supporting data |
+| `policy` | object | Optional; leftover from the removed policy file |
+| `correlation` | object | Optional `sessionId` / `toolCall` |
+| `degraded` | boolean | Optional |
 
-### Annotated Example
+The type `AegisEvent` and helper `createEvent()` still exist for tests and for `aegis report`. Kinds such as `policy.match`, `env.redaction`, `permission.warning` and `install.warning` are not produced by `aegis scan`.
 
-```json
-{
-  "schema": "aegis/v1",
-  "id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
-  "ts": "2026-05-09T14:30:00.123Z",
-  "source": "plugin",
-  "kind": "scanner.finding",
-  "severity": "high",
-  "subject": "src/server.ts",
-  "outcome": "warn",
-  "message": "Semgrep found a potential SQL injection vulnerability",
-  "evidence": {
-    "scanner": "semgrep",
-    "ruleId": "typescript.node.security.audit.sql-injection"
-  },
-  "correlation": {
-    "sessionId": "ses_abc123",
-    "toolCall": "call_xyz789"
-  }
-}
-```
+## Historical shipper examples
 
-## File Location
+These assume a file at `${PROJECT_ROOT}/.aegis/audit.jsonl`, which **current scans do not create**. They are kept so an existing log can still be shipped.
 
-The audit log is written to:
-
-`${PROJECT_ROOT}/.aegis/audit.jsonl`
-
-- **Append-only**: Aegis only appends to this file.
-- **Concurrency**: The file is safe for concurrent reads as NDJSON is append-safe.
-- **Rotation**: Aegis does not perform log rotation. See the [Log Rotation](#log-rotation) section for recommendations.
-
-## Shipper Configurations
-
-### Vector (Recommended)
-
-Vector is a high-performance observability data pipeline. Use this configuration to parse the NDJSON and send it to Splunk HEC.
+### Vector → Splunk HEC
 
 ```toml
 [sources.aegis_audit]
@@ -76,99 +58,22 @@ inputs = ["aegis_audit"]
 source = ". = parse_json!(.message)"
 
 [sinks.splunk_hec]
-type = "splunk_hec_logs"
+type = "splunk_hec"
 inputs = ["parse_aegis"]
-endpoint = "https://splunk-hec.example.com:8088"
+uri = "https://http-inputs.splunk.example:8088"
 token = "${SPLUNK_HEC_TOKEN}"
-index = "security"
 ```
 
-### Fluent Bit
-
-Fluent Bit is a lightweight log processor and forwarder.
-
-```ini
-[INPUT]
-    Name        tail
-    Path        ${PROJECT_ROOT}/.aegis/audit.jsonl
-    Parser      json
-    Tag         aegis.audit
-
-[OUTPUT]
-    Name        datadog
-    Match       aegis.audit
-    Host        http-intake.logs.datadoghq.com
-    TLS         On
-    compress    gzip
-    apikey      ${DD_API_KEY}
-    dd_service  aegis-security-agent
-    dd_source   aegis
-```
-
-### Splunk Universal Forwarder
-
-Add this to your `inputs.conf` to monitor the audit log.
-
-```ini
-[monitor://${PROJECT_ROOT}/.aegis/audit.jsonl]
-index = security
-sourcetype = _json
-disabled = 0
-```
-
-### Datadog Agent
-
-Add a configuration file to `conf.d/aegis.yaml`.
+### filebeat
 
 ```yaml
-logs:
-  - type: file
-    path: ${PROJECT_ROOT}/.aegis/audit.jsonl
-    service: aegis-security-agent
-    source: aegis
-    sourcecategory: security
+filebeat.inputs:
+  - type: log
+    enabled: true
+    paths:
+      - ${PROJECT_ROOT}/.aegis/audit.jsonl
+    json.keys_under_root: true
+    json.add_error_key: true
 ```
 
-## Log Rotation
-
-Since Aegis does not rotate logs, use `logrotate` to manage file size.
-
-Example `/etc/logrotate.d/aegis`:
-
-```text
-${PROJECT_ROOT}/.aegis/audit.jsonl {
-    daily
-    rotate 7
-    compress
-    delaycompress
-    missingok
-    notifempty
-    copytruncate
-}
-```
-
-Note: `copytruncate` is recommended to ensure the file handle remains valid for the Aegis process.
-
-## Querying the Audit Log
-
-Use `jq` to query the local audit log for quick analysis.
-
-### Filter by severity
-```bash
-jq 'select(.severity == "high")' .aegis/audit.jsonl
-```
-
-### Filter by kind
-```bash
-jq 'select(.kind == "scanner.finding")' .aegis/audit.jsonl
-```
-
-### Count findings per session
-```bash
-jq -s 'group_by(.correlation.sessionId) | map({session: .[0].correlation.sessionId, count: length})' .aegis/audit.jsonl
-```
-
-### List unique rules triggered
-```bash
-jq -r 'select(.evidence.ruleId != null) | .evidence.ruleId' .aegis/audit.jsonl | sort | uniq
-```
+Prefer ingesting `report.sarif` or `summary.json` for new deployments.

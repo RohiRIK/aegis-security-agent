@@ -5,7 +5,7 @@ import type { AegisEventSeverity, NormalizedFinding } from "../events/types.ts";
 /**
  * Adapters for optional third-party scanners. Neither binary ships with Aegis:
  * when one is absent the scan records it as `skipped` rather than `degraded`,
- * so an optional tool's absence never changes the verdict or the exit code.
+ * so an optional tool's absence never changes the findings or the exit code.
  */
 
 export type OptionalScannerName = "gitleaks" | "njsscan";
@@ -176,7 +176,7 @@ export async function isScannerAvailable(binary: string): Promise<boolean> {
 
 /**
  * gitleaks argv for a directory scan. `--exit-code 0` keeps a findings result
- * from looking like a tool failure; the verdict comes from Aegis, not gitleaks.
+ * from looking like a tool failure; the exit code comes from Aegis, not gitleaks.
  */
 export function gitleaksArgv(dir: string): string[] {
   return [

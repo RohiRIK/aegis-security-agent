@@ -7,15 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### ⚠ BREAKING
+Aegis is now a scan-and-report tool. It reports findings and never blocks, gates or approves anything.
+
+- **Verdicts and gating removed.** There is no SAFE / RISKY / BLOCKED verdict any more. `aegis scan` exits `0` whenever the scan ran, whatever it found, and `3` only when it could not run (bad target, clone failure, runtime error). The old exit codes `1` (RISKY) and `2` (BLOCKED) are gone, so CI jobs that gated on them must read `summary.json` or the SARIF instead. Reports show severity counts and the findings, with no verdict wording.
+- **`aegis verdict` command and the verdict audit log removed** (`src/lib/verdict-log.ts`, `src/core/verdict.ts`).
+- **Catalog layout changed.** Reports are written to `~/.aegis/<repo>/<YYYY-MM-DD>/<HHMMSS>/` (UTC date and time; was `.../<verdict>/`), and `verdict.json` is now `summary.json` (no `verdict` field; `findings` still holds the severity counts).
+- **`aegis install` and its flags removed** (`--opencode`, `--claude`, `--force`, `--skip-docker`), along with the `docker info` check.
+- **OpenCode plugin removed**: `src/opencode/`, `opencode.json`, `.opencode/`, the `@opencode-ai/plugin` dependency, and the `main` / `exports` entries of `package.json` that only served it. The `aegis` bin is unchanged. The package no longer has runtime dependencies.
+- **Claude Code hooks removed**: `src/hooks/`, `src/lib/hooks-template.ts` and the `dist/hooks` build step. The command router, the policy file (`aegis-policy.json`, `./policy-schema` export, `src/types/policy.ts`) and the command-gating helpers in `src/core/security.ts` (high-risk pattern matching, install-command parsing, sensitive-file and env stripping, single-package Trivy and Semgrep gates) are gone with them.
+- **Docker sandbox, HITL / `approve_deploy`, varlock (`.env.schema`) and Graphify removed.** The TruffleHog pre-commit pin in `.pre-commit-config.yaml` is removed; an optional snippet with pin 3.95.2 and `--no-verification` is in `docs/examples/pre-commit-trufflehog.yaml`.
+- Tool auto-update, previously read from `aegis-policy.json` (shipped as `false`), is now opt-in through `AEGIS_TOOLS_AUTO_UPDATE=1`.
+
 ### Changed
+- `docs/agents/aegis.md` and `docs/agents/AGENTS-security-section.md` rewritten as report-only; the AgentTrustBoundaries and SecretSafeHandling skills no longer hand off for verdicts.
+- `CLAUDE.md` directives drop the varlock, PostToolUse-hook and Docker sandbox sections.
+- The `command-path-safety` skill is no longer shipped as an active skill. Its content moved, unchanged apart from blocking and verdict language, to `skills/_advisory/command-path-safety/` (advisory reference) so the knowledge-skills slice can fold it into the CWE-78 / CWE-22 playbooks.
+- Historical docs (architecture, SPEC, research, OpenCode port and similar) were rewritten or removed in this slice; see Docs below.
+- CI now runs on pull requests to any base branch, so stacked PRs are checked.
+- `src/smoke-test.ts` drops checks for the removed sandbox, router, pre-commit and `.env.schema` features.
 - CI and the Release Please workflow pin Bun 1.4.5 instead of `latest`. `package.json` now declares `engines.bun` as `>=1.4.5`.
-- `dist/` is no longer committed (it was already listed in `.gitignore`). CI runs `bun run build`, and `prepublishOnly` still builds before npm publish. The `aegis` bin and `package.json` `main`/`exports`/`files` entries continue to point at `dist/` after that build.
-- npm publish lives only in `.github/workflows/release-please.yml`, and only when a GitHub release was actually created (`release_created == 'true'`). This fixes the Release Please check failure on main: v4's `releases_created` output can be true when only the release PR is updated, so ordinary pushes (including the MIT license merge) attempted `npm publish` of 0.3.0 and failed with E404.
+- `dist/` is no longer committed (it was already listed in `.gitignore`). CI runs `bun run build`, and `prepublishOnly` and `prepack` build before packing. The `aegis` bin and `package.json` `files` entry continue to point at `dist/` after that build, and `prepack` now builds it too, so `npm pack` and `npm publish` never ship a stale or empty `dist/`.
+- npm publish lives only in `.github/workflows/release-please.yml`, and only when a GitHub release was actually created (`release_created == 'true'`). This fixes the Release Please check failure on main: the publish steps were guarded by a bare `if:` on the action output, and outputs are strings, so the string `"false"` is truthy. Ordinary pushes (including the MIT license merge) therefore attempted `npm publish` of 0.3.0 and failed with E404.
 - Added `release-please-config.json` and `.release-please-manifest.json` with baseline `0.3.0`, so release-please will not reopen a 0.2.0 downgrade PR now that #3 is closed. A later 1.0.0 cut will use a `Release-As: 1.0.0` footer.
 
 ### Removed
 - `.github/workflows/release.yml`, the second npm publish path (tag push and `workflow_dispatch`).
 - Committed scratch under `tasks/` (now gitignored).
+
+### Docs
+- Rewrote README, `docs/README.md`, `docs/ARCHITECTURE.md` and `docs/CRON.md` for the scan-and-report orchestrator vision. Current behaviour is described as it is; 1.0 work (merged schema, de-duplication, OWASP / CWE mapping, zizmor, plugin) is marked planned and not claimed to work.
+- Added `docs/CLI.md` (matches `aegis --help` today, including flags that work but are missing from help), `docs/TOOLS.md` (licences, network use, install, TruffleHog verification still on until 1.0), and an optional pre-commit snippet at `docs/examples/pre-commit-trufflehog.yaml` (TruffleHog 3.95.2, `--no-verification --no-update`).
+- `docs/SIEM.md` is now a legacy note: `aegis scan` does not write `.aegis/audit.jsonl`; current machine-readable output is the catalog SARIF, `summary.json`, and `--json`.
+- `docs/SECURITY-HARDENING.md` rewritten around the current scan path (no verdict / hook language).
+- Documented that catalog `<YYYY-MM-DD>/<HHMMSS>` directories are UTC, and that the cron wrapper runs `scan --target` (it writes the catalog; it does not pass `--no-catalog --json`).
+- Removed stale docs (retained in git history): `docs/research/`, `docs/source-research/`, `docs/design/`, `docs/PLAN.md`, `docs/SPEC.md`, `docs/MEGA-EXPANSION.md`, `docs/FINAL-VERIFICATION.md`, `docs/AUDIT-claude-opus.md`, `docs/qa-report.md`, `docs/RECON-dual-purpose.md`, `docs/summary-letter.md`, `docs/ADR-opencode-port.md`, `docs/OPENCODE-PORT.md`, `docs/arch-review.md`, `docs/AEGIS.md`.
+- CONTRIBUTING now states the docs-in-sync rule. CI job `docs-sync` fails when `src/cli/**` changes without a `README.md`, `docs/`, or `CHANGELOG.md` change, unless the PR has the `docs-skip` label.
+- `.trufflehogignore` header no longer says the file was generated by `aegis install` (that command is gone).
 
 ## [0.3.0] - 2026-07-26
 

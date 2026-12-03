@@ -3,7 +3,6 @@ import { dirname, join } from "node:path";
 import { chmod } from "node:fs/promises";
 
 import { ensureDir } from "../lib/base.ts";
-import type { Verdict } from "../core/verdict.ts";
 
 /** Aegis catalog root: `~/.aegis`, overridable via AEGIS_HOME. */
 export function aegisHome(): string {
@@ -16,34 +15,38 @@ export function sanitizeRepoName(name: string): string {
   return cleaned.length > 0 ? cleaned : "repo";
 }
 
-/** Pure: `<root>/<repo>/<date>/<verdict>`. */
-export function catalogDir(root: string, repo: string, date: string, verdict: Verdict): string {
-  return join(root, sanitizeRepoName(repo), date, verdict);
+/** Pure: `<root>/<repo>/<date>/<runId>` (runId is a sortable time of day, e.g. `142530`). */
+export function catalogDir(root: string, repo: string, date: string, runId: string): string {
+  return join(root, sanitizeRepoName(repo), date, runId);
+}
+
+/** Time-of-day run id (`HHMMSS`, UTC) so several scans on one day keep separate reports. */
+export function newRunId(now: Date = new Date()): string {
+  return now.toISOString().slice(11, 19).replace(/:/g, "");
 }
 
 export type CatalogArtifacts = {
   html: string;
   sarif: unknown;
-  verdict: unknown;
+  summary: unknown;
 };
 
 /**
- * Writes report.html / report.sarif / verdict.json into
- * `<root>/<repo>/<date>/<verdict>/` and returns the directory path.
+ * Writes report.html / report.sarif / summary.json into
+ * `<root>/<repo>/<date>/<runId>/` and returns the directory path.
  */
 export async function writeReportCatalog(
-  input: { repo: string; date: string; verdict: Verdict },
+  input: { repo: string; date: string; runId?: string },
   artifacts: CatalogArtifacts,
   opts?: { root?: string },
 ): Promise<string> {
   const root = opts?.root ?? aegisHome();
-  const dir = catalogDir(root, input.repo, input.date, input.verdict);
+  const dir = catalogDir(root, input.repo, input.date, input.runId ?? newRunId());
   await ensureDir(dir);
   // Scan output may contain secret/vuln findings — restrict to owner only.
-  // Lock every level from the leaf up to (and including) root: the repo name,
-  // date, and verdict live in the *directory names*, so leaving intermediate
-  // dirs at umask-default (0o755) would leak the identity and risk verdict of
-  // scanned repos to other local users via a simple `ls`.
+  // Lock every level from the leaf up to (and including) root: the repo name
+  // and date live in the *directory names*, so leaving intermediate dirs at
+  // umask-default (0o755) would leak the identity of scanned repos to other local users via a simple `ls`.
   for (let cur = dir; cur.startsWith(root); cur = dirname(cur)) {
     await chmod(cur, 0o700);
     if (cur === root) break;
@@ -52,7 +55,7 @@ export async function writeReportCatalog(
   const files: [string, string][] = [
     ["report.html", artifacts.html],
     ["report.sarif", JSON.stringify(artifacts.sarif, null, 2)],
-    ["verdict.json", JSON.stringify(artifacts.verdict, null, 2)],
+    ["summary.json", JSON.stringify(artifacts.summary, null, 2)],
   ];
   for (const [name, contents] of files) {
     const p = join(dir, name);

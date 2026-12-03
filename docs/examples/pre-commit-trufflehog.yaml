@@ -1,0 +1,15 @@
+# Optional snippet — not installed or enabled by Aegis.
+# Pin matches scanners-manifest.json (TruffleHog 3.95.2).
+# --no-verification: do not send candidate secrets to providers.
+# --no-update: do not self-update the binary and break the pin.
+# Requires `trufflehog` 3.95.2 on PATH (language: system).
+repos:
+  - repo: https://github.com/trufflesecurity/trufflehog
+    rev: v3.95.2
+    hooks:
+      - id: trufflehog
+        name: TruffleHog secret scan
+        entry: trufflehog git file://. --since-commit HEAD --fail --no-verification --no-update
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]
