@@ -46,7 +46,7 @@ No field ever holds a plaintext secret. Secret scanners hash the matched value (
 | `tool` | string | Primary tool: the one whose hit was kept when duplicates merged (the worst severity) |
 | `ruleId` | string | Rule id, prefixed by tool for external SAST/secret tools (`semgrep/…`, `trufflehog/…`); a CVE / GHSA id for Trivy |
 | `title` | string | Short description from the tool |
-| `severity` | string | `critical`, `high`, `medium`, `low` or `info`. Capped at `low` on test and example paths (see `context`) |
+| `severity` | string | `critical`, `high`, `medium`, `low` or `info`. Capped at `low` on test, example and docs paths (see `context`) |
 | `file` | string? | Path relative to the scan root (for Trivy: the lockfile) |
 | `line` | number? | 1-based start line, when the tool reports one |
 | `cwe` | string[] | `CWE-<n>` ids from the tool's own metadata (Semgrep rule metadata, Trivy advisories, njsscan), `CWE-798` for secret hits. Empty when the tool gives none. A mapping table for the built-in rules lands in a later slice |
@@ -63,22 +63,25 @@ No field ever holds a plaintext secret. Secret scanners hash the matched value (
 
 ## Path context
 
-A finding whose `file` is a test, fixture, QA or example path is **kept**, marked with `context`, and its `severity` is capped at `low`; the severity it had is kept in `originalSeverity`. This applies to every tool (built-in rules, Semgrep, TruffleHog, Trivy, …), before de-duplication, so merged findings agree. Nothing is dropped because of its path; to drop a path use `exclude_paths` in `aegis-rules.json`.
+A finding whose `file` is a test, fixture, QA, benchmark, example or prose-document path is **kept**, marked with `context`, and its `severity` is capped at `low`; the severity it had is kept in `originalSeverity`. This applies to every tool (built-in rules, Semgrep, TruffleHog, Trivy, …), before de-duplication, so merged findings agree. Nothing is dropped because of its path; to drop a path use `exclude_paths` in `aegis-rules.json`.
 
 | `context` | Paths (repo-relative, case-insensitive) |
 |-----------|------------------------------------------|
-| `test` | a `test/`, `tests/`, `__tests__/`, `__mocks__/`, `__fixtures__/`, `__snapshots__/`, `fixture(s)/`, `spec(s)/`, `e2e/`, `testdata/`, `test-data/`, `mock(s)/` directory; `scripts/qa/`; files named `*.test.*`, `*.spec.*`, `*.snap`, `*.stories.*`, `*.e2e.*`, `*_test.*`, `test_*.py`, `*_spec.rb`, `conftest.py` |
+| `test` | a `bench/`, `benches/`, `benchmark(s)/`, `test/`, `tests/`, `__tests__/`, `__mocks__/`, `__fixtures__/`, `__snapshots__/`, `fixture(s)/`, `spec(s)/`, `e2e/`, `testdata/`, `test-data/`, `mock(s)/` directory; `scripts/qa/`; files named `*.test.*`, `*.spec.*`, `*.snap`, `*.stories.*`, `*.e2e.*`, `*_test.*`, `test_*.py`, `*_spec.rb`, `conftest.py` |
 | `example` | an `example(s)/` or `sample(s)/` directory (including `docs/examples/`); files named `*.example` / `*.sample` (optionally with a further extension, `config.sample.json`) |
+| `docs` | a prose document: `*.md`, `*.mdx`, `*.markdown`, `*.rst`, `*.adoc` (not `.txt`). Documents describe commands (`rm -rf /`, `curl … \| sh`) rather than run them |
 
-A real credential committed to a fixture is still a leaked credential, which is why these findings stay in the report (at `low`) instead of disappearing. Source: `src/core/path-context.ts`.
+A real credential committed to a fixture is still a leaked credential, which is why these findings stay in the report (at `low`) instead of disappearing. The one exception is a **secret in a prose document** (a hard-coded credential finding: CWE-798, from any tool): a token pasted into a README leaks whether or not the file is code, so it keeps its severity and gets no `docs` mark. A path that is both (`docs/examples/x.md`, `tests/fixtures/x.md`) takes the `example` / `test` mark. Source: `src/core/path-context.ts`.
+
+Separately, a built-in **shell-command rule** (`shell-*`) skips a line that is only a comment (`//`, `/*`, ` * `, `#`, `<!--`) or a JSON prose field (`"comment":`, `"description":`), outside prose documents: such a line cannot run, so a command it quotes is documentation. Prose documents are marked `docs` instead of skipped.
 
 ## De-duplication
 
-After paths are made root-relative (POSIX separators, no `./` or `a/../` segments; a tool that reports the root's realpath, such as `/private/tmp/…` for `/tmp/…` on macOS, is handled too; a path outside the root stays absolute), `exclude_paths` is applied and path context is marked, findings from **different** tools merge when all of these hold:
+After paths are made root-relative (POSIX separators, no `./` or `a/../` segments; a tool that reports the root's realpath, such as `/private/tmp/…` for `/tmp/…` on macOS, is handled too; a path outside the root stays absolute, normalised), `exclude_paths` is applied and path context is marked, findings from **different** tools merge when all of these hold:
 
 1. same `file`, and
 2. both have a line within ±2 of each other, or neither has a line, and
-3. if both carry a secret hash: the hashes are equal (same credential); otherwise, if both have CWE ids: they share one; otherwise the `ruleId`s are equal (for line-less dependency findings, the `package` must match too).
+3. if both carry a secret hash: the hashes are equal (same credential; for a URL password, the built-in `basic-auth-in-url` rule and TruffleHog's `URI` detector both hash the password, so one credential in a connection URL is one finding); otherwise, if both have CWE ids: they share one; otherwise the `ruleId`s are equal (for line-less dependency findings, the `package` must match too).
 
 Two findings from the **same** tool are never merged (the tool already de-duplicates its own output); an exact repeat (same tool and fingerprint) is dropped. Findings are sorted first (severity, file, line, tool, rule), so the result does not depend on the order tools finished in. The merged finding keeps the first (worst) member as `tool`, and takes the union of `tools`, `cwe` and `owasp` and the first `fix` available.
 

@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 
-import { semgrepToNormalized, semgrepWarnings, trivyToNormalized, type SemgrepFinding } from "./security";
+import {
+  hashSecret,
+  semgrepToNormalized,
+  semgrepWarnings,
+  trivyToNormalized,
+  trufflehogDedupeValue,
+  trufflehogToNormalized,
+  type SemgrepFinding,
+} from "./security";
 
 describe("semgrepToNormalized", () => {
   const findings: SemgrepFinding[] = [
@@ -144,5 +152,34 @@ describe("semgrepWarnings", () => {
     expect(semgrepWarnings(JSON.stringify({ results: [], errors: [] }))).toBeUndefined();
     expect(semgrepWarnings("not json")).toBeUndefined();
     expect(semgrepWarnings("null")).toBeUndefined();
+  });
+});
+
+describe("trufflehogToNormalized — URL credentials de-duplicate on the password", () => {
+  const result = (detector: string, raw: string) =>
+    JSON.stringify({
+      DetectorName: detector,
+      Verified: false,
+      Raw: raw,
+      SourceMetadata: { Data: { Filesystem: { file: "/repo/src/db.ts", line: 3 } } },
+    });
+
+  test("the URI detector's hash is the password's, which is what the built-in rule hashes", () => {
+    const [finding] = trufflehogToNormalized(result("URI", "https://deploy:Zk9vQ2mLw7RnT4xB@git.internal.example.org")); // aegis:ignore
+    expect(finding!.secretHash).toBe(hashSecret("Zk9vQ2mLw7RnT4xB")); // aegis:ignore
+  });
+
+  test.each([
+    ["URI", "https://example.org/no-credentials"],
+    ["AWS", "AKIAQYLPMN5HGBQWERTY"], // aegis:ignore
+    ["Github", "https://user:pw@host"],
+  ])("%s keeps hashing its whole Raw value when it is not a URI credential: %s", (detector, raw) => {
+    const [finding] = trufflehogToNormalized(result(detector, raw));
+    expect(finding!.secretHash).toBe(hashSecret(raw));
+  });
+
+  test("trufflehogDedupeValue only rewrites the URI detector", () => {
+    expect(trufflehogDedupeValue("URI", "ftp://u:secretpw@h")).toBe("secretpw");
+    expect(trufflehogDedupeValue("Github", "ftp://u:secretpw@h")).toBe("ftp://u:secretpw@h");
   });
 });

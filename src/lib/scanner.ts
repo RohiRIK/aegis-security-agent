@@ -150,7 +150,7 @@ export function onScanInterrupt(fn: () => Promise<void> | void): () => void {
 /** Exit code for a signal, shell convention: 128 + signal number (SIGINT 130, SIGTERM 143). */
 export const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const;
 
-let signalHandlersInstalled = false;
+let uninstallSignalHandlers: (() => void) | undefined;
 let interrupted = false;
 let lastSignal: keyof typeof SIGNAL_EXIT_CODES | undefined;
 
@@ -164,13 +164,15 @@ export function interruptedExitCode(): number | undefined {
  * tracked process group (tools, `git clone`, `--version` probes), run
  * registered cleanups (including a temp clone, registered as soon as the
  * directory is created), and exit 130 / 143. A second signal while cleaning
- * up SIGKILLs at once.
+ * up SIGKILLs at once. Returns a function that removes the handlers and
+ * clears the interrupted state; a second call while installed is a no-op that
+ * returns the same function.
  */
-export function installScanSignalHandlers(exit: (code: number) => void = (code) => process.exit(code)): void {
-  if (signalHandlersInstalled) return;
-  signalHandlersInstalled = true;
+export function installScanSignalHandlers(exit: (code: number) => void = (code) => process.exit(code)): () => void {
+  if (uninstallSignalHandlers) return uninstallSignalHandlers;
+  const listeners: Array<[NodeJS.Signals, () => void]> = [];
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.on(signal, () => {
+    const listener = () => {
       const code = SIGNAL_EXIT_CODES[signal];
       lastSignal = signal;
       if (interrupted) {
@@ -184,9 +186,23 @@ export function installScanSignalHandlers(exit: (code: number) => void = (code) 
         await killInFlightScanners(KILL_GRACE_MS).catch(() => {});
         for (const fn of signalCleanups) await Promise.resolve(fn()).catch(() => {});
         exit(code);
+        // The real `exit` never returns. A replacement that does (tests, an
+        // embedding host) must not leave the process reporting "interrupted"
+        // to every later scan.
+        interrupted = false;
+        lastSignal = undefined;
       })();
-    });
+    };
+    listeners.push([signal, listener]);
+    process.on(signal, listener);
   }
+  uninstallSignalHandlers = () => {
+    for (const [signal, listener] of listeners) process.off(signal, listener);
+    uninstallSignalHandlers = undefined;
+    interrupted = false;
+    lastSignal = undefined;
+  };
+  return uninstallSignalHandlers;
 }
 
 export async function runScannerWithTimeout(

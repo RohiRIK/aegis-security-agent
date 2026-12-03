@@ -357,4 +357,41 @@ await resolveScanTarget({
       await rm(tempDir, { recursive: true, force: true });
     }
   }, 20_000);
+
+  test("the CLI says nothing about a failed clone when the clone was interrupted", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "aegis-clone-msg-"));
+    const isolatedTmp = join(tempDir, "tmp");
+    const binDir = join(tempDir, "bin");
+    const pidFile = join(tempDir, "git.pid");
+    await mkdir(isolatedTmp, { recursive: true });
+    await mkdir(binDir, { recursive: true });
+    const gitBin = join(binDir, "git");
+    await Bun.write(gitBin, `#!/usr/bin/env bash\necho $$ > ${JSON.stringify(pidFile)}\nsleep 60 &\nwait\nexit 1\n`);
+    await chmod(gitBin, 0o755);
+
+    const cli = join(import.meta.dir, "index.ts");
+    const parent = Bun.spawn(
+      [process.execPath, cli, "scan", "--allow-untrusted", "--no-catalog", "https://example.com/slow-clone.git"],
+      {
+        stdout: "ignore",
+        stderr: "pipe",
+        env: { ...process.env, PATH: `${binDir}:${process.env.PATH ?? ""}`, TMPDIR: isolatedTmp, AEGIS_HOME: join(tempDir, "home") },
+      },
+    );
+    try {
+      const ready = Date.now() + 10_000;
+      while (Date.now() < ready && !(await readFile(pidFile, "utf8").catch(() => "")).trim()) await Bun.sleep(25);
+      expect((await readFile(pidFile, "utf8")).trim()).not.toBe("");
+
+      parent.kill("SIGTERM");
+      expect(await parent.exited).toBe(143);
+      const stderr = await new Response(parent.stderr).text();
+      expect(stderr).toContain("SIGTERM: stopping");
+      expect(stderr).not.toContain("git clone failed");
+      expect((await readdir(isolatedTmp)).filter((n) => n.startsWith("aegis-clone-"))).toEqual([]);
+    } finally {
+      parent.kill("SIGKILL");
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  }, 20_000);
 });

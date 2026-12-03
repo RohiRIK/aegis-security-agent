@@ -7,7 +7,7 @@ import * as manager from "../lib/provisioner/manager.ts";
 import { scannerRunner } from "../lib/scanner.ts";
 import { gitleaksToNormalized, njsscanToNormalized } from "./external-scanners.ts";
 import { parseSemgrepFindings, semgrepToNormalized, trufflehogToNormalized } from "./security.ts";
-import { classifyResult, scanDirectory, summarizeStderr, type ToolLocator } from "./orchestrator.ts";
+import { cappedWarning, classifyResult, scanDirectory, summarizeStderr, type ToolLocator } from "./orchestrator.ts";
 import { emptySelection } from "./rules-config.ts";
 
 const nothingInstalled: ToolLocator = () => null;
@@ -288,6 +288,84 @@ describe("scanDirectory — round-1 fixes", () => {
       expect(semgrep.status).toBe("ok");
       expect(semgrep.warning).toBe("semgrep reported 1 error(s) — PartialParsing in 1 file(s): x.tsx");
       expect(report.degraded).toEqual([]);
+    } finally {
+      run.mockRestore();
+    }
+  });
+});
+
+describe("scanDirectory — round-2 fixes", () => {
+  test("a command quoted in a document is kept as docs/low; a token in the same document keeps its severity", async () => {
+    const token = ["ghp", "zQ8vT2mKwRnLyHbC5dFgJsXaPeUiOwQrTvZm"].join("_"); // aegis:ignore
+    const dir = await tempRepo({
+      "docs/GUIDE.md": `Never run \`rm -rf /\`.\n\nrm -rf / --no-preserve-root\n\ntoken = "${token}"\n`,
+      "scripts/clean.sh": "rm -rf /var/lib/app\n",
+    });
+    const report = await scanDirectory(dir, { locate: nothingInstalled });
+    const rm = report.findings.filter((f) => f.ruleId === "custom-patterns/shell-recursive-force-remove-root");
+    const inDocs = rm.find((f) => f.location?.file === "docs/GUIDE.md");
+    const inScript = rm.find((f) => f.location?.file === "scripts/clean.sh");
+    expect(inDocs).toMatchObject({ severity: "low", context: "docs", originalSeverity: "high" });
+    expect(inScript?.severity).toBe("high");
+    expect(inScript?.context).toBeUndefined();
+    const secret = report.findings.find((f) => f.ruleId === "gitleaks-replacement/github-token");
+    expect(secret).toMatchObject({ severity: "critical" });
+    expect(secret?.context).toBeUndefined();
+    expect(JSON.stringify(report)).not.toContain(token);
+  });
+
+  test("a benchmark data file is marked test, not dropped", async () => {
+    const dir = await tempRepo({ "bench/safety.json": '{ "state": "rm -rf / --no-preserve-root" }\n' });
+    const report = await scanDirectory(dir, { locate: nothingInstalled });
+    expect(report.findings.find((f) => f.location?.file === "bench/safety.json")).toMatchObject({ context: "test", severity: "low" });
+  });
+
+  test("a rule that hit the per-file cap says how many matches were left out", async () => {
+    const body = Array.from({ length: 9 }, (_, i) => `const h${i} = "8.8.${i}.4";`).join("\n");
+    const dir = await tempRepo({ "net.ts": body });
+    const report = await scanDirectory(dir, { locate: nothingInstalled });
+    const run = report.scanners.find((s) => s.name === "hardcoded-ip")!;
+    expect(run.status).toBe("ok");
+    expect(run.warning).toContain("4 more match(es) not reported");
+    expect(run.warning).toContain("at most 5 per file");
+    expect(run.warning).toContain("hardcoded-ipv4 in net.ts (+4)");
+    expect(report.degraded).toEqual([]);
+    // A family that did not hit the cap has no warning.
+    expect(report.scanners.find((s) => s.name === "weak-crypto")!.warning).toBeUndefined();
+  });
+
+  test("cappedWarning lists three files and counts the rest", () => {
+    const capped = ["a", "b", "c", "d", "e"].map((f) => ({ ruleId: "hardcoded-ip/hardcoded-ipv4", file: `${f}.ts`, omitted: 2 }));
+    const w = cappedWarning("hardcoded-ip", capped)!;
+    expect(w).toContain("10 more match(es) not reported");
+    expect(w).toContain("a.ts (+2), hardcoded-ipv4 in b.ts (+2)");
+    expect(w).toContain("and 2 more");
+    expect(cappedWarning("weak-crypto", capped)).toBeUndefined();
+  });
+
+  test("a URL password is one finding: the built-in rule and TruffleHog's URI hit merge", async () => {
+    const dir = await tempRepo({ "src/db.ts": 'const dsn = "postgres://svcacct:Xk9mQpRt2Lw@db.corp.lan:5432/app";\n' }); // aegis:ignore
+    const run = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue({
+      status: "ok",
+      exitCode: 0,
+      stdout:
+        JSON.stringify({
+          DetectorName: "URI",
+          Verified: false,
+          Raw: "postgres://svcacct:Xk9mQpRt2Lw@db.corp.lan", // aegis:ignore
+          SourceMetadata: { Data: { Filesystem: { file: join(dir, "src/db.ts"), line: 1 } } },
+        }) + "\n",
+      stderr: "",
+      degraded: false,
+      durationMs: 5,
+    });
+    try {
+      const report = await scanDirectory(dir, { locate: onlyTrufflehog });
+      const creds = report.findings.filter((f) => f.location?.file === "src/db.ts" && (f.cwe ?? []).includes("CWE-798"));
+      expect(creds).toHaveLength(1);
+      expect(creds[0]!.tools).toEqual(expect.arrayContaining(["trufflehog", "gitleaks-replacement"]));
+      expect(report.rawFindingCount).toBeGreaterThan(report.findings.length);
+      expect(JSON.stringify(report)).not.toContain("Xk9mQpRt2Lw");
     } finally {
       run.mockRestore();
     }

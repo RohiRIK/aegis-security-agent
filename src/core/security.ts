@@ -255,6 +255,21 @@ export function hashSecret(value: string): string {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
 
+/** `scheme://user:password@host`: group 1 is the password, as the built-in rule captures it. */
+const URL_CREDENTIAL_RE = /^[a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:([^/\s@]+)@/i;
+
+/**
+ * The value TruffleHog's hit is de-duplicated on. Its `URI` detector reports
+ * the whole URL (`https://user:password@host`) as `Raw`, while the built-in
+ * `basic-auth-in-url` rule hashes only the password, so hashing the whole URL
+ * left one credential as two findings. For a URL with a password, hash the
+ * password; everything else hashes `Raw` as before.
+ */
+export function trufflehogDedupeValue(detector: string, raw: string): string {
+  if (detector !== "URI") return raw;
+  return URL_CREDENTIAL_RE.exec(raw)?.[1] ?? raw;
+}
+
 /**
  * Parses TruffleHog `filesystem --json` NDJSON output into normalized findings.
  * Verified secrets are CRITICAL; unverified pattern hits are HIGH. With
@@ -296,7 +311,7 @@ export function trufflehogToNormalized(stdout: string, options?: { verification?
           : `Secret detected (not verified; verification is off): ${detector}`,
       severity: verified ? "critical" : "high",
       cwe: ["CWE-798"],
-      ...(typeof result.Raw === "string" && result.Raw.length > 0 ? { secretHash: hashSecret(result.Raw) } : {}),
+      ...(typeof result.Raw === "string" && result.Raw.length > 0 ? { secretHash: hashSecret(trufflehogDedupeValue(detector, result.Raw)) } : {}),
       ...(location
         ? { location: { file: location.file, ...(location.line != null ? { startLine: location.line } : {}) } }
         : {}),

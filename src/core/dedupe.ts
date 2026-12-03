@@ -12,7 +12,7 @@ export const DEDUPE_LINE_WINDOW = 2;
  * Gitleaks and njsscan echo the absolute target, Trivy and the built-ins report
  * root-relative paths, and on some systems a tool reports the root's realpath
  * (`/private/tmp/...` for `/tmp/...`) — pass it as `realRoot`. The scan root
- * itself is `.`. A path outside the root is left absolute (intentionally),
+ * itself is `.`. A path outside the root is left absolute (intentionally) and normalised,
  * so it is never mistaken for a repo file — including a relative path that
  * would normalise to `../…`, which is rewritten as an absolute path. A
  * `..hidden` directory name is not treated as an escape. Parsers call this
@@ -28,8 +28,9 @@ export function toRelativePath(file: string, root: string, realRoot?: string): s
       if (!escapes && !isAbsolute(rel)) return rel.split(sep).join("/");
     }
     // Out-of-tree absolute paths stay absolute so they are never mistaken
-    // for a file inside the repo.
-    return file;
+    // for a file inside the repo, but they are still normalised
+    // (`/repo/src/../../etc/passwd` → `/etc/passwd`).
+    return posixPath.normalize(file.split(sep).join("/"));
   }
   const posix = file.split(sep).join("/");
   const normalized = posixPath.normalize(posix).replace(/^(?:\.\/)+/, "");

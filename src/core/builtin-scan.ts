@@ -13,6 +13,7 @@ import {
   PATTERN_RULES,
   ruleAppliesTo,
   shannonEntropy,
+  skipsCommentLine,
   type BuiltinScannerName,
   type PatternRule,
 } from "./patterns.ts";
@@ -59,6 +60,15 @@ const DEFAULTS = {
   maxMatchesPerRulePerFile: 5,
   maxFindings: 2000,
 } as const;
+
+/** Default cap on reported matches per rule per file (also named in the scan warning). */
+export const MAX_MATCHES_PER_RULE_PER_FILE = DEFAULTS.maxMatchesPerRulePerFile;
+
+/** Default global cap on built-in findings across a walk. */
+export const MAX_BUILTIN_FINDINGS = DEFAULTS.maxFindings;
+
+/** A rule that hit the per-file cap: how many further matches were not reported. */
+export type CappedMatches = { ruleId: string; file: string; omitted: number };
 
 /** Directories never worth scanning: vendored code, build output, VCS metadata. */
 export const SKIP_DIRS = new Set([
@@ -223,6 +233,7 @@ function rejects(
 ): boolean {
   if (rule.pathExcludes?.test(path)) return true;
   if (rule.lineExcludes?.test(line)) return true;
+  if (skipsCommentLine(rule, line, path)) return true;
   // A configured gate replaces the rule default only where the rule has one;
   // rules without an entropy gate are shape-exact and must not gain one.
   const minEntropy = rule.minEntropy != null ? (entropyGate ?? rule.minEntropy) : undefined;
@@ -255,12 +266,15 @@ export function scanContent(
   content: string,
   options?: BuiltinScanOptions,
   timings?: ScannerTimings,
+  capped?: CappedMatches[],
 ): NormalizedFinding[] {
   const maxLineLength = options?.maxLineLength ?? DEFAULTS.maxLineLength;
   const maxPerRule = options?.maxMatchesPerRulePerFile ?? DEFAULTS.maxMatchesPerRulePerFile;
 
   const findings: NormalizedFinding[] = [];
   const perRuleCount = new Map<string, number>();
+  // Matches past the cap are still counted (not reported), so the scan can say so.
+  const omittedByRule = new Map<string, number>();
   const lines = content.split("\n");
   // Language gates the tagged rules: Python sinks must not fire on TypeScript,
   // and PowerShell cmdlet names are ordinary words in prose.
@@ -278,8 +292,6 @@ export function scanContent(
       if (line.includes(IGNORE_MARKER)) continue;
 
       for (const rule of rules) {
-        if ((perRuleCount.get(rule.id) ?? 0) >= maxPerRule) continue;
-
         rule.regex.lastIndex = 0;
         let match: RegExpExecArray | null;
         while ((match = rule.regex.exec(line)) !== null) {
@@ -297,6 +309,10 @@ export function scanContent(
 
           if (severity !== null) {
             const ruleId = `${rule.scanner}/${rule.id}`;
+            if ((perRuleCount.get(rule.id) ?? 0) >= maxPerRule) {
+              omittedByRule.set(ruleId, (omittedByRule.get(ruleId) ?? 0) + 1);
+              continue;
+            }
             findings.push({
               scanner: rule.scanner,
               ruleId,
@@ -316,7 +332,6 @@ export function scanContent(
 
             const next = (perRuleCount.get(rule.id) ?? 0) + 1;
             perRuleCount.set(rule.id, next);
-            if (next >= maxPerRule) break;
           }
         }
       }
@@ -327,6 +342,9 @@ export function scanContent(
     }
   }
 
+  if (capped) {
+    for (const [ruleId, omitted] of omittedByRule) capped.push({ ruleId, file: path, omitted });
+  }
   return findings;
 }
 
@@ -359,6 +377,8 @@ export type BuiltinScanOutcome = {
   findings: NormalizedFinding[];
   filesScanned: number;
   truncated: boolean;
+  /** Rules that hit the per-file match cap, with the matches left out. */
+  capped: CappedMatches[];
   durationMs: number;
   /** Match time attributable to each rule family (excludes the shared I/O). */
   durationByScanner: Record<BuiltinScannerName, number>;
@@ -428,6 +448,7 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
 
   const findings: NormalizedFinding[] = [];
   const timings: ScannerTimings = new Map();
+  const capped: CappedMatches[] = [];
   let filesScanned = 0;
   let truncated = false;
 
@@ -450,13 +471,14 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
     if (content.includes("\u0000")) continue;
 
     filesScanned++;
-    findings.push(...scanContent(rel, content, options, timings));
+    findings.push(...scanContent(rel, content, options, timings, capped));
   }
 
   return {
     findings: findings.slice(0, maxFindings),
     filesScanned,
     truncated: truncated || findings.length > maxFindings,
+    capped,
     durationMs: performance.now() - startedAt,
     durationByScanner: Object.fromEntries(
       (options?.scanners ?? BUILTIN_SCANNERS).map((s) => [s, timings.get(s) ?? 0]),

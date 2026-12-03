@@ -15,6 +15,8 @@ import {
   wrapTrufflehog,
   trufflehogArgv,
   getScannerVersionSafe,
+  installScanSignalHandlers,
+  interruptedExitCode,
   type ScannerResult,
 } from "./scanner.ts";
 
@@ -283,6 +285,49 @@ describe("resolveScanner", () => {
   test("returns bare scanner name as fallback for unknown scanner", async () => {
     const result = await resolveScanner("unknown-scanner-xyz");
     expect(result).toBe("unknown-scanner-xyz");
+  });
+});
+
+describe("interrupt state", () => {
+  // `runScan` in an earlier test file may have installed the real handlers
+  // (which call process.exit) in this process; remove them first.
+  beforeEach(() => installScanSignalHandlers(() => {})());
+
+  test("a handled signal does not leave the process reporting 'interrupted' once exit returns", async () => {
+    const codes: number[] = [];
+    const uninstall = installScanSignalHandlers((code) => {
+      // While the handler runs, the interrupted exit code is visible to runScan.
+      expect(interruptedExitCode()).toBe(code);
+      codes.push(code);
+    });
+    try {
+      expect(interruptedExitCode()).toBeUndefined();
+      process.emit("SIGTERM");
+      const deadline = Date.now() + 3_000;
+      while (codes.length === 0 && Date.now() < deadline) await Bun.sleep(10);
+      expect(codes).toEqual([143]);
+      // exit() returned (it would not in production): the state is reset.
+      await Bun.sleep(10);
+      expect(interruptedExitCode()).toBeUndefined();
+      // And a later signal is handled afresh, not as a "second signal".
+      process.emit("SIGINT");
+      const later = Date.now() + 3_000;
+      while (codes.length === 1 && Date.now() < later) await Bun.sleep(10);
+      expect(codes).toEqual([143, 130]);
+    } finally {
+      uninstall();
+    }
+    expect(interruptedExitCode()).toBeUndefined();
+  });
+
+  test("installing twice returns the same uninstall; uninstalling removes the listeners", () => {
+    const before = process.listenerCount("SIGTERM");
+    const first = installScanSignalHandlers(() => {});
+    const second = installScanSignalHandlers(() => {});
+    expect(second).toBe(first);
+    expect(process.listenerCount("SIGTERM")).toBe(before + 1);
+    first();
+    expect(process.listenerCount("SIGTERM")).toBe(before);
   });
 });
 

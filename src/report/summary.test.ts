@@ -84,6 +84,16 @@ describe("parseReportDocument — round-1 fields", () => {
     expect(parsed.tools.find((t) => t.name === "trufflehog")?.warning).toBe("w");
   });
 
+  test("accepts the docs context and shows it in the Markdown note", async () => {
+    const raw = doc();
+    raw.findings[0].context = "docs";
+    raw.findings[0].originalSeverity = "high";
+    const parsed = parseReportDocument(JSON.stringify(raw));
+    expect(parsed.findings[0]).toMatchObject({ context: "docs", originalSeverity: "high" });
+    const { contextNote } = await import("../core/path-context.ts");
+    expect(contextNote({ context: "docs", originalSeverity: "high" })).toBe("docs path; was high");
+  });
+
   test("drops an unknown context, rejects a bad originalSeverity, and recomputes countsByTool", () => {
     const raw = doc();
     raw.findings[2].context = "<script>";

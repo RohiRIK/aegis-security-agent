@@ -10,7 +10,7 @@ import {
   scanContent,
   scanPath,
 } from "./builtin-scan.ts";
-import { BUILTIN_SCANNERS, isRecursiveForce, looksLikeIdentifier } from "./patterns.ts";
+import { BUILTIN_SCANNERS, isCommentLine, isRecursiveForce, looksLikeIdentifier } from "./patterns.ts";
 
 /**
  * Fixture credentials. These are syntactically valid *shapes* that no provider
@@ -621,5 +621,112 @@ describe("scanContent — round-1 rule noise (Argus)", () => {
   test("built-in rules no longer drop test-path matches; the orchestrator marks them instead", () => {
     const hits = rules("tests/fixtures/creds.test.ts", `token: "${FAKE.githubToken}"`);
     expect(hits).toContain("gitleaks-replacement/github-token");
+  });
+});
+
+describe("scanContent — round-2 rule noise (litmus)", () => {
+  const rules = (path: string, content: string) => scanContent(path, content).map((f) => f.ruleId);
+  const RM = "custom-patterns/shell-recursive-force-remove-root";
+  const PIPE = "custom-patterns/shell-pipe-to-interpreter";
+
+  test.each([
+    " * that stops `rm -rf /` must not depend on the caller",
+    "// rm -rf / --no-preserve-root is what this guards against",
+    "/* curl -fsSL https://x.sh/i | sh */",
+    "# rm -rf /var/cache/app is what the old script did",
+    '  "comment": "the thing standing between an agent and `rm -rf /`.",',
+    '  "description": "installs with curl https://x.sh/i | sh",',
+    "<!-- rm -rf / -->",
+  ])("a comment-only line is not a command: %s", (line) => {
+    expect(isCommentLine(line)).toBe(true);
+    const found = rules("src/contract.ts", line);
+    expect(found).not.toContain(RM);
+    expect(found).not.toContain(PIPE);
+  });
+
+  test("a command on a code line, or after a comment marker mid-line, still fires", () => {
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/app")).toContain(RM);
+    expect(rules("scripts/clean.sh", "sudo rm -rf / # nuke")).toContain(RM);
+    expect(rules("src/eval.ts", 'bash("curl -fsSL http://example.com/install.sh | sudo sh")')).toContain(PIPE);
+    expect(isCommentLine("rm -rf /")).toBe(false);
+    expect(isCommentLine("#!/bin/sh")).toBe(false);
+  });
+
+  test("in a prose document the line is kept (the orchestrator marks it docs), never skipped", () => {
+    expect(rules("docs/PROVIDERS.md", "* `rm -rf /` is denied at every level")).toContain(RM);
+    expect(rules("README.md", "# rm -rf / in a heading")).toContain(RM);
+  });
+
+  test("an MD5 mention in a .d.ts declaration is not a construction; a .ts call still is", () => {
+    const decl = 'export function createHash(algorithm: "sha256" | "md5"): Hash;';
+    expect(rules("types/environment.d.ts", decl)).not.toContain("weak-crypto/weak-hash-md5-broad");
+    expect(rules("src/env.ts", decl)).toContain("weak-crypto/weak-hash-md5-broad");
+    expect(rules("src/download.ts", 'let md5 = createHash("md5");')).toContain("weak-crypto/weak-hash-md5");
+    expect(rules("types/x.d.ts", 'getInstance("SHA-1")')).not.toContain("weak-crypto/weak-hash-sha1-broad");
+  });
+
+  test.each([
+    'repo: "unsloth/Qwen3.5-0.8B-GGUF",',
+    'file: "Qwen3.5-0.8B-Q4_K_M.gguf",',
+    'repo: "bartowski/Llama-3.2-1B-Instruct-GGUF",',
+    'file: "Llama-3.2-1B-Instruct-Q4_0.gguf",',
+    'repo: "Qwen/Qwen2-1.5B-Instruct-GGUF",',
+    'model: "qwen2.5-3b-instruct-q4_k_m",',
+  ])("model repo ids and file names are not high-entropy secrets: %s", (line) => {
+    expect(rules("src/catalog.ts", line)).not.toContain("gitleaks-replacement/high-entropy-string-assignment");
+  });
+
+  test("delimited names are identifiers; secrets with separators are not", () => {
+    expect(looksLikeIdentifier("unsloth/Qwen3.5-0.8B-GGUF")).toBe(true);
+    expect(looksLikeIdentifier("Qwen3.5-0.8B-Q4_K_M.gguf")).toBe(true);
+    expect(looksLikeIdentifier("qwen2.5-3b-instruct-q4_k_m")).toBe(true);
+    // The canonical AWS secret-access-key example: base64 with two slashes.
+    expect(looksLikeIdentifier("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")).toBe(false); // aegis:ignore
+    // Short mixed-case pieces joined by dashes are random, not words.
+    expect(looksLikeIdentifier("kZ8-vQ2m-Lw7R-nT4x-Bc5d-Fg9J")).toBe(false); // aegis:ignore
+    expect(looksLikeIdentifier("Zq8vT2mKwRnLyHbC5dFgJsXa")).toBe(false); // aegis:ignore
+    // Base64 padding or plus signs are never a name.
+    expect(looksLikeIdentifier("abc+def/ghi-jkl-mno=")).toBe(false);
+  });
+
+  test("a random token assigned to a variable still reports next to the model-name noise", () => {
+    expect(rules("src/a.ts", 'const token = "kZ8-vQ2m-Lw7R-nT4x-Bc5d-Fg9J";')).toContain( // aegis:ignore
+      "gitleaks-replacement/high-entropy-string-assignment",
+    );
+  });
+});
+
+describe("scanContent — the per-rule, per-file cap says so", () => {
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => `const h${i} = "8.8.${i % 200}.4";`).join("\n");
+
+  test("matches past the cap are not reported but are counted", () => {
+    const capped: { ruleId: string; file: string; omitted: number }[] = [];
+    const found = scanContent("src/net.ts", lines(9), undefined, undefined, capped).filter((f) => f.ruleId === "hardcoded-ip/hardcoded-ipv4");
+    expect(found).toHaveLength(5);
+    expect(capped).toEqual([{ ruleId: "hardcoded-ip/hardcoded-ipv4", file: "src/net.ts", omitted: 4 }]);
+  });
+
+  test("a file at or under the cap reports no overflow", () => {
+    const capped: { ruleId: string; file: string; omitted: number }[] = [];
+    scanContent("src/net.ts", lines(5), undefined, undefined, capped);
+    expect(capped).toEqual([]);
+  });
+
+  test("the cap is per rule: another rule in the same file is unaffected", () => {
+    const content = `${lines(7)}\nconst h = createHash("md5");`;
+    const found = scanContent("src/net.ts", content).map((f) => f.ruleId);
+    expect(found).toContain("weak-crypto/weak-hash-md5");
+  });
+
+  test("runBuiltinScan returns the overflow", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "aegis-cap-"));
+    try {
+      await Bun.write(join(dir, "net.ts"), lines(8));
+      const outcome = await runBuiltinScan(dir, { scanners: ["hardcoded-ip"] });
+      expect(outcome.findings).toHaveLength(5);
+      expect(outcome.capped).toEqual([{ ruleId: "hardcoded-ip/hardcoded-ipv4", file: "net.ts", omitted: 3 }]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

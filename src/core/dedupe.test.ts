@@ -175,6 +175,9 @@ describe("toRelativePath / relativizeFinding — consistent repo-relative paths"
     ["/repo/..hidden/a.ts", "..hidden/a.ts"],
     ["src/../../etc/passwd", "/etc/passwd"],
     ["../etc/passwd", "/etc/passwd"],
+    ["/repo/src/../../etc/passwd", "/etc/passwd"],
+    ["/repo/src/../lib/a.ts", "lib/a.ts"],
+    ["/elsewhere/./x/../a.ts", "/elsewhere/a.ts"],
   ])("%s → %s", (input, expected) => {
     expect(toRelativePath(input, "/repo")).toBe(expected);
   });

@@ -50,7 +50,7 @@ Source, tests, `.github/`, and most of `docs/` are not published. There are no r
 - TruffleHog always gets `--no-update`, and `--no-verification` unless `--verify-secrets`.
 - A tool that ran but reported its own problems (Semgrep's `errors[]`, e.g. files it could only partly parse) stays `ok` with a `warning`, shown in every report and in `summary.json`.
 - SIGINT / SIGTERM to `aegis scan` stops every running tracked process group (tools, `git clone`, `--version` probes; SIGTERM, SIGKILL after 2 s; a second signal kills at once), removes a temp clone (cleanup is registered as soon as the directory is created), and exits 130 / 143. Tools and the clone run in their own process group, so without this an interrupted scan left Semgrep's workers, a temp clone, or a git process running.
-- Findings on test / fixture / QA / example paths are kept, marked `context`, and capped at `low` (`src/core/path-context.ts`).
+- Findings on test / fixture / QA / benchmark / example paths, and on prose documents (Markdown and friends), are kept, marked `context`, and capped at `low`; a secret in a document keeps its severity (`src/core/path-context.ts`). A built-in rule reports at most 5 matches per rule per file and the run's `warning` says how many more there were.
 - Findings are made root-relative, filtered by `exclude_paths` (from a trusted local `aegis-rules.json`; a cloned remote's file is ignored), then de-duplicated across tools (`src/core/dedupe.ts`, rules in [SCHEMA.md](SCHEMA.md#de-duplication)).
 - Exit 0 if the scan ran; 2 on a usage error; 3 if it could not run (bad target, refused git URL, clone failure, size guard, unexpected throw) or, with `--strict-tools`, a tool failed.
 
