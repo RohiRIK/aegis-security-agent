@@ -412,8 +412,12 @@ export async function runScan(flags: ScanFlags): Promise<number> {
   try {
     const resolved = await resolveScanTarget(flags);
     if (resolved.error) {
+      // An interrupt kills the clone, which then "fails" with exit 143 / 130:
+      // that is the signal, not a clone error, so say nothing more about it.
+      const signalCode = interruptedExitCode();
+      if (signalCode !== undefined) return signalCode;
       process.stderr.write(`[AEGIS] ${resolved.error}\n`);
-      return interruptedExitCode() ?? SCAN_ERROR_EXIT_CODE;
+      return SCAN_ERROR_EXIT_CODE;
     }
     tempCloneDir = resolved.tempCloneDir;
     unregisterCleanup = resolved.unregisterCleanup;

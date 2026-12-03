@@ -14,8 +14,11 @@
 
 export type Severity = "critical" | "high" | "medium" | "low" | "info";
 
-/** Where a finding sits: a test/fixture/QA path or an example/sample path. */
-export type PathContext = "test" | "example";
+/**
+ * Where a finding sits: a test/fixture/QA/benchmark path, an example/sample
+ * path, or a prose document (Markdown and friends).
+ */
+export type PathContext = "test" | "example" | "docs";
 
 export const SEVERITY_ORDER: readonly Severity[] = ["critical", "high", "medium", "low", "info"];
 

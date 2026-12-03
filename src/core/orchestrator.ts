@@ -13,7 +13,13 @@ import {
   type ScannerResult,
 } from "../lib/scanner.ts";
 import { resolveToolPath } from "../lib/provisioner/manager.ts";
-import { createPathExcluder, runBuiltinScan } from "./builtin-scan.ts";
+import {
+  createPathExcluder,
+  MAX_BUILTIN_FINDINGS,
+  MAX_MATCHES_PER_RULE_PER_FILE,
+  runBuiltinScan,
+  type CappedMatches,
+} from "./builtin-scan.ts";
 import { dedupeFindings, relativizeFinding } from "./dedupe.ts";
 import {
   gitleaksArgv,
@@ -226,6 +232,23 @@ async function runExternal(
 }
 
 /**
+ * Names the matches a family left out because a rule hit the per-file cap, so a
+ * file that holds more than the cap is not silently reported as if it held only
+ * the cap. Lists the first three files, then a count.
+ */
+export function cappedWarning(family: string, capped: CappedMatches[]): string | undefined {
+  const mine = capped.filter((c) => c.ruleId.startsWith(`${family}/`));
+  if (mine.length === 0) return undefined;
+  const total = mine.reduce((sum, c) => sum + c.omitted, 0);
+  const shown = mine
+    .slice(0, 3)
+    .map((c) => `${c.ruleId.slice(family.length + 1)} in ${c.file} (+${c.omitted})`)
+    .join(", ");
+  const more = mine.length > 3 ? `, and ${mine.length - 3} more` : "";
+  return `${total} more match(es) not reported: a rule reports at most ${MAX_MATCHES_PER_RULE_PER_FILE} per file — ${shown}${more}`;
+}
+
+/**
  * Built-in regex scanners. One filesystem pass feeds every enabled family; each
  * is reported separately with the match time attributable to its own rules.
  */
@@ -253,7 +276,7 @@ async function runBuiltins(
         entropyOverrides,
         useTargetIgnoreFile: trustTargetConfig,
       })
-    : { findings: [], filesScanned: 0, durationByScanner: {} as Record<string, number>, truncated: false };
+    : { findings: [], filesScanned: 0, durationByScanner: {} as Record<string, number>, truncated: false, capped: [] };
 
   const byScanner = new Map<BuiltinScannerName, NormalizedFinding[]>(active.map((s) => [s, []]));
   for (const finding of outcome.findings) {
@@ -264,6 +287,9 @@ async function runBuiltins(
   }
 
   const truncated = outcome.truncated ? " (finding cap reached — results truncated)" : "";
+  const truncationWarning = outcome.truncated
+    ? `finding cap reached (${MAX_BUILTIN_FINDINGS}): files after the cap were not scanned and results are truncated`
+    : undefined;
   const outcomes = BUILTIN_SCANNERS.map((name): ScannerOutcome => {
     const rules = rulesForScanner(name);
     if (!active.includes(name)) {
@@ -280,6 +306,10 @@ async function runBuiltins(
         durationMs: (outcome.durationByScanner as Record<string, number>)[name] ?? 0,
         ruleCount: rules.length,
         detail: `${outcome.filesScanned} files, rules: ${rules.join(", ")}${truncated}`,
+        ...(() => {
+          const warning = [cappedWarning(name, outcome.capped), truncationWarning].filter(Boolean).join("; ");
+          return warning ? { warning } : {};
+        })(),
       },
       findings: byScanner.get(name) ?? [],
       degraded: false,

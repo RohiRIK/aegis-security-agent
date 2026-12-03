@@ -142,7 +142,7 @@ function parseTool(raw: unknown): ScannerRun {
   };
 }
 
-const PATH_CONTEXTS: readonly PathContext[] = ["test", "example"];
+const PATH_CONTEXTS: readonly PathContext[] = ["test", "example", "docs"];
 
 function parseFinding(raw: unknown, index: number): AegisFinding {
   if (!isRecord(raw)) throw new Error(`finding ${index} is not an object`);

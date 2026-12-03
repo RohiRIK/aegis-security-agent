@@ -1,5 +1,5 @@
 import type { Severity, InternalScannerName } from "./findings.ts";
-import { EXAMPLE_PATH, TEST_PATH } from "./path-context.ts";
+import { DOC_PATH, EXAMPLE_PATH, TEST_PATH } from "./path-context.ts";
 
 /**
  * Built-in regex scanners. Each family is surfaced as its own scanner in the
@@ -84,7 +84,27 @@ export type PatternRule = {
   pathExcludes?: RegExp;
   /** Re-classifies (or drops, via null) a match at scan time. */
   classify?: (match: string) => Severity | null;
+  /**
+   * Skip a match on a line that is only a comment (`//`, `*`, `#`, `<!--`) or
+   * a JSON prose field (`"comment": …`). Such a line cannot run, so a command
+   * it quotes (`rm -rf /`) is documentation. Not applied in prose documents
+   * (see `DOC_PATH`): those are marked `context: docs` instead of skipped.
+   */
+  skipCommentLines?: boolean;
 };
+
+/** A line that is only a comment, or a JSON field that holds prose. */
+const COMMENT_LINE_RE =
+  /^\s*(?:\/\/|\/\*|\*(?:\s|\/|$)|#(?!!)|<!--|"(?:comment|\$comment|_comment|description)"\s*:)/i;
+
+export function isCommentLine(line: string): boolean {
+  return COMMENT_LINE_RE.test(line);
+}
+
+/** True when a comment-only line in this file should be skipped (not in prose docs). */
+export function skipsCommentLine(rule: PatternRule, line: string, path: string): boolean {
+  return rule.skipCommentLines === true && isCommentLine(line) && !DOC_PATH.test(path);
+}
 
 /**
  * Test, fixture, QA and example paths (see `core/path-context.ts`). Built-in
@@ -176,7 +196,28 @@ export function looksLikeIdentifier(value: string): boolean {
     return true;
   }
   if (/^\/[a-z0-9_\-./{}:]*$/.test(value)) return true;
-  return isCharacterSetLiteral(value);
+  return isDelimitedName(value) || isCharacterSetLiteral(value);
+}
+
+/** One piece of a delimited name: a word, a version, or a size/quant tag. */
+const NAME_TOKEN_RE =
+  /^(?:[a-z]+\d*|[A-Z][a-z]+\d*|[A-Z]+\d*|[A-Za-z]?\d+[A-Za-z]{0,2}|[A-Za-z]\d+[A-Za-z]\d*|[A-Za-z])$/;
+
+/**
+ * True for a name built from words, versions and tags joined by `- _ . /`:
+ * Hugging Face repo ids and model files (`unsloth/Qwen3.5-0.8B-GGUF`,
+ * `Llama-3.2-1B-Instruct-Q4_0.gguf`, `qwen2.5-3b-instruct-q4_k_m`). Needs at
+ * least four short tokens, all of them word-, version- or tag-shaped, and two
+ * real words. A random secret does not split into such tokens (a base64 AWS
+ * secret key has long mixed-case pieces and one or two slashes), so it is still
+ * reported.
+ */
+function isDelimitedName(value: string): boolean {
+  if (!/^[A-Za-z0-9._\-/]+$/.test(value)) return false;
+  const tokens = value.split(/[-_./]+/).filter((t) => t.length > 0);
+  if (tokens.length < 4) return false;
+  if (!tokens.every((t) => t.length <= 12 && NAME_TOKEN_RE.test(t))) return false;
+  return tokens.filter((t) => (t.match(/[A-Za-z]/g) ?? []).length >= 3).length >= 2;
 }
 
 /**
@@ -819,7 +860,8 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     fix: "MD5 is collision-broken. Use SHA-256 for integrity, argon2id/bcrypt for passwords.",
     // One finding per line: leave lines the language-specific rule already reports.
     lineExcludes: new RegExp(MD5_CONSTRUCTOR_RE.source, "i"),
-    pathExcludes: /(?:^|\/)node_modules\//,
+    // `.d.ts` only declares types (`createHash(a: "sha256" | "md5")`); it constructs nothing.
+    pathExcludes: /(?:^|\/)node_modules\/|\.d\.ts$/,
   },
   {
     scanner: "weak-crypto",
@@ -830,7 +872,8 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     fix: "SHA-1 is collision-broken. Move to SHA-256 or SHA-3.",
     // One finding per line: leave lines the language-specific rule already reports.
     lineExcludes: new RegExp(SHA1_CONSTRUCTOR_RE.source, "i"),
-    pathExcludes: /(?:^|\/)node_modules\//,
+    // `.d.ts` only declares types (`createHash(a: "sha256" | "md5")`); it constructs nothing.
+    pathExcludes: /(?:^|\/)node_modules\/|\.d\.ts$/,
   },
 ];
 
@@ -1053,6 +1096,7 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     severity: "critical",
     languages: ["shell", "any"],
     regex: /(?:curl|wget)\b[^\n|]{0,160}\|\s*(?:sudo\s+)?(?:ba|z|k)?sh\b/g,
+    skipCommentLines: true,
     fix: "Download, checksum, review, then run. A piped installer executes whatever the server returns at that moment.",
   },
   {
@@ -1062,6 +1106,7 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     severity: "high",
     languages: ["shell"],
     regex: /\beval\s+["']?\$\(/g,
+    skipCommentLines: true,
     fix: "Assign the output to a variable and branch on it; eval re-parses the result as code.",
   },
   {
@@ -1071,6 +1116,7 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     severity: "medium",
     languages: ["shell"],
     regex: /(?:>|>>|=|\s)\/tmp\/[A-Za-z0-9._-]+(?:\$\$)?(?:\s|$|")/g,
+    skipCommentLines: true,
     fix: "Use mktemp so an attacker cannot pre-create or symlink the path.",
     lineExcludes: /mktemp/,
   },
@@ -1084,6 +1130,7 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     // forced removals, so `rm -f "$pidfile"` and `rm -r dir` do not match.
     regex: /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/|"?\$\{?\w+)/g,
     classify: (flags) => (isRecursiveForce(flags) ? "high" : null),
+    skipCommentLines: true,
     fix: "Guard the target: `[ -n \"$dir\" ] && [ -d \"$dir\" ] || exit 1`. An empty variable turns this into `rm -rf /`.",
   },
   {
@@ -1093,6 +1140,7 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     severity: "medium",
     languages: ["shell", "any"],
     regex: /\bchmod\s+(?:-R\s+)?(?:777|776|766|666|a\+rwx|o\+w)\b/g,
+    skipCommentLines: true,
     fix: "Grant the narrowest mode that works — 755 for executables, 644 for data, 600 for secrets.",
   },
 
