@@ -1,109 +1,94 @@
-# Aegis Cron Setup Guide
+# Aegis cron setup
 
-This guide explains how to set up Aegis to run security scans on a schedule using the system cron daemon, independent of Hermes cron.
+Use the wrapper at `deploy/cron/aegis-scan.sh` if you want scheduled, headless scans. It is ordinary OS cron; Aegis does not ship a daemon.
 
-## Overview
+## What the wrapper actually runs
 
-The Aegis cron wrapper (`deploy/cron/aegis-scan.sh`) provides a POSIX-compliant shell script that:
-- Accepts one or more `--target` arguments (local paths or git URLs)
-- Optionally reads targets from a config file (`--config <file>`)
-- Sets up proper scanner PATH
-- Calls `aegis scan --no-catalog --json` for each target (produces all report artifacts)
-- Logs to `~/.aegis/cron.log` with timestamps and exit codes
-- Prevents overlapping runs using `flock`
-- Supports optional notifications via `AEGIS_NOTIFY_CMD` environment variable
+For each target it invokes:
+
+```bash
+$AEGIS_BIN scan --target "<path-or-url>"
+```
+
+and, if the targets file has a `,scanners` suffix, appends `--scanners "<list>"`.
+
+It does **not** pass `--no-catalog` or `--json`. A successful scan therefore writes the normal catalog under `$AEGIS_HOME/<repo>/<YYYY-MM-DD>/<HHMMSS>/` (`report.html`, `report.sarif`, `summary.json`). The date and `HHMMSS` segments are **UTC**, the same as an interactive `aegis scan`.
+
+`--scanners` only affects Aegis's built-in regex families. Semgrep, Trivy and TruffleHog still run; Gitleaks and njsscan still run if they are on `PATH`. See the [README](../README.md#rules-configuration-aegis-rulesjson).
+
+The wrapper also:
+
+- Accepts one or more `--target` arguments, and/or reads targets from `--config <file>`
+- Logs to `$AEGIS_HOME/cron.log` with timestamps and exit codes
+- Prevents overlapping runs with `flock` on `$AEGIS_HOME/cron.lock` (a second instance exits 1 with `Another instance is still running - exiting`)
+- Optionally runs `$AEGIS_NOTIFY_CMD` after the batch
 
 ## Installation
 
-### 1. Install the wrapper script
-
 ```bash
-# Copy the wrapper to your preferred location (e.g., ~/.aegis/)
 mkdir -p ~/.aegis
 cp deploy/cron/aegis-scan.sh ~/.aegis/
 chmod +x ~/.aegis/aegis-scan.sh
-```
 
-### 2. Create a targets configuration (optional but recommended)
-
-```bash
 cp deploy/cron/targets.conf.sample ~/.aegis/targets.conf
-# Edit ~/.aegis/targets.conf to add your targets
+# Edit ~/.aegis/targets.conf
 # Format: <path|url>[,scanners]
 # Example:
 #   ~/projects/my-app
 #   https://github.com/example/repo.git,semgrep,trivy
-```
 
-### 3. Install the cron job
-
-```bash
-# Edit your crontab
 crontab -e
-
-# Add the following line (adjust path and schedule as needed):
-# Aegis nightly full scan — 02:30
-30 2 * * *  ~/.aegis/aegis-scan.sh --config ~/.aegis/targets.conf >> ~/.aegis/cron.log 2>&1
+# Example: nightly at 02:30 local time for cron, catalog folders still UTC
+# 30 2 * * *  ~/.aegis/aegis-scan.sh --config ~/.aegis/targets.conf >> ~/.aegis/cron.log 2>&1
 ```
+
+`deploy/cron/crontab.sample` is the same one-line job, with a placeholder path.
+
+Build the CLI (or point `AEGIS_BIN` at `bun src/cli/index.ts`) before the first run: the default `AEGIS_BIN` expects `dist/cli/index.js`.
 
 ## Configuration
 
-### Environment Variables
+### Environment variables
 
-- `AEGIS_HOME`: Override the default `~/.aegis` directory (default: `$HOME/.aegis`)
-- `AEGIS_BIN`: Command used to invoke Aegis (default: `bun $HOME/projects/aegis-security-agent/dist/cli/index.js`). Override with a globally installed `aegis` or a different runner, e.g. `AEGIS_BIN=aegis`.
-- `AEGIS_NOTIFY_CMD`: Optional command to call after each scan run. Receives two arguments:
-  - Highest exit code across the scan jobs (0 = every scan ran, 3 = at least one scan could not run). Findings never change the exit code.
-  - Number of targets scanned
+- `AEGIS_HOME`: catalog and cron log/lock root (default `$HOME/.aegis`)
+- `AEGIS_BIN`: command used to invoke Aegis. Default in the script is `bun $HOME/projects/aegis-security-agent/dist/cli/index.js`. Override for a different clone path, `bun /path/to/src/cli/index.ts`, or a global `aegis` after 1.0.0 (`AEGIS_BIN=aegis`).
+- `AEGIS_NOTIFY_CMD`: optional command run after the batch, with two arguments:
+  1. Highest exit code across the scan jobs (`0` = every scan ran, `3` = at least one could not run, `2` = wrapper usage error). Findings never change the scan exit code.
+  2. Number of targets in this batch
 
-Example notification script (Telegram via Hermes cron-independent):
+Example: notify only when a scan could not run, and inspect findings yourself by reading the latest `summary.json` under `$AEGIS_HOME/<repo>/<date>/<run>/`:
+
 ```bash
 #!/usr/bin/env bash
 EXIT_CODE=$1
 TARGET_COUNT=$2
-
-# Only notify when a scan could not run
 if [[ $EXIT_CODE -ne 0 ]]; then
-    hermes send-message \
-        --to gabriel \
-        --message "🚨 Aegis scan error (exit $EXIT_CODE) on $TARGET_COUNT target(s)" \
-        --priority high
+  echo "Aegis scan error (exit $EXIT_CODE) on $TARGET_COUNT target(s)" >&2
 fi
 ```
 
-To alert on findings, read the latest `summary.json` under `$AEGIS_HOME/<repo>/<date>/<run>/`.
+`chmod +x` the script and set `AEGIS_NOTIFY_CMD=$HOME/.aegis/notify-aegis.sh` in the crontab environment.
 
-Make it executable: `chmod +x ~/.aegis/notify-aegis.sh`
+Git URL targets still need the same trust model as the CLI: `aegis scan` refuses a remote URL without `--allow-untrusted`. The wrapper does not add that flag, so a git URL in the targets file will fail until you change the wrapper or scan those remotes some other way. That gap is documented, not changed in this docs slice.
 
-Then set in crontab or environment:
-```
-AEGIS_NOTIFY_CMD=$HOME/.aegis/notify-aegis.sh
-```
+## Log rotation
 
-## Log Rotation
-
-The cron log (`~/.aegis/cron.log`) rotates automatically when it reaches 10MB via logrotate if installed, or you can manually rotate:
+The wrapper always appends to `$AEGIS_HOME/cron.log`. It does not rotate that file. Rotate it with logrotate or a manual move, for example:
 
 ```bash
-# Manual rotation example
 mv ~/.aegis/cron.log ~/.aegis/cron.log.$(date +%Y%m%d)
 gzip ~/.aegis/cron.log.$(date +%Y%m%d)
 touch ~/.aegis/cron.log
 chmod 600 ~/.aegis/cron.log
 ```
 
-## Testing the Setup
-
-Run the wrapper manually to verify everything works:
+## Testing
 
 ```bash
-# Test with a single target
 ~/.aegis/aegis-scan.sh --target ~/projects/aegis-security-agent
-
-# Test with config file
 ~/.aegis/aegis-scan.sh --config ~/.aegis/targets.conf
 
-# Test overlap protection (run twice in parallel)
+# Overlap protection
 ~/.aegis/aegis-scan.sh --target ~/projects/aegis-security-agent &
 ~/.aegis/aegis-scan.sh --target ~/projects/aegis-security-agent
 # Second instance should exit with "Another instance is still running - exiting"
@@ -111,63 +96,30 @@ Run the wrapper manually to verify everything works:
 
 ## Troubleshooting
 
-### "command not found: aegis"
-- Ensure `AEGIS_BIN` points to the correct location
-- Default: `$HOME/projects/aegis-security-agent/bin/aegis`
-- Verify the binary exists and is executable
+### `command not found` / cannot start Aegis
 
-### Permission denied on log file
-- Ensure `~/.aegis` directory is writable by the user running cron
-- Log file and directory should be owned by the user
+The default `AEGIS_BIN` is `bun $HOME/projects/aegis-security-agent/dist/cli/index.js`. Point it at your clone, run `bun run build` first, or set `AEGIS_BIN` to a runner that exists.
 
-### Scanner not found
-- The wrapper sets up PATH for provisioned scanners
-- Ensure scanners (semgrep, trivy, trufflehog) are installed and available
-- Check `~/.aegis/logs/scanner-install.log` for installation issues
+### Permission denied on the log file
 
-### No output in log
-- Verify cron daemon is running: `systemctl status cron` or `service cron status`
-- Check cron logs: `/var/log/syslog` or `/var/log/cron.log`
-- Ensure the crontab entry is saved correctly
+`~/.aegis` must be writable by the cron user. The catalog uses `0700` / `0600`.
 
-## Security Notes
+### Scanner not found / `DEGRADED`
 
-- The cron wrapper runs with the privileges of the user who installed it
-- Consider running scans as a dedicated unprivileged user
-- The `flock` lock file prevents concurrent scans that could cause resource contention
-- Log files and scan outputs are restricted to owner-only permissions (600/700)
+Install Semgrep, Trivy and TruffleHog (`aegis tools install --all`, or the [README](../README.md#quick-start-from-source-today) install commands) and make sure the cron environment has the same `PATH` as your interactive shell (`~/.local/bin`, `~/.aegis/bin/...`, Homebrew).
+
+### No output in the log
+
+Confirm the cron daemon is running and the crontab entry was saved. On many Linux systems: `systemctl status cron` and `/var/log/syslog` or `/var/log/cron`.
+
+## Security notes
+
+- The wrapper runs as the user who installed the cron job. A dedicated unprivileged user is reasonable.
+- `flock` prevents concurrent batches.
+- Catalog directories are `0700` and report files `0600`, because reports can contain vulnerability detail. They must not be world-readable.
 
 ## Customization
 
-### Scanners
-To customize which scanners run, edit the targets file with an optional `,scanners` suffix:
-```
-# Use only semgrep and the built-in scanners
-~/projects/my-app,semgrep
+Place an `aegis-rules.json` in a **local** target root to disable built-in families or set `exclude_paths` (see [README](../README.md#rules-configuration-aegis-rulesjson)). A file in a cloned remote is ignored.
 
-# Enable all available scanners (default)
-~/projects/my-app,semgrep,trivy,trufflehog,gitleaks,njsscan
-```
-
-When the `,scanners` field is present, it becomes a `--scanners` allowlist: **only** the named scanners run.
-When omitted, every available scanner (external + built-in) runs.
-
-Additionally, place an `aegis-rules.json` in the target root to disable specific built-in scanners
-or set `exclude_paths` for the built-in file walk (see [README](../README.md#rules-configuration-aegis-rulesjson)).
-
-### Output Format
-Every run writes a self-contained catalog per target — no format flag needed.
-The wrapper invokes `aegis scan --target <path>`, which produces all three
-artifacts under `$AEGIS_HOME/<repo>/<date>/<HHMMSS>/`:
-
-- `report.html` — self-contained HTML report (inline CSS, no external assets)
-- `report.sarif` — SARIF 2.1.0 for CI / code-scanning ingestion
-- `summary.json` — machine-readable summary with severity counts
-
-Files are written `0600` and every catalog directory `0700` (owner-only), since
-reports may contain vulnerability detail. Pass `--no-catalog` to suppress the
-catalog, or `--json` for a machine-readable summary on stdout.
-
-> **Note:** the optional `,scanners` field in a targets file (e.g.
-> `~/projects/app,semgrep,trivy`) is passed as `--scanners` to `aegis scan`,
-> which runs **only** the named scanners. Omit it to run all available scanners.
+`--no-catalog` and `--json` are CLI flags you can add if you edit the wrapper yourself; they are not the default.

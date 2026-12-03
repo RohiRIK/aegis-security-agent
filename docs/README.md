@@ -1,44 +1,29 @@
-# Documentation Index
+# Documentation index
 
-This directory contains documentation for the Aegis Security Agent.
+Aegis is a scan-and-report orchestrator. It reports findings and never blocks. This index is for the current tree (unpublished 0.3.0). Features marked planned in the README are not documented as if they already work.
 
-## Active Documentation
+## Current
 
-- [CRON.md](CRON.md) - Cron setup guide (OS cron, not Hermes cron)
-- [SECURITY-HARDENING.md](SECURITY-HARDENING.md) - Threat model + hardening controls for the scan path (partly historical)
-- [agents/aegis.md](agents/aegis.md) - Report-only analyst agent prompt (interim)
+- [../README.md](../README.md) — vision, install (from source today; npm after 1.0.0), what a scan does
+- [CLI.md](CLI.md) — command reference, matching `aegis --help` today
+- [TOOLS.md](TOOLS.md) — each scanner: behaviour, licence, network use, install; optional TruffleHog pre-commit snippet
+- [ARCHITECTURE.md](ARCHITECTURE.md) — package layout, provisioner, catalog, release pipeline
+- [CRON.md](CRON.md) — `deploy/cron/aegis-scan.sh` setup
+- [SECURITY-HARDENING.md](SECURITY-HARDENING.md) — scan-path hardening (canonicalization, secret handling, cache and catalog permissions)
+- [examples/pre-commit-trufflehog.yaml](examples/pre-commit-trufflehog.yaml) — optional hook, pin 3.95.2, `--no-verification --no-update`
 
-## Archival / Superseded Documentation
+## Agent and skill prompts
 
-Aegis is now a scan-and-report tool: it never blocks, gates or approves. The documents below describe features that were removed (OpenCode plugin, Claude hooks, sandbox/Docker, HITL, `aegis install`, `aegis verdict`, verdicts, `aegis-policy.json`). Each carries a banner. They are kept for reference until the docs rewrite and are not instructions:
+Shipped with the package (`package.json` `files`):
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) - Old system architecture
-- [SIEM.md](SIEM.md) - SIEM guide for the old audit log
-- [AEGIS.md](AEGIS.md) - Old analyst-agent overview
-- [MEGA-EXPANSION.md](MEGA-EXPANSION.md) - Multi-language built-in scanners technical summary
-- [FINAL-VERIFICATION.md](FINAL-VERIFICATION.md) - P3 integration verification report
+- [agents/aegis.md](agents/aegis.md) — report-only analyst prompt (interim; rewritten further in the knowledge / plugin slices)
+- [agents/AGENTS-security-section.md](agents/AGENTS-security-section.md) — short drop-in security section
+- [skills/AgentTrustBoundaries/](skills/AgentTrustBoundaries/) and [skills/SecretSafeHandling/](skills/SecretSafeHandling/)
 
-- [AUDIT-claude-opus.md](AUDIT-claude-opus.md) - Architecture audit (July 2026)
-- [RECON-dual-purpose.md](RECON-dual-purpose.md) - Reconnaissance summary
-- [PLAN.md](PLAN.md) - Early project plan (superseded by dual-purpose pivot)
-- [OPENCODE-PORT.md](OPENCODE-PORT.md) - Notes on porting to OpenCode (superseded)
-- [ADR-opencode-port.md](ADR-opencode-port.md) - Architecture Decision Record: OpenCode port (superseded)
-- [arch-review.md](arch-review.md) - Architecture review notes (superseded)
-- [summary-letter.md](summary-letter.md) - Summary letter (superseded)
+The former CommandPathSafety skill lives at `skills/_advisory/command-path-safety/` in the repo root (advisory only, not an active skill) until the knowledge-skills slice folds it into CWE-78 / CWE-22 playbooks.
 
-## Research and Design
+## Legacy
 
-- [design/](design/) - Design mockups and diagrams
-- [research/](research/) - Research notes
-- [source-research/](source-research/) - Raw source material and references
-- [skills/](skills/) - Security guidance skills (AgentTrustBoundaries, SecretSafeHandling)
-- [agents/](agents/) - Agent configurations for AI integration
+- [SIEM.md](SIEM.md) — `aegis/v1` NDJSON audit log and the `aegis report` converter. `aegis scan` does not write this log. Current machine-readable output is the catalog SARIF, `summary.json`, and `aegis scan --json`.
 
-## Other Documentation
-
-- [qa-report.md](qa-report.md) - Quality assurance report
-- [SPEC.md](SPEC.md) - Detailed specification (may be superseded in parts)
-
-## Moved
-
-- `skills/_advisory/command-path-safety/` (repo root) - the former CommandPathSafety skill, parked as advisory reference until it is folded into the CWE-78 / CWE-22 playbooks.
+Stale research, design, SPEC/PLAN, OpenCode port/ADR, and similar documents were removed in this slice; they remain in git history.

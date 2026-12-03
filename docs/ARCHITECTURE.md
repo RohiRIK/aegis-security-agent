@@ -1,490 +1,112 @@
-> **Historical document.** It describes features removed when Aegis became a scan-and-report tool (OpenCode plugin, Claude hooks, sandbox/Docker, HITL, `aegis install`, `aegis verdict`, SAFE/RISKY/BLOCKED verdicts, `aegis-policy.json`). Kept for reference until the docs rewrite; do not follow its install or command instructions.
+# Aegis Security Agent — Architecture
 
-# Aegis Security Agent — Architecture Reference
+Aegis is a scan-and-report orchestrator CLI (`aegis-security-agent`). It shells out to external scanners, runs built-in regex families in-process, and writes one HTML / SARIF / JSON report. It does not run a server, and it never blocks, gates or approves work.
 
-> Version 0.3.0 · Last updated 2026-05-09
-
----
-
-## 1. What Aegis Is
-
-Aegis is a **thin npm package** (`aegis-security-agent`) that installs as an OpenCode plugin or a Claude Code hook and enforces a security policy on every tool call the AI agent makes. It does not run a server. It does not manage its own process. It is purely reactive — it intercepts tool calls via callbacks registered with the host (OpenCode or Claude Code) and either allows or warns them.
+This document describes the tree as it is today (package version 0.3.0, unpublished). Planned 1.0 work (merged schema, de-duplication, OWASP / CWE mapping, zizmor, plugin) is noted only as planned. Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
 
 ---
 
-## 2. npm Package Layout
+## 1. Package layout
 
 ```
 aegis-security-agent/
-├── dist/                        ← compiled output (published)
-│   ├── index.js                 ← OpenCode plugin entry point
-│   ├── opencode/index.d.ts      ← TypeScript types
-│   └── cli/index.js             ← aegis CLI entry point
+├── dist/                        ← build output, not committed; published after prepack
+│   └── cli/index.js             ← CLI entry (Bun ESM)
 ├── bin/
-│   └── aegis.ts                 ← CLI shim (Bun shebang, published)
-├── scanners-manifest.json       ← scanner version + download URLs (published)
-├── aegis-policy.json            ← default policy template (published)
-├── aegis-rules.json             ← built-in scanner config (published, see §10)
-├── docs/agents/aegis.md         ← @aegis agent definition (published)
-├── docs/skills/                 ← security guidance skills (published, full directories)
-│   ├── AgentTrustBoundaries/
-│   │   ├── SKILL.md             ← slim routing table
-│   │   ├── TrustBoundaryPatterns.md
-│   │   ├── ContextCrushDefense.md
-│   │   └── Workflows/
-│   │       ├── HandleUntrustedContent.md
-│   │       └── DefendContextCrush.md
-│   ├── SecretSafeHandling/
-│   │   ├── SKILL.md
-│   │   ├── CloudCredentialPatterns.md
-│   │   ├── SecretHandlingPlaybook.md
-│   │   └── Workflows/
-│   │       ├── DesignSecretSafeFlow.md
-│   │       └── RemoveSecretExposure.md
-│   └── CommandPathSafety/
-│       ├── SKILL.md
-│       ├── CommandInjectionPatterns.md
-│       ├── PathTraversalAndInstallerSafety.md
-│       └── Workflows/
-│           ├── HardenCommandExecution.md
-│           └── EnforcePathBoundaries.md
-├── .claudeignore                ← sensitive file patterns (published)
-└── .trufflehogignore            ← TruffleHog exclusions (published)
+│   └── aegis.ts                 ← published shim (#!/usr/bin/env bun), imports ../dist/cli/index.js
+├── src/
+│   ├── cli/                     ← scan, tools, report, argv dispatch
+│   ├── core/                    ← built-in patterns, rules-config, normalizers, optional adapters
+│   ├── lib/                     ← scanner runner, provisioner, scan-cache, UI
+│   ├── report/                  ← HTML + catalog writer
+│   ├── sarif/                   ← SARIF 2.1 builder
+│   └── events/                  ← leftover aegis/v1 types + emitEvent (see SIEM.md)
+├── scanners-manifest.json       ← pinned Trivy / TruffleHog / Semgrep versions and hashes (published)
+├── aegis-rules.json             ← example built-in config (see README for the `scanners` vs `custom_scanners` mismatch)
+├── docs/agents/aegis.md         ← published analyst prompt
+├── docs/skills/                 ← published guidance skills
+├── skills/_advisory/            ← parked CommandPathSafety skill (not an active skill)
+├── deploy/cron/                 ← optional cron wrapper
+├── .claudeignore
+└── .trufflehogignore
 ```
 
-The `package.json` `files` field controls what lands on npm:
+`package.json` `files`:
+
 ```json
-["dist", "bin", "scanners-manifest.json", "aegis-policy.json", "docs/agents/aegis.md", "docs/skills", ".claudeignore", ".trufflehogignore"]
+["dist", "bin", "scanners-manifest.json", "docs/agents/aegis.md", "docs/skills", ".claudeignore", ".trufflehogignore"]
 ```
 
-Source files (`src/`), tests, `.github/`, and `docs/` (except published agent and skill assets) are **not published**.
+Source, tests, `.github/`, and most of `docs/` are not published. There are no runtime npm dependencies; Bun APIs and the external scanner binaries are the only runtime surface. Dev dependencies: `@types/bun`, `typescript`. `engines.bun` is `>=1.4.5`.
 
 ---
 
-## 3. Dependencies
+## 2. Scan pipeline
 
-### Runtime (ships with the package)
+`aegis scan` resolves the target, then `scanDirectory()` runs Semgrep, Trivy, TruffleHog, the enabled built-in families, and optional Gitleaks / njsscan **in parallel** (`Promise.all`).
 
-| Package | What it does |
-|---------|-------------|
-| `@opencode-ai/plugin` | OpenCode plugin SDK — provides the `Plugin` type and `PluginInput` types that Aegis implements |
+- Missing Semgrep / Trivy / TruffleHog → that tool is **degraded** (zero findings from it, named in `summary.json` and the HTML banner). The process still exits 0 if the run finished.
+- Missing Gitleaks / njsscan → **skipped**, not degraded.
+- Findings are concatenated. There is no de-duplication and no CWE / OWASP mapping.
+- `exclude_paths` from a trusted local `aegis-rules.json` are applied to the built-in walk and then used to drop matching findings from every scanner. A cloned remote's rules file is not trusted (`trustTargetConfig` is true only when there was no temp clone).
+- Exit 0 if the scan ran; exit 3 if it could not (bad target, refused git URL, clone failure, size guard, unexpected throw).
 
-That's it. One runtime dependency. Everything else is either built into Bun or a dev tool.
+Git URL handling, symlink canonicalization, temp-clone cleanup and cache rules are in [SECURITY-HARDENING.md](SECURITY-HARDENING.md).
 
-### Dev / Build time only
+### Report artifacts
 
-| Package | What it does |
-|---------|-------------|
-| `@types/bun` | TypeScript types for Bun APIs (`Bun.file`, `Bun.write`, etc.) |
+`writeReportCatalog()` writes `~/.aegis/<repo>/<YYYY-MM-DD>/<HHMMSS>/` (`AEGIS_HOME` overrides the root):
 
-### External tools (not npm packages — installed separately)
+- `report.html` — self-contained HTML (severity heatmap, per-scanner cards, fix-guide column, dark mode)
+- `report.sarif` — SARIF 2.1.0 from `findingsToSarif`
+- `summary.json` — `{ repo, target, date, commit, findings: <severity counts>, degraded }` (no `verdict` field)
 
-These are security scanners that Aegis provisions into `~/.aegis/bin/` or the system. They are **not** npm dependencies.
+The `<YYYY-MM-DD>` and `<HHMMSS>` segments come from `Date.toISOString()` and are **UTC**. Intermediate catalog directories are `0700`; files are `0600`, so repo identity in the path is not world-listable.
 
-| Tool | Version | Install method |
-|------|---------|---------------|
-| Trivy | 0.70.0 | Binary download from GitHub releases → `~/.aegis/bin/trivy/` |
-| TruffleHog | 3.95.2 | Binary download from GitHub releases → `~/.aegis/bin/trufflehog/` |
-| Semgrep | 1.158.0 | `pipx install semgrep==1.158.0` (fallback: `uv tool install`) |
+Today's finding object (`NormalizedFinding`) has `scanner`, `ruleId`, `message`, `severity`, optional `location` (`file`, `startLine`, `endLine`), `package`, `fingerprint`, and `fix`. The planned 1.0 `aegis/v2` schema (CWE / OWASP arrays, multi-tool fingerprints, etc.) is not implemented.
 
 ---
 
-## 4. Scanner Tools — Install, Location, Version Pinning
+## 3. Scanner provisioning
 
-> **Built-in scanners:** In addition to the external tools listed below, Aegis ships 5
-> **in-process regex scanners** (custom-patterns, gitleaks-replacement, path-traversal,
-> hardcoded-ip, weak-crypto) that require no binary installation. They run as part of
-> `aegis scan` and are configurable via `aegis-rules.json`. See [README.md](../README.md#multi-language-built-in-scanners).
+Versions and (for binaries) sha256-pinned URLs live in `scanners-manifest.json`. Current pins: Trivy **0.70.0**, TruffleHog **3.95.2**, Semgrep **1.158.0**.
 
-### 4.1 `scanners-manifest.json`
+`aegis tools install`:
 
-All scanner versions and download URLs are pinned in `scanners-manifest.json` at the project root. This file is published to npm, so every version of the package has a fixed manifest.
+1. If `brew` is on `PATH`, use Homebrew (`brew list` then `upgrade` or `install`). This can install brew's latest, not the manifest pin.
+2. Otherwise, for Trivy and TruffleHog: download the platform archive, verify sha256, extract atomically into `~/.aegis/bin/<tool>/<version>/<platform>/` (`AEGIS_TOOLS_DIR` overrides the `bin` root; a temp file lock avoids concurrent downloads).
+3. For Semgrep: `pipx install semgrep==<pin>`, then `uv tool install semgrep==<pin>`.
 
-```jsonc
-{
-  "scanners": {
-    "trivy": {
-      "version": "0.70.0",
-      "kind": "binary",
-      "platforms": {
-        "darwin-arm64": { "url": "...", "sha256": "...", "binaryName": "trivy" },
-        "darwin-x64":   { ... },
-        "linux-arm64":  { ... },
-        "linux-x64":    { ... }
-      }
-    },
-    "trufflehog": {
-      "version": "3.95.2",
-      "kind": "binary",
-      "platforms": { ... }
-    },
-    "semgrep": {
-      "version": "1.158.0",
-      "kind": "python-tool",
-      "commands": [
-        "pipx install semgrep==1.158.0",
-        "uv tool install semgrep==1.158.0"
-      ]
-    }
-  }
-}
-```
+`aegis tools status` / `aegis status` lists state (`installed`, `system`, `outdated`, `not_installed`) and path. `aegis tools remove --tool=<name>` deletes a provisioned tree. Auto-update is opt-in: `AEGIS_TOOLS_AUTO_UPDATE=1`.
 
-### 4.2 Binary tools (Trivy, TruffleHog)
-
-Install flow:
-1. `aegis tools install --tool=trivy` (or `--all`)
-2. Reads `scanners-manifest.json` to get URL and SHA-256
-3. Downloads `.tar.gz` from GitHub releases
-4. Verifies SHA-256 checksum
-5. Extracts binary atomically into `~/.aegis/bin/<tool>/`
-6. Uses a temp file lock to prevent concurrent downloads
-
-Binary locations (versioned and platform-specific):
-```
-~/.aegis/bin/
-├── trivy/
-│   └── 0.70.0/
-│       └── darwin-arm64/
-│           └── trivy              ← the actual binary
-└── trufflehog/
-    └── 3.95.2/
-        └── darwin-arm64/
-            └── trufflehog         ← the actual binary
-```
-
-Override with `AEGIS_TOOLS_DIR` env var to change the base directory.
-
-### 4.3 Semgrep
-
-Semgrep is Python-based. It cannot be distributed as a simple binary because it requires a Python runtime. Install flow:
-1. Try `pipx install semgrep==1.158.0`
-2. If pipx fails or not found, fall back to `uv tool install semgrep==1.158.0`
-3. Semgrep lands wherever pipx/uv puts it (usually `~/.local/bin/semgrep`)
-
-### 4.4 `aegis tools` CLI commands
-
-| Command | What it does |
-|---------|-------------|
-| `aegis tools install --tool=trivy` | Download and install one scanner |
-| `aegis tools install --all` | Install all three scanners |
-| `aegis tools install --ci` | Same but optimised for CI (no TTY spinners) |
-| `aegis tools status` | Show installed versions and states |
-| `aegis tools remove --tool=trivy` | Remove a provisioned binary |
+zizmor, Gitleaks and njsscan are not in the manifest or the install command.
 
 ---
 
-## 5. Everything `aegis install --opencode` Writes
+## 4. Runtime directories
 
-Run as: `bunx aegis-security-agent install --opencode` (in the target project directory)
+### Global: `~/.aegis/` (or `AEGIS_HOME`)
 
-| File | Overwrite policy | What it does |
-|------|-----------------|-------------|
-| `opencode.json` | Patch only — adds `"aegis-security-agent"` to `plugin[]` array | Registers the plugin with OpenCode |
-| `.aegis/` | Create if missing | Runtime directory for audit logs and scan cache |
-| `.aegis/audit.log` | Create if missing | Append-only audit log |
-| `aegis-policy.json` | Skip if exists | Your security policy — **user-editable** |
-| `.opencode/plugins/aegis.ts` | **Always overwrite** | Plugin shim — auto-updated on every install |
-| `.opencode/package.json` | **Always overwrite** | Pins the exact version of `aegis-security-agent` Bun will load |
-| `.opencode/agents/aegis.md` | **Always overwrite** | `@aegis` agent definition — must stay in sync with package |
-| `.opencode/skills/*/` | **Always overwrite** | Security guidance skills — full directories (SKILL.md + reference docs + Workflows/) |
-| `.env.schema` | Skip if exists | varlock schema for secret validation |
-| `.pre-commit-config.yaml` | Skip if exists | TruffleHog pre-commit hook |
-| `.trufflehogignore` | **Always overwrite** | Excludes `.git/objects/` and binaries from TruffleHog scans |
+| Path | Role |
+|------|------|
+| `<repo>/<YYYY-MM-DD>/<HHMMSS>/` | Catalog for one scan (UTC date and time) |
+| `bin/<tool>/<version>/<platform>/` | Provisioned Trivy / TruffleHog |
+| `cron.log`, `cron.lock` | Cron wrapper log and `flock` file, when you use it |
 
-**Why `.opencode/plugins/aegis.ts` and `.opencode/package.json` always overwrite:** These are generated files — they should never be manually edited. Always overwriting ensures that running `bunx aegis-security-agent@X.Y.Z install` upgrades the plugin in-place without needing `--force`.
+### Per working directory: `<cwd>/.aegis/`
 
-The shim content (observation-only — registers no hooks, warns only):
-```typescript
-// Auto-generated by aegis install v0.2.0. Do not edit.
-// Observation-only mode: registers no hooks, warns only.
-export default async () => ({});
-```
+| Path | Role |
+|------|------|
+| `scan-cache/` | Semgrep and Trivy stdout cache (`0700` / `0600`). TruffleHog is never cached. |
+| `audit.jsonl` | **Not written by `aegis scan`.** Legacy `aegis/v1` log still understood by `aegis report`. |
 
-The package.json pins the exact version:
-```json
-{ "dependencies": { "aegis-security-agent": "0.2.0" } }
-```
-
-### Upgrading an existing install
-
-```bash
-bunx aegis-security-agent@latest install --opencode
-# then update the pinned version in node_modules:
-cd .opencode && bun update aegis-security-agent
-```
+Aegis does not write into `.opencode/`, hook directories, or a Docker sandbox. Those installers were removed.
 
 ---
 
-## 6. Everything `aegis install --claude` Writes
+## 5. Built-in scanners and rules
 
-Run as: `bunx aegis-security-agent install --claude` (in the target project directory)
-
-| File | Overwrite policy | What it does |
-|------|-----------------|-------------|
-| `.claude/hooks.json` | Skip if exists | Registers `pre-tool-use.ts` as a Claude Code hook |
-| `.aegis/` | Create if missing | Runtime directory |
-| `.aegis/audit.log` | Create if missing | Append-only audit log |
-| `.claude/agents/aegis.md` | Skip if exists | `@aegis` agent persona |
-| `.claude/skills/*/` | **Always overwrite** | Security guidance skills — full directories (SKILL.md + reference docs + Workflows/) |
-| `.claudeignore` | Skip if exists | Blocks Claude from reading `.env`, `*.pem`, `*.key`, `*_rsa` |
-| `.trufflehogignore` | **Always overwrite** | Excludes `.git/objects/` and binaries from TruffleHog scans |
-
-The hooks.json wires `src/hooks/pre-tool-use.ts` as a `PreToolUse` hook. Claude Code invokes this script before every tool call, passing the tool input as JSON on stdin, and expects modified (or unchanged) JSON on stdout. Always exits 0 — never blocks tool calls.
-
----
-
-## 7. OpenCode Plugin Lifecycle
-
-### 7.1 How OpenCode loads the plugin
-
-1. OpenCode reads `opencode.json` at project root — finds `"plugin": ["aegis-security-agent"]`
-2. Looks for `.opencode/plugins/aegis.ts`
-3. Runs `bun install` in `.opencode/` to resolve `aegis-security-agent` from `.opencode/package.json`
-4. Imports the default export from `aegis.ts` (which re-exports from the installed package)
-5. Calls the plugin factory `AegisSecurityPlugin({ directory, client })`
-6. Receives the hook map and registers each hook
-
-### 7.2 Plugin factory (`src/opencode/index.ts`)
-
-```
-AegisSecurityPlugin({ directory, client })
-  ├── reads aegis-policy.json from project root
-  ├── creates 5 handlers
-  └── returns hook map:
-       "shell.env"                    → env handler (secret stripping)
-       "tool.execute.before"          → before handler (warnings + Trivy)
-       "tool.execute.after"           → after handler (Semgrep scan)
-       "experimental.session.compacting" → compaction handler (context injection)
-       "permission.ask"               → permission handler (warning)
-```
-
-All handlers are wrapped in `safe()` which catches and swallows all errors — Aegis is advisory-only and must never block tool calls. Errors are logged to stderr.
-
-### 7.3 The 5 Hook Handlers
-
-#### `shell.env` — Env Handler
-
-Fires before OpenCode sets the shell environment for a tool call.
-
-Deletes known sensitive variable names from the `output.env` object. This prevents secrets from leaking into the AI's visible environment.
-
-Default sensitive vars: `AWS_SECRET_ACCESS_KEY`, `AWS_ACCESS_KEY_ID`, `GITHUB_TOKEN`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `NPM_TOKEN`, and others defined in `DEFAULT_SENSITIVE_VARS`.
-
-#### `tool.execute.before` — Before Handler
-
-Fires before every tool call.
-
-Flow:
-1. **Sensitive file check** — for `read`, `write`, `edit` tools: checks `filePath` against `actions.read_file.deny_patterns` in policy → warns if matched
-2. **High-risk pattern check** — for `bash` tool: checks command against `high_risk_patterns` array → warns if matched
-3. **Trivy dependency scan** — if command is a package install (`bun add X`, `npm install X`, etc.): writes a lockfile to a temp dir and runs `trivy fs` → warns if HIGH/CRITICAL CVEs found
-
-#### `tool.execute.after` — After Handler
-
-Fires after `write` or `edit` tool calls complete.
-
-Runs Semgrep on the written file path. If findings exist, appends a `[AEGIS] Semgrep: N findings` summary to `output.output` (the result shown to the AI). Full finding details are written to `.aegis/scans/<uuid>.json` to avoid bloating the AI's context window.
-
-#### `experimental.session.compacting` — Compaction Handler
-
-Fires when OpenCode compacts the session context.
-
-Appends a status line to `output.context`:
-```
-[AEGIS] Security: warned_patterns=42
-```
-
-This ensures the AI always knows Aegis is running even after context compaction.
-
-#### `permission.ask` — Permission Handler
-
-Fires when OpenCode asks for permission to execute a command.
-
-Checks the command/title against `high_risk_patterns`. If matched, emits a warning to the user.
-
----
-
-## 8. Claude Code Hooks Lifecycle (`pre-tool-use.ts`)
-
-For Claude Code integration (not OpenCode), Aegis uses a different mechanism: a **PreToolUse hook** script.
-
-### How it works
-
-1. Claude Code invokes `pre-tool-use.ts` before every tool call
-2. Hook receives full tool input as JSON on stdin
-3. Script reads policy from `aegis-policy.json` (loaded from the Aegis package dir, not project root)
-4. For `Bash` tool calls:
-   - Routes command via `routeCommand()` against policy
-   - If `host`: passes through unchanged
-   - If install command: runs Trivy scan
-5. Outputs (possibly rewritten) JSON to stdout
-6. Always exits 0 — never blocks tool calls
-
-### `.claudeignore`
-
-Installed to the target project. Tells Claude Code never to read:
-```
-.env
-.env.*
-**/*.pem
-**/*.key
-**/*_rsa
-```
-
----
-
-## 9. Security Enforcement Layers (in execution order)
-
-```
-Each tool call
-    ├── [shell.env]             Strip sensitive vars from env
-    ├── [tool.execute.before]
-    │       ├── WARN: sensitive file access (.env, *.pem, *.key)
-    │       ├── WARN: high-risk pattern match (rm -rf, DROP TABLE, etc.)
-    │       └── WARN: Trivy CVE on package install
-    ├── [permission.ask]        Warn if high-risk
-    └── [tool.execute.after]
-            └── Semgrep scan on write/edit → append findings to output
-```
-
----
-
-## 10. `aegis-policy.json` Schema
-
-Every field, what it controls, and which enforcement layer reads it.
-
-> **Note:** `aegis-policy.json` governs the AI-agent plugin/hook security policy (permissions, sandbox routing, high-risk patterns).
-> A separate config file — **`aegis-rules.json`** — governs built-in scanner behaviour
-> (enable/disable scanners, severity overrides, entropy thresholds, exclude paths).
-> See [`README.md`](../README.md#rules-configuration-aegis-rulesjson) for its schema.
-
-```jsonc
-{
-  "$schema": "https://aegis.local/policy-schema/v1",
-  "version": "1.0",
-
-  // ── High-risk bash patterns ─────────────────────────────────────────
-  // Checked by: tool.execute.before (bash), permission.ask, pre-tool-use.ts
-  // Any bash command matching any of these regex patterns is warned.
-  "high_risk_patterns": [
-    "DROP TABLE", "rm -rf", "kubectl apply", "git push --force", ...
-  ],
-
-  // ── File access rules ──────────────────────────────────────────────
-  // Checked by: tool.execute.before (read/write/edit tools)
-  "actions": {
-    "read_file": {
-      "default": "allow",
-      "deny_patterns": [".env", "**/*.pem", "**/*.key", "**/*_rsa"]
-      // deny_patterns: glob patterns. Any filePath matching any pattern is WARNED.
-    },
-    "edit_file": {
-      "default": "ask",
-      "allow_patterns": ["src/**", "tests/**", "docs/**"],
-      "deny_patterns": [".env", "**/*.pem", "**/*.key", "**/*_rsa", "**/*_ed25519"]
-    },
-
-    // ── Shell execution ─────────────────────────────────────────────
-    // Note: run_shell.high_risk_patterns is an ADDITIONAL list merged
-    // with the top-level high_risk_patterns for bash command checking.
-    "run_shell": {
-      "default": "host",
-      "high_risk_patterns": ["DROP TABLE", "rm -rf", "kubectl apply", "terraform apply"]
-    },
-
-    // ── Network ─────────────────────────────────────────────────────
-    // Currently informational — not yet enforced in handlers
-    "fetch_domain": {
-      "default": "deny",
-      "allow_list": ["api.anthropic.com", "registry.npmjs.org", "pypi.org"]
-    },
-
-    // ── Secrets ─────────────────────────────────────────────────────
-    // Currently informational
-    "use_secret": {
-      "default": "deny",
-      "allowed_via": "varlock"
-    },
-
-    // ── Deployments ─────────────────────────────────────────────────
-    // Currently informational
-    "approve_deploy": {
-      "default": "hitl"
-    }
-  },
-
-  // ── Routing (sandbox intercept) ────────────────────────────────────
-  // Legacy — informational only, not enforced at runtime.
-  "routing": {
-    // Commands matching these patterns run directly on host
-    "host_passthrough": ["^git ", "^ls\\b", "^cat ", ...],
-    // Commands matching these patterns were previously sandboxed
-    "sandbox_required": ["^npm ", "^curl ", "^python ", ...]
-  },
-
-  // ── Degraded mode (Docker unavailable) ────────────────────────────
-  // Legacy — informational only, not enforced at runtime.
-  "degraded_mode": {
-    "allow_host_passthrough": true,   // host_passthrough commands still allowed
-    "block_sandbox_required": false,  // sandbox_required commands NOT blocked (changed in v0.1.8)
-    "warn_on_degraded": true          // emit a warning when Docker is unavailable
-  },
-
-  // ── Scanner config ──────────────────────────────────────────────
-  // Currently informational — scanner enablement is not gated at runtime
-  "tools": {
-    "enabled": ["trivy", "trufflehog", "semgrep"],
-    "auto_update": true
-  }
-}
-```
-
----
-
-## 11. Directory Layout: `~/.aegis/` vs Per-project `.aegis/`
-
-### Global: `~/.aegis/`
-
-Shared across ALL projects. Contains only provisioned scanner binaries.
-
-```
-~/.aegis/
-├── bin/
-│   ├── trivy/
-│   │   └── <version>/<platform>/
-│   │       └── trivy              ← the actual binary
-│   └── trufflehog/
-│       └── <version>/<platform>/
-│           └── trufflehog         ← the actual binary
-```
-
-Semgrep is not here — it's managed by pipx/uv in its own location (usually `~/.local/bin/semgrep`).
-
-Override the binary directory with `AEGIS_TOOLS_DIR` env var.
-
-### Where Aegis Does NOT Deploy
-
-Aegis does **not** write to any global config directories:
-
-- `~/.config/opencode/` — OpenCode's global config. Aegis only writes to the **project-local** `.opencode/` directory.
-- `~/.claude/` — Claude Code's global config. Aegis only writes to the **project-local** `.claude/` directory.
-- `~/.config/claude/` — not used by Aegis at all.
-
-All agent definitions, skills, plugins, and hooks are **per-project**. The only global artifact is `~/.aegis/bin/` for scanner binaries, which is shared across all projects.
-
-### Per-project: `.aegis/`
-
-Created by `aegis install` and bootstrapped on every session start. Contains runtime data specific to the project.
-
-```
-<project>/.aegis/
-├── audit.log         ← append-only log of all aegis decisions
-└── scans/
-    └── <uuid>.json   ← full scanner output files (kept out of AI context)
-```
-
-This directory is automatically added to `.gitignore` — it should never be committed.
+`src/core/patterns.ts` defines 87 rules in five families (counts from this tree): `custom-patterns` 28, `gitleaks-replacement` 31, `path-traversal` 11, `hardcoded-ip` 2, `weak-crypto` 15. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
 
 ---
 
@@ -507,27 +129,21 @@ Every publish step is guarded with `if: ${{ steps.release.outputs.release_create
 ### CI workflow (`ci.yml`)
 
 Runs on every push to `main` and every pull request, with read-only permissions (`contents: read`) and Bun 1.4.5:
+
+The `test` job:
+
 ```
 checkout → setup Bun → bun install --frozen-lockfile → bunx tsc --noEmit → version sync → bun test → bun run build
 ```
 
----
-
-## 13. Version History Summary
-
-| Version | Key change |
-|---------|-----------|
-| 0.1.4 | Initial OpenCode plugin port |
-| 0.1.5 | Auto-bootstrap `.aegis/` at runtime |
-| 0.1.6 | First working npm release |
-| 0.1.7 | Fixed preflight blocking; restored unconditional live-secrets check; scaffold `.env.schema` and `.pre-commit-config.yaml` on install |
-| 0.1.8 | Removed Docker exec sandbox intercept — commands pass through directly |
-| 0.1.9 | `aegis.ts` shim and `.opencode/package.json` always overwritten on install; version pinned to exact installed release |
-| 0.1.14 | Agent definition always overwrites; shim changed to no-op; skills expanded from single SKILL.md to full directories (reference docs + workflows); installer recursively copies skill directories; binary paths versioned and platform-specific (`~/.aegis/bin/<tool>/<version>/<platform>/`) |
-| 0.2.0 | Audit-only unification — all hooks advisory (never block), HITL gateway removed, sandbox routing deferred, typed `AegisEvent` schema (`aegis/v1`), unified `AegisPolicy` types, NDJSON audit log via `emitEvent()` |
+A second job, `docs-sync`, fails when `src/cli/**` changes in a pull request (or a push) without a corresponding change to `README.md`, `docs/`, or `CHANGELOG.md`, unless the pull request has the `docs-skip` label. It does not use `pull_request_target`. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ---
 
-## 14. SIEM Integration
+## Versioning
 
-Aegis records all security events to `.aegis/audit.jsonl` in NDJSON format for ingestion by SIEM systems. See [docs/SIEM.md](SIEM.md) for the schema reference and copy-paste shipper configurations.
+| Version | Status |
+|---------|--------|
+| 0.2.1 | Latest on npm (2026-05-09). No `aegis scan`. |
+| 0.3.0 | Version in this repository. Unpublished. Headless `aegis scan` and built-in scanners live here. |
+| 1.0.0 | Planned release of the orchestrator contract (new schema, plugin, TruffleHog verification off by default). Not cut yet. |

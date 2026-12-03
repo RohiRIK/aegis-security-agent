@@ -15,6 +15,16 @@ bun run build
 
 `tasks/` is local scratch and is gitignored.
 
+## Docs stay in sync
+
+Every pull request that changes user-facing behaviour must update the relevant docs and `CHANGELOG.md` in the same PR. Reviewers treat doc accuracy as part of a CLEAR review: do not describe removed features as current, and do not describe planned 1.0 work (merged schema, de-duplication, OWASP / CWE mapping, zizmor-in-scan, plugin) as if it already ships.
+
+In particular, a change under `src/cli/**` must also touch at least one of `README.md`, `docs/`, or `CHANGELOG.md`. CI job `docs-sync` enforces that, using a merge-base diff against the PR base (or the previous commit on a push to `main`). To skip the job for a mechanical CLI change that truly has no doc impact, add the `docs-skip` label to the pull request. Do not use that label to land a user-visible CLI change without docs.
+
+The job runs with the workflow's read-only `contents: read` permissions and does not use `pull_request_target`.
+
+When you add or change commands or flags, update [docs/CLI.md](docs/CLI.md) so it still matches `aegis --help` / `aegis scan --help` (and document flags that work but are missing from help, as today's `--scanners` family does).
+
 ## Releases and npm publish
 
 Versioning and GitHub releases are driven by [release-please](https://github.com/googleapis/release-please), configured in `release-please-config.json` and `.release-please-manifest.json`. There is one npm publish path: the Release Please workflow, and only when a release is actually created. Do not add a second tag-triggered publish workflow.
