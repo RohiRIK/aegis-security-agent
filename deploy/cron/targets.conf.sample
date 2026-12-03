@@ -1,21 +1,26 @@
 # Sample targets file for Aegis cron scanner
-# Each line is a target: <path|url>[,scanners]
-#   - <path|url>: local directory path or git repository URL
-#   - [,scanners]: optional comma-separated list of scanners to run
-#                  (default: semgrep,trivy,trufflehog)
+# Each line is a target: <path>[,scanner,scanner...]
+#   - <path>: local directory path. (A git URL is refused: the wrapper does not
+#             pass --allow-untrusted. See docs/CRON.md.)
+#   - [,scanner...]: optional allowlist passed to `aegis scan --scanners`.
+#                    Names: semgrep, trivy, trufflehog, gitleaks, njsscan,
+#                    custom-patterns, gitleaks-replacement, path-traversal,
+#                    hardcoded-ip, weak-crypto. An unknown name is a usage
+#                    error (exit 2) for that target.
+#                    Default (no suffix): every installed tool and every
+#                    enabled built-in family.
 #
 # Examples:
 #
-# Scan local directory with default scanners
+# Scan a local directory with the default scanners
 # ~/projects/my-app
 #
-# Scan git repository with specific scanners
-# https://github.com/example/repo.git,semgrep,trivy
+# Scan with specific scanners only
+# ~/projects/api,semgrep,trivy,trufflehog
 #
 # Multiple targets
 # ~/projects/app1
-# https://github.com/org/app2.git
-# /opt/shared/libs,semgrep
+# /opt/shared/libs,semgrep,weak-crypto
 #
 # Comment lines start with # and are ignored
 # Blank lines are ignored

@@ -61,6 +61,14 @@
         "pipx install semgrep==1.158.0",
         "uv tool install semgrep==1.158.0"
       ]
+    },
+    "zizmor": {
+      "version": "1.33.1",
+      "kind": "python-tool",
+      "commands": [
+        "pipx install zizmor==1.33.1",
+        "uv tool install zizmor==1.33.1"
+      ]
     }
   }
 }

@@ -1,27 +1,55 @@
 import { c, icon, printHeader, println } from "../lib/ui.ts";
 import * as manager from "../lib/provisioner/manager.ts";
 import type { ScannerName, ToolInfo } from "../lib/provisioner/types.ts";
+import { USAGE_EXIT_CODE } from "../core/severity.ts";
 
-const ALL_SCANNERS: ScannerName[] = ["trivy", "trufflehog", "semgrep"];
+/** Every tool `aegis tools` provisions, at its `scanners-manifest.json` pin. */
+export const ALL_SCANNERS: ScannerName[] = ["trivy", "trufflehog", "semgrep", "zizmor"];
 
 export type ToolsFlags = {
   tool?: ScannerName;
   all: boolean;
   ci: boolean;
+  help?: boolean;
+  usageErrors?: string[];
 };
 
+function isScannerName(value: string): value is ScannerName {
+  return (ALL_SCANNERS as string[]).includes(value);
+}
+
+/**
+ * Accepts `--tool=<name>`, `--tool <name>` or a bare `<name>`, plus `--all`,
+ * `--ci` and `--help`. An unknown tool or flag is a usage error.
+ */
 export function parseToolsFlags(args: string[]): ToolsFlags {
   let tool: ScannerName | undefined;
-  for (const arg of args) {
-    if (arg.startsWith("--tool=")) {
-      tool = arg.slice("--tool=".length) as ScannerName;
+  let all = false;
+  let ci = false;
+  let help = false;
+  const usageErrors: string[] = [];
+
+  const setTool = (value: string | undefined, from: string) => {
+    if (value === undefined || value.length === 0) {
+      usageErrors.push(`${from} needs a tool name`);
+    } else if (!isScannerName(value)) {
+      usageErrors.push(`Unknown tool "${value}" (known: ${ALL_SCANNERS.join(", ")})`);
+    } else {
+      tool = value;
     }
-  }
-  return {
-    tool,
-    all: args.includes("--all"),
-    ci: args.includes("--ci"),
   };
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg.startsWith("--tool=")) setTool(arg.slice("--tool=".length), "--tool");
+    else if (arg === "--tool") setTool(args[++i], "--tool");
+    else if (arg === "--all") all = true;
+    else if (arg === "--ci") ci = true;
+    else if (arg === "--help" || arg === "-h") help = true;
+    else if (arg.startsWith("-")) usageErrors.push(`Unknown flag: ${arg}`);
+    else setTool(arg, "tool");
+  }
+  return { tool, all, ci, help, usageErrors };
 }
 
 function stateColor(info: ToolInfo): string {
@@ -33,25 +61,35 @@ function stateColor(info: ToolInfo): string {
   }
 }
 
+/**
+ * `aegis tools install` with no tool installs every tool (same as `--all`).
+ * Binary tools come from sha256-pinned archives; Python tools via pipx/uv at
+ * the pin. Homebrew is never used. With `--ci`, a tool that ends up resolving
+ * to a different version than the pin is a failure instead of a warning.
+ */
 export async function runToolsInstall(flags: ToolsFlags): Promise<number> {
-  if (!flags.tool && !flags.all) {
-    process.stderr.write(`  ${icon.fail} Specify --tool=<name> or --all\n`);
-    return 1;
-  }
-
   printHeader();
   println(`  ${icon.shield}  ${c.bold("Aegis Tools Install")}\n`);
 
-  const scanners = flags.all ? ALL_SCANNERS : [flags.tool as ScannerName];
+  const scanners = flags.all || !flags.tool ? ALL_SCANNERS : [flags.tool];
   let anyFailed = false;
 
   for (const scanner of scanners) {
     const result = await manager.installTool(scanner, { ci: flags.ci });
-    if (result.success) {
-      println(`  ${icon.pass}  ${c.green(scanner)}  ${c.dim(result.toolPath)}`);
-    } else {
+    if (!result.success) {
       process.stderr.write(`  ${icon.fail}  ${c.red(scanner)}  ${result.error ?? "failed"}\n`);
       anyFailed = true;
+      continue;
+    }
+    println(`  ${icon.pass}  ${c.green(scanner)}  ${c.dim(result.toolPath)}`);
+    if (!flags.ci) {
+      // --ci already enforced this inside installTool.
+      const status = await manager.getToolStatus(scanner).catch(() => null);
+      if (status && status.state !== "installed") {
+        println(
+          `      ${c.yellow("warning")} ${scanner} on PATH is ${status.version || "unknown"} (${status.path || "?"}), not the pinned version. Use --ci to make this an error.`,
+        );
+      }
     }
   }
 
@@ -59,7 +97,7 @@ export async function runToolsInstall(flags: ToolsFlags): Promise<number> {
   return anyFailed ? 1 : 0;
 }
 
-export async function runToolsStatus(flags: ToolsFlags): Promise<number> {
+export async function runToolsStatus(_flags: ToolsFlags): Promise<number> {
   const tools = await manager.listTools();
 
   printHeader();
@@ -80,8 +118,8 @@ export async function runToolsStatus(flags: ToolsFlags): Promise<number> {
 
 export async function runToolsRemove(flags: ToolsFlags): Promise<number> {
   if (!flags.tool) {
-    process.stderr.write(`  ${icon.fail} Specify --tool=<name> to remove\n`);
-    return 1;
+    process.stderr.write(`  ${icon.fail} Specify the tool to remove: aegis tools remove <name>\n`);
+    return USAGE_EXIT_CODE;
   }
 
   await manager.removeTool(flags.tool);
@@ -89,23 +127,40 @@ export async function runToolsRemove(flags: ToolsFlags): Promise<number> {
   return 0;
 }
 
-const TOOLS_USAGE = [
+export const TOOLS_USAGE = [
   `  ${c.bold("Usage")}`,
-  `    ${c.cyan("aegis tools")} ${c.dim("<subcommand> [flags]")}`,
+  `    ${c.cyan("aegis tools")} ${c.dim("<subcommand> [tool] [flags]")}`,
   "",
   `  ${c.bold("Subcommands")}`,
-  `    ${c.cyan("install")}  ${c.dim("Install scanner binaries")}`,
-  `    ${c.cyan("status")}   ${c.dim("Show scanner status")}`,
-  `    ${c.cyan("remove")}   ${c.dim("Remove a scanner binary")}`,
+  `    ${c.cyan("install [tool]")}  ${c.dim("Install at the manifest pin; no tool = all tools")}`,
+  `    ${c.cyan("status")}          ${c.dim("Show state, version and path of each tool")}`,
+  `    ${c.cyan("remove <tool>")}   ${c.dim("Remove a provisioned binary")}`,
+  "",
+  `  ${c.bold("Tools")}`,
+  `    ${c.dim(ALL_SCANNERS.join(" | "))}`,
   "",
   `  ${c.bold("Flags")}`,
-  `    ${c.cyan("--tool=<name>")}  ${c.dim("Target scanner: trivy | trufflehog | semgrep")}`,
-  `    ${c.cyan("--all")}          ${c.dim("Apply to all scanners")}`,
-  `    ${c.cyan("--ci")}           ${c.dim("Non-interactive CI mode")}`,
+  `    ${c.cyan("--tool=<name>")}   ${c.dim("Same as giving the tool name")}`,
+  `    ${c.cyan("--all")}           ${c.dim("Every tool (the default for install)")}`,
+  `    ${c.cyan("--ci")}            ${c.dim("Fail if a tool does not resolve to its pinned version")}`,
+  `    ${c.cyan("--help, -h")}      ${c.dim("Show this help")}`,
 ].join("\n");
 
 export async function runToolsCommand(subcommand: string, args: string[]): Promise<number> {
+  if (subcommand === "--help" || subcommand === "-h" || subcommand === "help") {
+    println(TOOLS_USAGE);
+    return 0;
+  }
   const flags = parseToolsFlags(args);
+  if (flags.help) {
+    println(TOOLS_USAGE);
+    return 0;
+  }
+  if (flags.usageErrors && flags.usageErrors.length > 0) {
+    for (const e of flags.usageErrors) process.stderr.write(`  ${icon.fail} ${e}\n`);
+    process.stderr.write(`${TOOLS_USAGE}\n`);
+    return USAGE_EXIT_CODE;
+  }
   switch (subcommand) {
     case "install": return await runToolsInstall(flags);
     case "status": return await runToolsStatus(flags);
@@ -113,6 +168,6 @@ export async function runToolsCommand(subcommand: string, args: string[]): Promi
     default:
       process.stderr.write(`  ${icon.fail} Unknown tools subcommand: ${c.bold(subcommand)}\n`);
       process.stderr.write(`${TOOLS_USAGE}\n`);
-      return 1;
+      return USAGE_EXIT_CODE;
   }
 }

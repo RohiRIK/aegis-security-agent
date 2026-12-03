@@ -218,8 +218,22 @@ async function writeScannerCache(scanner: string, key: string, result: ScannerRe
   });
 }
 
-export async function wrapSemgrep(filePath: string): Promise<ScannerResult> {
-  const config = "--config=p/security-audit|--config=p/secrets|--json";
+/** Per-call options for the external scanner wrappers. */
+export type WrapOptions = {
+  /** Overrides the tool's default budget from `SCANNER_BUDGETS`. */
+  timeoutMs?: number;
+};
+
+/** Semgrep rule packs fetched from the registry at runtime (never vendored). */
+export const SEMGREP_CONFIGS = ["p/security-audit", "p/secrets"] as const;
+
+/** Pure argv for the Semgrep scan. `--metrics=off` stops Semgrep's usage telemetry. */
+export function semgrepArgv(bin: string, filePath: string): string[] {
+  return [bin, "scan", ...SEMGREP_CONFIGS.map((c) => `--config=${c}`), "--json", "--metrics=off", filePath];
+}
+
+export async function wrapSemgrep(filePath: string, options?: WrapOptions): Promise<ScannerResult> {
+  const config = "--config=p/security-audit|--config=p/secrets|--json|--metrics=off";
   const { key, cached } = await readScannerCache("semgrep", config, [filePath]);
 
   if (cached) {
@@ -227,15 +241,15 @@ export async function wrapSemgrep(filePath: string): Promise<ScannerResult> {
   }
 
   const result = await scannerRunner.runScannerWithTimeout(
-    [await resolveScanner("semgrep"), "scan", "--config=p/security-audit", "--config=p/secrets", "--json", filePath],
-    SCANNER_BUDGETS.semgrep,
+    semgrepArgv(await resolveScanner("semgrep"), filePath),
+    options?.timeoutMs ?? SCANNER_BUDGETS.semgrep,
   );
 
   await writeScannerCache("semgrep", key, result);
   return result;
 }
 
-export async function wrapTrivy(args: string[]): Promise<ScannerResult> {
+export async function wrapTrivy(args: string[], options?: WrapOptions): Promise<ScannerResult> {
   const config = args.join("|");
   const { key, cached } = await readScannerCache("trivy", config, args);
 
@@ -243,19 +257,49 @@ export async function wrapTrivy(args: string[]): Promise<ScannerResult> {
     return cached;
   }
 
-  const result = await scannerRunner.runScannerWithTimeout([await resolveScanner("trivy"), ...args], SCANNER_BUDGETS.trivy);
+  const result = await scannerRunner.runScannerWithTimeout(
+    [await resolveScanner("trivy"), ...args],
+    options?.timeoutMs ?? SCANNER_BUDGETS.trivy,
+  );
   await writeScannerCache("trivy", key, result);
   return result;
 }
 
-export async function wrapTrufflehog(targetPath: string): Promise<ScannerResult> {
+export type TrufflehogOptions = WrapOptions & {
+  /**
+   * Opt in to TruffleHog's live verification (it calls each provider's API
+   * with the candidate secret). Off unless `aegis scan --verify-secrets`.
+   */
+  verification?: boolean;
+};
+
+/**
+ * Pure argv for the TruffleHog filesystem scan.
+ *
+ * - `--no-update` is always passed: TruffleHog otherwise self-updates in place,
+ *   replacing a sha256-pinned binary with whatever is newest.
+ * - `--no-verification` is passed unless verification was explicitly opted in,
+ *   so candidate secrets are never sent to their providers by default.
+ */
+export function trufflehogArgv(bin: string, targetPath: string, verification = false): string[] {
+  return [
+    bin,
+    "filesystem",
+    "--json",
+    "--no-update",
+    ...(verification ? [] : ["--no-verification"]),
+    targetPath,
+  ];
+}
+
+export async function wrapTrufflehog(targetPath: string, options?: TrufflehogOptions): Promise<ScannerResult> {
   // SECRETS SCANNER — never cache. TruffleHog's `--json` output embeds the
   // plaintext secret value (Raw/RawV2 fields). Persisting raw stdout to
   // .aegis/scan-cache would write real secrets to disk, violating the
   // no-secret-persistence directive. Only normalized findings (secret stripped)
   // may be stored; the raw stdout stays in memory for the life of the scan.
   return scannerRunner.runScannerWithTimeout(
-    [await resolveScanner("trufflehog"), "filesystem", "--json", targetPath],
-    SCANNER_BUDGETS.trufflehog,
+    trufflehogArgv(await resolveScanner("trufflehog"), targetPath, options?.verification ?? false),
+    options?.timeoutMs ?? SCANNER_BUDGETS.trufflehog,
   );
 }

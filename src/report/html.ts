@@ -1,4 +1,4 @@
-import type { AegisEventSeverity, NormalizedFinding } from "../events/types.ts";
+import type { Severity, NormalizedFinding } from "../core/findings.ts";
 import { buildRecommendations, fixGuidance } from "./fix-guide.ts";
 import type { ScanReport, ScannerRun } from "./types.ts";
 
@@ -12,10 +12,10 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-const SEVERITY_ORDER: AegisEventSeverity[] = ["critical", "high", "medium", "low", "info"];
+const SEVERITY_ORDER: Severity[] = ["critical", "high", "medium", "low", "info"];
 
 /** RGB triplets so the same hue works as a solid fill and as a translucent cell. */
-const SEVERITY_RGB: Record<AegisEventSeverity, string> = {
+const SEVERITY_RGB: Record<Severity, string> = {
   critical: "207,34,46",
   high: "225,111,36",
   medium: "191,135,0",
@@ -32,11 +32,11 @@ function locationText(finding: NormalizedFinding): string {
   return "—";
 }
 
-function severityRank(severity: AegisEventSeverity): number {
+function severityRank(severity: Severity): number {
   return SEVERITY_ORDER.indexOf(severity);
 }
 
-function countBySeverity(findings: NormalizedFinding[]): Record<AegisEventSeverity, number> {
+function countBySeverity(findings: NormalizedFinding[]): Record<Severity, number> {
   const counts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
   for (const f of findings) counts[f.severity] += 1;
   return counts;
@@ -56,12 +56,21 @@ function renderFindingRows(findings: NormalizedFinding[]): string {
     .map(
       (f) => `        <tr>
           <td><span class="sev sev-${escapeHtml(f.severity)}">${escapeHtml(f.severity)}</span></td>
-          <td class="rule">${escapeHtml(f.ruleId)}</td>
+          <td class="rule">${escapeHtml(f.ruleId)}${renderTags(f)}</td>
           <td>${escapeHtml(locationText(f))}<div class="msg">${escapeHtml(f.message)}</div></td>
           <td class="fix">${escapeHtml(fixGuidance(f))}</td>
         </tr>`,
     )
     .join("\n");
+}
+
+/** CWE ids and, for merged findings, the other tools that reported the same issue. */
+function renderTags(f: NormalizedFinding): string {
+  const parts: string[] = [];
+  if (f.cwe && f.cwe.length > 0) parts.push(f.cwe.join(", "));
+  const others = (f.tools ?? []).filter((t) => t !== f.scanner);
+  if (others.length > 0) parts.push(`also: ${others.join(", ")}`);
+  return parts.length > 0 ? `<div class="msg">${escapeHtml(parts.join(" · "))}</div>` : "";
 }
 
 /** Stacked severity strip: each segment sized by its share of the group. */
@@ -152,7 +161,7 @@ function renderHeatmapMatrix(report: ScanReport): string {
   const scanners = report.scanners.map((s) => s.name);
   if (scanners.length === 0) return "";
 
-  const cell = (scanner: string, severity: AegisEventSeverity): number =>
+  const cell = (scanner: string, severity: Severity): number =>
     report.findings.filter((f) => f.scanner === scanner && f.severity === severity).length;
 
   const max = Math.max(1, ...scanners.flatMap((s) => SEVERITY_ORDER.map((sev) => cell(s, sev))));
@@ -200,7 +209,7 @@ function renderScannerRows(report: ScanReport): string {
         <td><span class="status status-${escapeHtml(s.status)}">${escapeHtml(s.status)}</span></td>
         <td class="num">${rules}</td>
         <td class="num">${escapeHtml(duration)}</td>
-        <td class="detail">${escapeHtml(s.detail ?? "—")}</td>
+        <td class="detail">${escapeHtml(s.detail ?? "—")}${s.error ? `<div class="msg">${escapeHtml(s.error)}</div>` : ""}${s.installHint ? `<div class="msg">install: ${escapeHtml(s.installHint)}</div>` : ""}</td>
       </tr>`;
     })
     .join("\n");
@@ -224,6 +233,9 @@ function renderFooter(report: ScanReport): string {
     report.filesScanned != null ? `${report.filesScanned} files scanned` : null,
     report.durationMs != null ? `${formatDuration(report.durationMs)} total` : null,
     `${report.findings.length} findings`,
+    report.rawFindingCount != null && report.rawFindingCount !== report.findings.length
+      ? `${report.rawFindingCount} before de-duplication`
+      : null,
   ].filter((part): part is string => part !== null);
   return `  <div class="meta footer">${escapeHtml(parts.join(" · "))}</div>`;
 }
@@ -243,7 +255,11 @@ export function renderReportHtml(report: ScanReport): string {
   const c = report.counts;
   const degraded =
     report.degraded.length > 0
-      ? `<div class="degraded">⚠️ DEGRADED: ${escapeHtml(report.degraded.join(", "))}</div>`
+      ? `<div class="degraded">⚠️ DEGRADED (timed out or crashed): ${escapeHtml(report.degraded.join(", "))}</div>`
+      : "";
+  const skipped =
+    report.skipped && report.skipped.length > 0
+      ? `<div class="degraded">Skipped (not installed): ${escapeHtml(report.skipped.join(", "))} — see Scanner Detail for install hints</div>`
       : "";
 
   return `<!doctype html>
@@ -334,6 +350,7 @@ export function renderReportHtml(report: ScanReport): string {
     </div>
   </header>
   ${degraded}
+  ${skipped}
   <div class="counts">
     <span class="pill">critical ${c.critical}</span>
     <span class="pill">high ${c.high}</span>

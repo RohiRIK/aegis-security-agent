@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { AegisEventSeverity, NormalizedFinding } from "../events/types.ts";
+import type { Severity, NormalizedFinding } from "./findings.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -12,6 +12,8 @@ export type SemgrepFinding = {
   line: number;
   endLine?: number;
   file?: string;
+  cwe?: string[];
+  owasp?: string[];
 };
 
 type SemgrepResult = {
@@ -20,6 +22,10 @@ type SemgrepResult = {
   extra?: {
     severity?: string;
     message?: string;
+    metadata?: {
+      cwe?: unknown;
+      owasp?: unknown;
+    };
   };
   start?: {
     line?: number;
@@ -47,7 +53,31 @@ export function parseSemgrepFindings(stdout: string): SemgrepFinding[] {
       line: result.start?.line ?? 0,
       endLine: result.end?.line,
       ...(result.path ? { file: result.path } : {}),
+      cwe: extractCweIds(result.extra?.metadata?.cwe),
+      owasp: toStringList(result.extra?.metadata?.owasp),
     }));
+}
+
+function toStringList(value: unknown): string[] {
+  if (typeof value === "string") return value.trim() ? [value.trim()] : [];
+  if (!Array.isArray(value)) return [];
+  return value.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim());
+}
+
+/**
+ * Pulls `CWE-<n>` ids out of scanner metadata. Semgrep writes
+ * `"CWE-79: Improper Neutralization ..."`, Trivy writes `"CWE-405"`, njsscan
+ * writes `"cwe-79"`. Output is de-duplicated, upper-case, in first-seen order.
+ */
+export function extractCweIds(value: unknown): string[] {
+  const out: string[] = [];
+  for (const entry of toStringList(value)) {
+    for (const match of entry.matchAll(/CWE-(\d+)/gi)) {
+      const id = `CWE-${match[1]}`;
+      if (!out.includes(id)) out.push(id);
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -59,10 +89,14 @@ type TrivyVulnerability = {
   Severity?: string;
   Title?: string;
   PkgName?: string;
+  InstalledVersion?: string;
+  FixedVersion?: string;
+  CweIDs?: unknown;
 };
 
 type TrivyOutput = {
   Results?: Array<{
+    Target?: string;
     Vulnerabilities?: TrivyVulnerability[];
   }>;
 };
@@ -71,7 +105,7 @@ function computeFingerprint(parts: string[]): string {
   return crypto.createHash("sha256").update(parts.join(":")).digest("hex").slice(0, 12);
 }
 
-function mapSemgrepSeverity(severity: string): AegisEventSeverity {
+function mapSemgrepSeverity(severity: string): Severity {
   switch (severity.toUpperCase()) {
     case "ERROR":
       return "high";
@@ -84,7 +118,7 @@ function mapSemgrepSeverity(severity: string): AegisEventSeverity {
   }
 }
 
-function mapTrivySeverity(severity: string): AegisEventSeverity {
+function mapTrivySeverity(severity: string): Severity {
   switch (severity.toUpperCase()) {
     case "CRITICAL":
       return "critical";
@@ -113,6 +147,8 @@ export function semgrepToNormalized(findings: SemgrepFinding[], filePath: string
         endLine: f.endLine,
       },
       fingerprint: computeFingerprint(["semgrep", `semgrep/${f.rule}`, file, String(f.line)]),
+      ...(f.cwe && f.cwe.length > 0 ? { cwe: f.cwe } : {}),
+      ...(f.owasp && f.owasp.length > 0 ? { owasp: f.owasp } : {}),
     };
   });
 }
@@ -126,17 +162,23 @@ export function trivyToNormalized(stdout: string, packageName: string): Normaliz
   }
 
   const findings: NormalizedFinding[] = [];
-  for (const result of parsed.Results ?? []) {
+  for (const result of parsed?.Results ?? []) {
+    const target = typeof result.Target === "string" && result.Target.length > 0 ? result.Target : undefined;
     for (const vuln of result.Vulnerabilities ?? []) {
       const ruleId = vuln.VulnerabilityID ?? "unknown";
       const pkg = vuln.PkgName ?? packageName;
+      const version = vuln.InstalledVersion ? `@${vuln.InstalledVersion}` : "";
+      const cwe = extractCweIds(vuln.CweIDs);
       findings.push({
         scanner: "trivy" as const,
         ruleId,
-        message: vuln.Title ?? "",
+        message: vuln.Title || `${ruleId} in ${pkg}`,
         severity: mapTrivySeverity(vuln.Severity ?? "UNKNOWN"),
-        package: pkg,
-        fingerprint: computeFingerprint(["trivy", ruleId, pkg]),
+        package: `${pkg}${version}`,
+        ...(target ? { location: { file: target } } : {}),
+        fingerprint: computeFingerprint(["trivy", ruleId, pkg, vuln.InstalledVersion ?? "", target ?? ""]),
+        ...(vuln.FixedVersion ? { fix: `Upgrade ${pkg} to ${vuln.FixedVersion} or later.` } : {}),
+        ...(cwe.length > 0 ? { cwe } : {}),
       });
     }
   }
@@ -150,6 +192,8 @@ export function trivyToNormalized(stdout: string, packageName: string): Normaliz
 type TrufflehogResult = {
   DetectorName?: string;
   Verified?: boolean;
+  /** Plaintext secret. Read only to hash it in memory; never copied into a finding. */
+  Raw?: string;
   SourceMetadata?: {
     Data?: {
       Filesystem?: { file?: string; line?: number };
@@ -165,12 +209,20 @@ function extractTrufflehogLocation(result: TrufflehogResult): { file: string; li
   return { file: source.file, line: typeof source.line === "number" ? source.line : undefined };
 }
 
+/** sha256 of a secret value, hex. Used only in memory for de-duplication. */
+export function hashSecret(value: string): string {
+  return crypto.createHash("sha256").update(value).digest("hex");
+}
+
 /**
  * Parses TruffleHog `filesystem --json` NDJSON output into normalized findings.
- * Verified secrets are CRITICAL; unverified pattern hits are HIGH.
- * NEVER copies the raw secret value into the finding.
+ * Verified secrets are CRITICAL; unverified pattern hits are HIGH. With
+ * verification off (the default) every hit is reported as not verified.
+ * NEVER copies the raw secret value into the finding: `Raw` is hashed in
+ * memory for de-duplication and the hash is never serialized.
  */
-export function trufflehogToNormalized(stdout: string): NormalizedFinding[] {
+export function trufflehogToNormalized(stdout: string, options?: { verification?: boolean }): NormalizedFinding[] {
+  const verification = options?.verification ?? false;
   const findings: NormalizedFinding[] = [];
   for (const line of stdout.split("\n")) {
     const trimmed = line.trim();
@@ -193,8 +245,14 @@ export function trufflehogToNormalized(stdout: string): NormalizedFinding[] {
     findings.push({
       scanner: "trufflehog" as const,
       ruleId,
-      message: `${verified ? "Verified" : "Unverified"} secret detected: ${detector}`,
+      message: verified
+        ? `Verified secret detected: ${detector}`
+        : verification
+          ? `Unverified secret detected: ${detector}`
+          : `Secret detected (not verified; verification is off): ${detector}`,
       severity: verified ? "critical" : "high",
+      cwe: ["CWE-798"],
+      ...(typeof result.Raw === "string" && result.Raw.length > 0 ? { secretHash: hashSecret(result.Raw) } : {}),
       ...(location
         ? { location: { file: location.file, ...(location.line != null ? { startLine: location.line } : {}) } }
         : {}),

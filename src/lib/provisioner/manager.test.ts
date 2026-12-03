@@ -7,6 +7,7 @@ import * as downloader from "./downloader.ts";
 import { getToolPath } from "./platform.ts";
 import * as platform from "./platform.ts";
 import * as semgrepModule from "./semgrep.ts";
+import * as pythonTool from "./python-tool.ts";
 import * as manager from "./manager.ts";
 import {
   _resetAutoUpdateCache,
@@ -184,7 +185,7 @@ describe("listTools", () => {
     const spawnSpy = spyOn(Bun, "spawn") as any;
     spawnSpy.mockImplementation((cmd: string[], _opts?: any) => {
       const command = cmd.join(" ");
-      if (command === "which trivy" || command === "which trufflehog") {
+      if (command === "which trivy" || command === "which trufflehog" || command === "which zizmor") {
         return makeProcess({ exitCode: 1 });
       }
 
@@ -193,8 +194,8 @@ describe("listTools", () => {
 
     const tools = await listTools();
 
-    expect(tools).toHaveLength(3);
-    expect(tools.map((tool) => tool.name).sort()).toEqual(["semgrep", "trivy", "trufflehog"]);
+    expect(tools).toHaveLength(4);
+    expect(tools.map((tool) => tool.name).sort()).toEqual(["semgrep", "trivy", "trufflehog", "zizmor"]);
     expect(tools.every((tool) => typeof tool.version === "string")).toBe(true);
   });
 });
@@ -310,71 +311,22 @@ describe("ensureLatest", () => {
 });
 
 describe("installTool provisioning chain", () => {
-  test("uses brew as primary when available", async () => {
-    const whichSpy = spyOn(Bun, "which") as any;
-    whichSpy.mockReturnValue("/opt/homebrew/bin/trivy");
-
-    const spawnSpy = spyOn(Bun, "spawn") as any;
-    spawnSpy.mockImplementation((cmd: string[]) => {
-      const command = cmd.join(" ");
-      if (command === "brew --version") {
-        return makeProcess({ exitCode: 0, stdout: "Homebrew 4.0.0" });
-      }
-      if (command === "brew list trivy") {
-        return makeProcess({ exitCode: 0, stdout: "" });
-      }
-      if (command === "brew upgrade trivy") {
-        return makeProcess({ exitCode: 0, stdout: "" });
-      }
-      throw new Error(`Unexpected spawn: ${command}`);
-    });
-
-    const downloadSpy = spyOn(downloader, "atomicDownload");
-
-    const result = await installTool("trivy");
-
-    expect(result.success).toBe(true);
-    expect(result.toolPath).toBe("/opt/homebrew/bin/trivy");
-    expect(downloadSpy).not.toHaveBeenCalled();
-  });
-
-  test("uses brew install when formula not already installed", async () => {
-    const whichSpy = spyOn(Bun, "which") as any;
-    whichSpy.mockReturnValue("/opt/homebrew/bin/trufflehog");
-
-    const spawnSpy = spyOn(Bun, "spawn") as any;
-    spawnSpy.mockImplementation((cmd: string[]) => {
-      const command = cmd.join(" ");
-      if (command === "brew --version") {
-        return makeProcess({ exitCode: 0, stdout: "Homebrew 4.0.0" });
-      }
-      if (command === "brew list trufflehog") {
-        return makeProcess({ exitCode: 1, stdout: "" });
-      }
-      if (command === "brew install trufflehog") {
-        return makeProcess({ exitCode: 0, stdout: "" });
-      }
-      throw new Error(`Unexpected spawn: ${command}`);
-    });
-
-    const result = await installTool("trufflehog");
-
-    expect(result.success).toBe(true);
-  });
-
-  test("falls back to binary download when brew unavailable", async () => {
+  test("installs the sha256-pinned archive even when brew is available", async () => {
     spyOn(platform, "detectPlatform").mockReturnValue("darwin-arm64");
+    const whichSpy = spyOn(Bun, "which") as any;
+    whichSpy.mockReturnValue("/opt/homebrew/bin/brew");
 
+    const spawned: string[] = [];
     const spawnSpy = spyOn(Bun, "spawn") as any;
     spawnSpy.mockImplementation((cmd: string[]) => {
-      const command = cmd.join(" ");
-      if (command === "brew --version") {
-        return makeProcess({ exitCode: 127, stderr: "command not found" });
+      spawned.push(cmd.join(" "));
+      if (cmd[0] === "brew") {
+        return makeProcess({ exitCode: 0, stdout: "Homebrew 4.0.0" });
       }
       if (cmd[1] === "--version") {
         return makeProcess({ exitCode: 0, stdout: "0.70.0" });
       }
-      throw new Error(`Unexpected spawn: ${command}`);
+      throw new Error(`Unexpected spawn: ${cmd.join(" ")}`);
     });
 
     const downloadSpy = spyOn(downloader, "atomicDownload").mockResolvedValue({
@@ -384,49 +336,35 @@ describe("installTool provisioning chain", () => {
 
     const result = await installTool("trivy");
 
+    expect(result.success).toBe(true);
     expect(downloadSpy).toHaveBeenCalledTimes(1);
-    expect(result.success).toBe(true);
+    const [url, , , sha256] = downloadSpy.mock.calls[0] as unknown as [string, string, string, string];
+    expect(url).toContain("trivy_0.70.0_macOS-ARM64.tar.gz");
+    expect(sha256).toBe("68e543c51dcc96e1c344053a4fde9660cf602c25565d9f09dc17dd41e13b838a");
+    expect(spawned.some((c) => c.startsWith("brew"))).toBe(false);
   });
 
-  test("uses brew for semgrep as primary", async () => {
-    const whichSpy = spyOn(Bun, "which") as any;
-    whichSpy.mockReturnValue("/opt/homebrew/bin/semgrep");
-
+  test("a failed pinned download is reported with an unpinned brew hint, not silently replaced by brew", async () => {
+    spyOn(platform, "detectPlatform").mockReturnValue("linux-x64");
     const spawnSpy = spyOn(Bun, "spawn") as any;
     spawnSpy.mockImplementation((cmd: string[]) => {
-      const command = cmd.join(" ");
-      if (command === "brew --version") {
-        return makeProcess({ exitCode: 0, stdout: "Homebrew 4.0.0" });
-      }
-      if (command === "brew list semgrep") {
-        return makeProcess({ exitCode: 0, stdout: "" });
-      }
-      if (command === "brew upgrade semgrep") {
-        return makeProcess({ exitCode: 0, stdout: "" });
-      }
-      throw new Error(`Unexpected spawn: ${command}`);
+      throw new Error(`Unexpected spawn: ${cmd.join(" ")}`);
     });
+    spyOn(downloader, "atomicDownload").mockResolvedValue({ success: false, toolPath: "", error: "sha256 mismatch" });
 
-    const pipxSpy = spyOn(semgrepModule, "provisionSemgrep");
+    const result = await installTool("trufflehog");
 
-    const result = await installTool("semgrep");
-
-    expect(result.success).toBe(true);
-    expect(result.toolPath).toBe("/opt/homebrew/bin/semgrep");
-    expect(pipxSpy).not.toHaveBeenCalled();
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("sha256 mismatch");
+    expect(result.error).toContain("pinned trufflehog 3.95.2");
   });
 
-  test("falls back to pipx for semgrep when brew unavailable", async () => {
+  test("semgrep goes to the pipx/uv provisioner at the pin, never brew", async () => {
     const spawnSpy = spyOn(Bun, "spawn") as any;
     spawnSpy.mockImplementation((cmd: string[]) => {
-      const command = cmd.join(" ");
-      if (command === "brew --version") {
-        return makeProcess({ exitCode: 127, stderr: "command not found" });
-      }
-      throw new Error(`Unexpected spawn: ${command}`);
+      throw new Error(`Unexpected spawn: ${cmd.join(" ")}`);
     });
-
-    spyOn(semgrepModule, "provisionSemgrep").mockResolvedValue({
+    const provision = spyOn(semgrepModule, "provisionSemgrep").mockResolvedValue({
       success: true,
       toolPath: "/usr/local/bin/semgrep",
     });
@@ -434,6 +372,80 @@ describe("installTool provisioning chain", () => {
     const result = await installTool("semgrep");
 
     expect(result.success).toBe(true);
-    expect(result.toolPath).toBe("/usr/local/bin/semgrep");
+    expect(provision).toHaveBeenCalledWith("1.158.0");
+  });
+
+  test("zizmor is provisioned at its manifest pin with pipx/uv", async () => {
+    const provision = spyOn(pythonTool, "provisionPythonTool").mockResolvedValue({
+      success: true,
+      toolPath: "/home/u/.local/bin/zizmor",
+    });
+
+    const result = await installTool("zizmor");
+
+    expect(result.success).toBe(true);
+    expect(provision).toHaveBeenCalledWith("zizmor", "1.33.1");
+  });
+
+  test("--ci fails when the resolved tool is not at the pin", async () => {
+    spyOn(semgrepModule, "provisionSemgrep").mockResolvedValue({ success: true, toolPath: "/usr/bin/semgrep" });
+    spyOn(semgrepModule, "isSemgrepAvailable").mockResolvedValue({ available: true, version: "1.100.0", path: "/usr/bin/semgrep" });
+
+    const relaxed = await installTool("semgrep");
+    expect(relaxed.success).toBe(true);
+
+    const strict = await installTool("semgrep", { ci: true });
+    expect(strict.success).toBe(false);
+    expect(strict.error).toContain("not the pinned 1.158.0");
+  });
+
+  test("--ci passes when the resolved tool is at the pin", async () => {
+    spyOn(semgrepModule, "provisionSemgrep").mockResolvedValue({ success: true, toolPath: "/usr/bin/semgrep" });
+    spyOn(semgrepModule, "isSemgrepAvailable").mockResolvedValue({ available: true, version: "1.158.0", path: "/usr/bin/semgrep" });
+
+    expect((await installTool("semgrep", { ci: true })).success).toBe(true);
+  });
+});
+
+describe("auto-update policy", () => {
+  const original = process.env.AEGIS_TOOLS_AUTO_UPDATE;
+
+  afterEach(() => {
+    if (original === undefined) delete process.env.AEGIS_TOOLS_AUTO_UPDATE;
+    else process.env.AEGIS_TOOLS_AUTO_UPDATE = original;
+  });
+
+  test("is OFF unless AEGIS_TOOLS_AUTO_UPDATE=1", () => {
+    delete process.env.AEGIS_TOOLS_AUTO_UPDATE;
+    expect(manager._readAutoUpdatePolicy()).toBe(false);
+    for (const value of ["0", "true", "yes", "", " 1"]) {
+      process.env.AEGIS_TOOLS_AUTO_UPDATE = value;
+      expect(manager._readAutoUpdatePolicy()).toBe(false);
+    }
+    process.env.AEGIS_TOOLS_AUTO_UPDATE = "1";
+    expect(manager._readAutoUpdatePolicy()).toBe(true);
+  });
+
+  test("ensureLatest never checks or installs when the variable is unset", async () => {
+    manager._setAutoUpdateOverride(undefined); // use the real environment read
+    delete process.env.AEGIS_TOOLS_AUTO_UPDATE;
+    const spawnSpy = spyOn(Bun, "spawn") as any;
+    const downloadSpy = spyOn(downloader, "atomicDownload");
+
+    await ensureLatest("trivy");
+    await ensureLatest("semgrep");
+
+    expect(spawnSpy).not.toHaveBeenCalled();
+    expect(downloadSpy).not.toHaveBeenCalled();
+  });
+
+  test("ensureLatest does check when AEGIS_TOOLS_AUTO_UPDATE=1", async () => {
+    manager._setAutoUpdateOverride(undefined);
+    process.env.AEGIS_TOOLS_AUTO_UPDATE = "1";
+    const status = spyOn(semgrepModule, "isSemgrepAvailable").mockResolvedValue({ available: true, version: "1.158.0", path: "/x/semgrep" });
+
+    await ensureLatest("semgrep");
+
+    expect(status).toHaveBeenCalled();
   });
 });

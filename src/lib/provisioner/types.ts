@@ -1,7 +1,8 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export type ScannerName = "trivy" | "trufflehog" | "semgrep";
+/** Tools `aegis tools` provisions at a manifest pin. */
+export type ScannerName = "trivy" | "trufflehog" | "semgrep" | "zizmor";
 
 export type Platform = "darwin-arm64" | "darwin-x64" | "linux-arm64" | "linux-x64";
 

@@ -18,6 +18,23 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
 - **Claude Code hooks removed**: `src/hooks/`, `src/lib/hooks-template.ts` and the `dist/hooks` build step. The command router, the policy file (`aegis-policy.json`, `./policy-schema` export, `src/types/policy.ts`) and the command-gating helpers in `src/core/security.ts` (high-risk pattern matching, install-command parsing, sensitive-file and env stripping, single-package Trivy and Semgrep gates) are gone with them.
 - **Docker sandbox, HITL / `approve_deploy`, varlock (`.env.schema`) and Graphify removed.** The TruffleHog pre-commit pin in `.pre-commit-config.yaml` is removed; an optional snippet with pin 3.95.2 and `--no-verification` is in `docs/examples/pre-commit-trufflehog.yaml`.
 - Tool auto-update, previously read from `aegis-policy.json` (shipped as `false`), is now opt-in through `AEGIS_TOOLS_AUTO_UPDATE=1`.
+- **TruffleHog runs with `--no-verification --no-update` by default.** Candidate secrets are no longer sent to their providers. `aegis scan --verify-secrets` is the only way to turn verification on. `--no-update` is always passed.
+- **Homebrew is no longer used by `aegis tools install`.** Trivy and TruffleHog always come from the sha256-pinned archive (pins were previously skipped when brew was present); Semgrep and zizmor are installed at their pin with pipx, else `uv tool`. A failed download names the pin and mentions brew only as an unpinned manual alternative.
+- **`aegis tools install` with no tool installs every tool** (Trivy, TruffleHog, Semgrep, zizmor); it used to print usage. `--all` is still accepted. A tool can be named positionally (`aegis tools install trivy`) or with `--tool`.
+- **Usage errors exit `2`** (unknown command, flag, scanner or tool name, bad flag value), for `aegis`, `aegis scan`, `aegis tools` and `aegis report`. The top-level `aegis status` alias is removed; use `aegis tools status`.
+- **`aegis scan --json` prints the `aegis/v2` report document** (see `docs/SCHEMA.md`) instead of the old summary-plus-findings object. `summary.json` gains `schema`, `total`, `rawFindingCount` and `skipped`.
+- **`--scanners` and `aegis-rules.json` now apply to every tool**, not only the built-in families: `--scanners semgrep,trivy` runs just those two, and `"scanners": {"trivy": {"enabled": false}}` turns Trivy off.
+- **`aegis report` now re-renders a catalogued scan** (`aegis report <run> [--format md|html|sarif|json]`). The old `.aegis/audit.jsonl` → SARIF conversion and its `--input` / `--output` flags are gone.
+- SARIF `partialFingerprints` are now keyed `aegis/v2` (they were `aegis/v1`), so code-scanning tools will treat existing alerts as new once.
+
+### Added
+- **Orchestrator core** (`src/core/orchestrator.ts`): Semgrep, Trivy, TruffleHog, Gitleaks and njsscan run in parallel next to the built-in families, each under its own timeout (Semgrep 120 s, Trivy 60 s, TruffleHog 90 s, Gitleaks 90 s, njsscan 120 s; `aegis scan --timeout <seconds>` overrides all of them). A tool that is not installed is reported as *skipped* with an install hint; one that times out or exits with an unexpected code is *degraded* with its error, and the other tools' findings are still reported. `--strict-tools` makes a degraded tool exit `3`.
+- **`aegis/v2` schema and cross-tool de-duplication** (`docs/SCHEMA.md`). Findings carry `tools[]`, `cwe[]` and `owasp[]`. Findings from different tools on the same file within two lines are merged when they share a secret (compared by in-memory sha256, never written), a CWE id, or a rule id. Findings from one tool are never merged. Reports show the count before de-duplication.
+- CWE ids from Semgrep metadata, Trivy `CweIDs` and njsscan; secret detectors (TruffleHog, Gitleaks, the built-in entropy scanner) are tagged CWE-798. Trivy findings now name the package, installed version and fixed version.
+- `report.json` (the `aegis/v2` document) is written to every catalog run, and `aegis report` renders Markdown from it.
+- `aegis tools install zizmor` (pinned 1.33.1, via pipx or uv). zizmor is installed and reported by `tools status` but not yet run by `scan`.
+- Semgrep runs with `--metrics=off`.
+- Tests: the orchestrator (timeouts, crashes, missing tools, selection), de-duplication, the report document round trip, and that auto-update stays off unless `AEGIS_TOOLS_AUTO_UPDATE=1`.
 
 ### Changed
 - `docs/agents/aegis.md` and `docs/agents/AGENTS-security-section.md` rewritten as report-only; the AgentTrustBoundaries and SecretSafeHandling skills no longer hand off for verdicts.
@@ -34,11 +51,23 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
 ### Removed
 - `.github/workflows/release.yml`, the second npm publish path (tag push and `workflow_dispatch`).
 - Committed scratch under `tasks/` (now gitignored).
+- The unused `aegis/v1` event model (`src/events/`: `AegisEvent`, `createEvent`, `emitEvent`) and `eventsToSarif`. Nothing in the scan path emitted events.
+
+### Fixed
+- `aegis-rules.json` `custom_scanners` was never read (the parser only knew `scanners`). Both keys are now accepted; `scanners` wins per scanner. This repo's own config is renamed to `scanners`, so its `hardcoded-ip: false` now takes effect.
+- `aegis scan --help` now lists `--scanners` (and every other accepted flag).
+- `aegis tools install --ci` was ignored; it now fails unless the tool ends up installed at its pin.
+- The precedence comment in `src/core/rules-config.ts` and `docs/CLI.md` now reads disable > `--scanners` > enable-all > config > default.
+- `scripts/check-docs-sync.sh` quotes its `printf` format; `scripts/check-md-links.ts` checks the repo root with a trailing `/` so a sibling directory with the same prefix is not treated as inside it.
+- CI `pull_request` also triggers on `labeled` / `unlabeled`, so adding or removing `docs-skip` re-runs docs-sync.
 
 ### Docs
 - Rewrote README, `docs/README.md`, `docs/ARCHITECTURE.md` and `docs/CRON.md` for the scan-and-report orchestrator vision. Current behaviour is described as it is; 1.0 work (merged schema, de-duplication, OWASP / CWE mapping, zizmor, plugin) is marked planned and not claimed to work.
-- Added `docs/CLI.md` (matches `aegis --help` today, including flags that work but are missing from help), `docs/TOOLS.md` (licences, network use, install, TruffleHog verification still on until 1.0), and an optional pre-commit snippet at `docs/examples/pre-commit-trufflehog.yaml` (TruffleHog 3.95.2, `--no-verification --no-update`).
-- `docs/SIEM.md` is now a legacy note: `aegis scan` does not write `.aegis/audit.jsonl`; current machine-readable output is the catalog SARIF, `summary.json`, and `--json`.
+- Added `docs/CLI.md` (matches `aegis --help` today, including flags that work but are missing from help), `docs/TOOLS.md` (licences, network use, install, TruffleHog verification), and an optional pre-commit snippet at `docs/examples/pre-commit-trufflehog.yaml` (TruffleHog 3.95.2, `--no-verification --no-update`).
+- `docs/SIEM.md` now describes shipping `report.json`, SARIF and `summary.json`; the `aegis/v1` audit-log section and its shipper configs are removed.
+- Added `docs/SCHEMA.md` (the `aegis/v2` report, finding fields, de-duplication rules). README, `docs/CLI.md` (regenerated from `--help`), `docs/TOOLS.md`, `docs/ARCHITECTURE.md`, `docs/CRON.md`, `docs/SECURITY-HARDENING.md` and `docs/agents/aegis.md` updated for the orchestrator core.
+- `docs/CRON.md` and `deploy/cron/targets.conf.sample` use real scanner names, state the real default (every installed tool and enabled built-in family), and the notify contract no longer claims a wrapper exit `2` reaches the notify command.
+- `docs/SECURITY-HARDENING.md`: "An allowed clone" wording fix.
 - `docs/SECURITY-HARDENING.md` rewritten around the current scan path (no verdict / hook language).
 - Documented that catalog `<YYYY-MM-DD>/<HHMMSS>` directories are UTC, and that the cron wrapper runs `scan --target` (it writes the catalog; it does not pass `--no-catalog --json`).
 - Removed stale docs (retained in git history): `docs/research/`, `docs/source-research/`, `docs/design/`, `docs/PLAN.md`, `docs/SPEC.md`, `docs/MEGA-EXPANSION.md`, `docs/FINAL-VERIFICATION.md`, `docs/AUDIT-claude-opus.md`, `docs/qa-report.md`, `docs/RECON-dual-purpose.md`, `docs/summary-letter.md`, `docs/ADR-opencode-port.md`, `docs/OPENCODE-PORT.md`, `docs/arch-review.md`, `docs/AEGIS.md`.

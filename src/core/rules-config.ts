@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { AegisEventSeverity } from "../events/types.ts";
+import type { Severity } from "./findings.ts";
 import { BUILTIN_SCANNERS, type BuiltinScannerName } from "./patterns.ts";
 
 /**
@@ -14,7 +14,7 @@ import { BUILTIN_SCANNERS, type BuiltinScannerName } from "./patterns.ts";
 export type ScannerConfig = {
   enabled?: boolean;
   /** Forces every finding from this scanner to a fixed severity. */
-  severity?: AegisEventSeverity;
+  severity?: Severity;
   /** Overrides the entropy gate for this scanner's entropy-gated rules. */
   entropy_threshold?: number;
 };
@@ -22,7 +22,7 @@ export type ScannerConfig = {
 export type RulesConfig = {
   /** Extra gitignore-style path patterns excluded from the built-in walk. */
   exclude_paths: string[];
-  /** Per-scanner overrides, keyed by scanner name. */
+  /** Per-scanner overrides, keyed by scanner name (`scanners`, or legacy `custom_scanners`). */
   scanners: Record<string, ScannerConfig>;
 };
 
@@ -32,7 +32,7 @@ export function defaultRulesConfig(): RulesConfig {
   return { exclude_paths: [], scanners: {} };
 }
 
-const SEVERITIES: AegisEventSeverity[] = ["critical", "high", "medium", "low", "info"];
+const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "info"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -42,8 +42,8 @@ function parseScannerConfig(raw: unknown): ScannerConfig {
   if (!isRecord(raw)) return {};
   const config: ScannerConfig = {};
   if (typeof raw.enabled === "boolean") config.enabled = raw.enabled;
-  if (typeof raw.severity === "string" && SEVERITIES.includes(raw.severity as AegisEventSeverity)) {
-    config.severity = raw.severity as AegisEventSeverity;
+  if (typeof raw.severity === "string" && SEVERITIES.includes(raw.severity as Severity)) {
+    config.severity = raw.severity as Severity;
   }
   if (typeof raw.entropy_threshold === "number" && Number.isFinite(raw.entropy_threshold)) {
     config.entropy_threshold = raw.entropy_threshold;
@@ -65,9 +65,13 @@ export function parseRulesConfig(text: string): RulesConfig {
     ? raw.exclude_paths.filter((p): p is string => typeof p === "string")
     : [];
 
+  // `custom_scanners` is the legacy key (it was never read before 1.0); accept
+  // it, with `scanners` winning per scanner when both are present.
   const scanners: Record<string, ScannerConfig> = {};
-  if (isRecord(raw.scanners)) {
-    for (const [name, value] of Object.entries(raw.scanners)) {
+  for (const key of ["custom_scanners", "scanners"] as const) {
+    const block = raw[key];
+    if (!isRecord(block)) continue;
+    for (const [name, value] of Object.entries(block)) {
       scanners[name] = parseScannerConfig(value);
     }
   }
@@ -102,8 +106,9 @@ export function emptySelection(): ScannerSelection {
 }
 
 /**
- * Resolves whether a scanner runs, given CLI selection and file config.
- * Precedence: `--scanner-enable-all` > `--scanners` > `--scanner-disable` >
+ * Resolves whether a scanner (external tool or built-in family) runs, given
+ * CLI selection and file config.
+ * Precedence: `--scanner-disable` > `--scanners` > `--scanner-enable-all` >
  * config `enabled` > default on. CLI beats file so an operator can always
  * override a checked-in config without editing the repo.
  */
@@ -127,7 +132,7 @@ export function enabledBuiltins(
 }
 
 /** Severity override for a scanner, when the config pins one. */
-export function severityOverride(name: string, config: RulesConfig): AegisEventSeverity | undefined {
+export function severityOverride(name: string, config: RulesConfig): Severity | undefined {
   return config.scanners[name]?.severity;
 }
 

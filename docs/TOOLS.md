@@ -6,16 +6,18 @@ Aegis itself is MIT ([LICENSE](../LICENSE)).
 
 ## Core tools (provisioned by `aegis tools`)
 
-`aegis tools install --all` or `--tool=<name>` can install **Trivy**, **TruffleHog** and **Semgrep** only. See [CLI.md](CLI.md#aegis-tools) for flags, Homebrew-vs-pin behaviour, and `AEGIS_TOOLS_DIR`.
+`aegis tools install` (no arguments, or `--all`) installs **Trivy**, **TruffleHog**, **Semgrep** and **zizmor** at their manifest pins; `aegis tools install <name>` installs one. Homebrew is never used, so a Mac gets the pins too. See [CLI.md](CLI.md#aegis-tools---help) for flags and `AEGIS_TOOLS_DIR`.
+
+A core tool that is not installed is reported as **skipped (not installed)** with an install hint; one that times out or crashes is **degraded** with its error. See [CLI.md](CLI.md#timeouts-crashes-and-missing-tools).
 
 ### Semgrep
 
 - **What it does:** Static analysis of source code against rule packs.
-- **How Aegis runs it today:** `semgrep scan --config=p/security-audit --config=p/secrets --json <dir>`. Only findings with Semgrep severity `ERROR` are kept.
+- **How Aegis runs it today:** `semgrep scan --config=p/security-audit --config=p/secrets --json --metrics=off <dir>`. Only findings with Semgrep severity `ERROR` are kept. CWE and OWASP ids are read from each rule's metadata.
 - **Licence:** The Semgrep engine is LGPL. Registry rules are fetched at runtime under the Semgrep Rules License; Aegis does not vendor rule text.
-- **Network:** Downloads rule packs from the Semgrep registry when those configs are used. Your source stays on the machine. Results may be cached under `<cwd>/.aegis/scan-cache` (`0700` / `0600`, TTL 10 minutes).
-- **Install:** Manifest pin **1.158.0**. `aegis tools` tries Homebrew first when `brew` is available, otherwise `pipx install semgrep==1.158.0`, then `uv tool install semgrep==1.158.0`.
-- **If missing:** The scan is **degraded** for Semgrep; other scanners still run.
+- **Network:** Downloads rule packs from the Semgrep registry when those configs are used. `--metrics=off` turns off Semgrep's usage metrics. Your source stays on the machine. Results may be cached under `<cwd>/.aegis/scan-cache` (`0700` / `0600`, TTL 10 minutes).
+- **Install:** Manifest pin **1.158.0**: `pipx install semgrep==1.158.0`, falling back to `uv tool install semgrep==1.158.0`.
+- **If missing:** **skipped (not installed)**, with the hint `aegis tools install semgrep`; other scanners still run.
 
 ### Trivy
 
@@ -23,17 +25,17 @@ Aegis itself is MIT ([LICENSE](../LICENSE)).
 - **How Aegis runs it today:** `trivy fs --scanners vuln --severity HIGH,CRITICAL --format json <dir>` — dependency CVEs at HIGH and CRITICAL only. Secret and misconfig scanners are not passed.
 - **Licence:** Apache-2.0.
 - **Network:** Downloads Trivy's vulnerability database. Your project is not uploaded. Stdout may be cached under `<cwd>/.aegis/scan-cache` (TTL 1 hour).
-- **Install:** Manifest pin **0.70.0**, sha256-pinned GitHub release archives into `~/.aegis/bin/trivy/0.70.0/<platform>/`, unless Homebrew is used (see CLI.md).
-- **If missing:** **degraded**.
+- **Install:** Manifest pin **0.70.0**, sha256-pinned GitHub release archives into `~/.aegis/bin/trivy/0.70.0/<platform>/`, on every platform (also when `brew` is present).
+- **If missing:** **skipped (not installed)**. CWE ids come from Trivy's advisory data; the lockfile is the finding's `file`.
 
 ### TruffleHog
 
 - **What it does:** Finds leaked credentials in files (and, in other modes, in git history).
-- **How Aegis runs it today:** `trufflehog filesystem --json <path>`. There is **no** `--no-verification` and **no** `--no-update`. Verified hits are scored CRITICAL; pattern hits HIGH. Raw secret values are stripped from normalized findings and this scanner's stdout is never written to the scan cache.
+- **How Aegis runs it:** `trufflehog filesystem --json --no-update --no-verification <path>`. `--no-update` is always passed. `--no-verification` is dropped only when you pass `aegis scan --verify-secrets`. With verification off every hit is HIGH; with it on, verified hits are CRITICAL. Raw secret values never enter a finding: the value is hashed in memory to de-duplicate against other secret scanners, and the hash is not written anywhere. This scanner's stdout is never written to the scan cache.
 - **Licence:** AGPL-3.0. Aegis shells out to an external binary; it does not vendor TruffleHog source.
-- **Network:** **Today, verification is on:** for each candidate secret, TruffleHog may call that provider's API to check whether the credential still works. The official binary may also self-update in place, which can replace a sha256-pinned install. **Planned for 1.0:** verification off by default, and `--no-update` so the pin sticks. Until then, pass those flags yourself if you run TruffleHog outside Aegis, or use the [optional pre-commit snippet](#optional-pre-commit-snippet) below.
-- **Install:** Manifest pin **3.95.2**, sha256-pinned GitHub release archives into `~/.aegis/bin/trufflehog/3.95.2/<platform>/`, unless Homebrew is used.
-- **If missing:** **degraded**.
+- **Network:** **Verification is off by default**, so no candidate secret is sent anywhere. Opt in with `aegis scan --verify-secrets`: TruffleHog then calls each provider's API with the candidate to check whether it still works. `--no-update` stops the official binary from self-updating in place, which would otherwise replace the sha256-pinned install.
+- **Install:** Manifest pin **3.95.2**, sha256-pinned GitHub release archives into `~/.aegis/bin/trufflehog/3.95.2/<platform>/`, on every platform.
+- **If missing:** **skipped (not installed)**.
 
 ## Built-in scanners (no extra install)
 
@@ -48,9 +50,9 @@ If the binary is on `PATH`, `aegis scan` runs it. If not, the scanner is marked 
 | **Gitleaks** | Directory secret scan, default rule set. Raw secret fields are not copied into findings. | MIT |
 | **njsscan** | Node.js SAST (express / template injection sinks). | Not bundled; see the project you install |
 
-## Planned core tool: zizmor
+## zizmor (installed, not yet scanned)
 
-[zizmor](https://github.com/zizmorcore/zizmor) (MIT) checks GitHub Actions workflows. It is **not** invoked by `aegis scan` and is **not** part of `aegis tools install`. Wiring it in is planned for 1.0. You can install it yourself (`brew install zizmor`, or `uv tool install zizmor==1.33.1`) and run it standalone.
+[zizmor](https://github.com/zizmorcore/zizmor) (MIT) checks GitHub Actions workflows. `aegis tools install` installs it at manifest pin **1.33.1** (`pipx install zizmor==1.33.1`, falling back to `uv tool install zizmor==1.33.1`), and `aegis tools status` reports it. It is **not yet invoked by `aegis scan`**; wiring it in is a later 1.0 slice. Until then, run it standalone (`zizmor .github/workflows`).
 
 ## Optional pre-commit snippet
 
@@ -71,4 +73,4 @@ repos:
         stages: [pre-commit]
 ```
 
-This requires the `trufflehog` binary 3.95.2 on `PATH` (`language: system`). It is not installed by `aegis install` (that command is gone) or by `aegis tools` unless you provision TruffleHog yourself.
+This requires the `trufflehog` binary 3.95.2 on `PATH` (`language: system`). `aegis tools install trufflehog` provisions that pin under `~/.aegis/bin`; put it on `PATH` (or use the full path) for the hook.

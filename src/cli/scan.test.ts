@@ -9,8 +9,9 @@ import {
   resolveScanTarget,
   runScan,
   DEFAULT_MAX_REPO_SIZE_MB,
+  outFormat,
 } from "./scan.ts";
-import { SCAN_ERROR_EXIT_CODE } from "../core/severity.ts";
+import { SCAN_ERROR_EXIT_CODE, USAGE_EXIT_CODE } from "../core/severity.ts";
 
 describe("parseScanFlags", () => {
   test("defaults to current dir, catalog on", () => {
@@ -61,7 +62,11 @@ describe("runScan never gates", () => {
       const [dateDir] = await readdir(join(home, repoDir!));
       const [runDir] = await readdir(join(home, repoDir!, dateDir!));
       const files = await readdir(join(home, repoDir!, dateDir!, runDir!));
-      expect(files.sort()).toEqual(["report.html", "report.sarif", "summary.json"]);
+      expect(files.sort()).toEqual(["report.html", "report.json", "report.sarif", "summary.json"]);
+      const doc = await Bun.file(join(home, repoDir!, dateDir!, runDir!, "report.json")).json();
+      expect(doc.schema).toBe("aegis/v2");
+      // The planted key's text never reaches the canonical report.
+      expect(JSON.stringify(doc)).not.toContain("MIIEpAIBAAKCAQEA");
       const summary = await Bun.file(join(home, repoDir!, dateDir!, runDir!, "summary.json")).json();
       expect("verdict" in summary).toBe(false);
       expect(summary.findings.critical + summary.findings.high).toBeGreaterThan(0);
@@ -92,6 +97,7 @@ describe("cloud git-URL targeting", () => {
     expect(parseScanFlags([]).maxRepoSizeMb).toBe(DEFAULT_MAX_REPO_SIZE_MB);
     expect(parseScanFlags(["--max-repo-size-mb", "abc"]).maxRepoSizeMb).toBe(DEFAULT_MAX_REPO_SIZE_MB);
     expect(parseScanFlags(["--max-repo-size-mb", "-5"]).maxRepoSizeMb).toBe(DEFAULT_MAX_REPO_SIZE_MB);
+    expect(parseScanFlags(["--max-repo-size-mb", "abc"]).usageErrors?.[0]).toContain("--max-repo-size-mb");
   });
 
   test("isGitUrl detects URL forms, rejects local paths", () => {
@@ -149,5 +155,47 @@ describe("cloud git-URL targeting", () => {
     expect(r.error).toBeUndefined();
     expect(r.dir).toBe(join(root, "services"));
     expect(r.tempCloneDir).toBeNull();
+  });
+});
+
+describe("orchestrator flags", () => {
+  test("--timeout, --strict-tools and --verify-secrets parse", () => {
+    const f = parseScanFlags(["--timeout", "30", "--strict-tools", "--verify-secrets"]);
+    expect(f.timeoutSec).toBe(30);
+    expect(f.strictTools).toBe(true);
+    expect(f.verifySecrets).toBe(true);
+    expect(f.usageErrors).toEqual([]);
+  });
+
+  test("verification is off unless --verify-secrets is passed", () => {
+    expect(parseScanFlags([]).verifySecrets).toBe(false);
+  });
+
+  test("--scanners and --scanner-disable accept external and built-in names", () => {
+    const f = parseScanFlags(["--scanners", "semgrep,weak-crypto", "--scanner-disable", "trivy"]);
+    expect(f.selection?.only).toEqual(["semgrep", "weak-crypto"]);
+    expect(f.selection?.disabled).toEqual(["trivy"]);
+    expect(f.usageErrors).toEqual([]);
+  });
+
+  test("usage errors: unknown flag, unknown scanner, bad timeout, missing value, two targets", () => {
+    expect(parseScanFlags(["--fail-on", "high"]).usageErrors?.[0]).toContain("Unknown flag: --fail-on");
+    expect(parseScanFlags(["--scanners", "nope"]).usageErrors?.[0]).toContain('unknown scanner "nope"');
+    expect(parseScanFlags(["--timeout", "0"]).usageErrors?.[0]).toContain("--timeout");
+    expect(parseScanFlags(["--target"]).usageErrors?.[0]).toContain("needs a value");
+    expect(parseScanFlags(["a", "b"]).usageErrors?.[0]).toContain("Unexpected argument");
+  });
+
+  test("runScan exits 2 on a usage error without scanning", async () => {
+    const code = await runScan(parseScanFlags(["--definitely-not-a-flag"]));
+    expect(code).toBe(USAGE_EXIT_CODE);
+  });
+
+  test("--out format follows the extension", () => {
+    expect(outFormat("r.html")).toBe("html");
+    expect(outFormat("r.md")).toBe("md");
+    expect(outFormat("r.sarif")).toBe("sarif");
+    expect(outFormat("r.json")).toBe("json");
+    expect(outFormat("report")).toBe("html");
   });
 });

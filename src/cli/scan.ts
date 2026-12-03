@@ -1,52 +1,20 @@
-import { basename, join, resolve } from "node:path";
+import { extname, join, resolve } from "node:path";
 import { chmod, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
 import { runCommandCapture } from "../lib/base.ts";
-import {
-  parseSemgrepFindings,
-  semgrepToNormalized,
-  trivyToNormalized,
-  trufflehogToNormalized,
-} from "../core/security.ts";
-import {
-  runScannerWithTimeout,
-  wrapSemgrep,
-  wrapTrivy,
-  wrapTrufflehog,
-  SCANNER_BUDGETS,
-  type ScannerResult,
-} from "../lib/scanner.ts";
-import { getScannerVersionSafe } from "../lib/scanner.ts";
-import { createPathExcluder, runBuiltinScan } from "../core/builtin-scan.ts";
-import {
-  emptySelection,
-  enabledBuiltins,
-  entropyOverride,
-  isScannerEnabled,
-  loadRulesConfig,
-  severityOverride,
-  defaultRulesConfig,
-  type RulesConfig,
-  type ScannerSelection,
-} from "../core/rules-config.ts";
-
-import { BUILTIN_SCANNERS, rulesForScanner, type BuiltinScannerName } from "../core/patterns.ts";
-
-import {
-  gitleaksArgv,
-  gitleaksToNormalized,
-  isScannerAvailable,
-  njsscanArgv,
-  njsscanToNormalized,
-} from "../core/external-scanners.ts";
-import { tallySeverities, SCAN_ERROR_EXIT_CODE } from "../core/severity.ts";
+import { emptySelection, type ScannerSelection } from "../core/rules-config.ts";
+import { ALL_SCAN_TOOLS, scanDirectory } from "../core/orchestrator.ts";
+import { SCAN_ERROR_EXIT_CODE, USAGE_EXIT_CODE } from "../core/severity.ts";
 import { findingsToSarif } from "../sarif/builder.ts";
 import { renderReportHtml } from "../report/html.ts";
+import { renderReportMarkdown } from "../report/markdown.ts";
+import { buildReportDocument } from "../report/document.ts";
 import { writeReportCatalog } from "../report/catalog.ts";
-import type { ScanReport, ScannerRun } from "../report/types.ts";
-import type { NormalizedFinding } from "../events/types.ts";
+import type { ScanReport } from "../report/types.ts";
+
+export { scanDirectory, type ScanDirectoryOptions } from "../core/orchestrator.ts";
 
 export type ScanFlags = {
   target: string;
@@ -58,13 +26,21 @@ export type ScanFlags = {
   allowUntrusted: boolean;
   maxRepoSizeMb: number;
   selection?: ScannerSelection;
+  /** Per-tool timeout in seconds (`--timeout`). */
+  timeoutSec?: number;
+  /** Exit 3 when any tool timed out or crashed (`--strict-tools`). */
+  strictTools?: boolean;
+  /** Opt in to TruffleHog live verification (`--verify-secrets`). */
+  verifySecrets?: boolean;
+  /** Problems found while parsing; `runScan` exits 2 when any are present. */
+  usageErrors?: string[];
 };
 
 /** Default cap on cloned repo size (MB) to bound disk/scan time. */
 export const DEFAULT_MAX_REPO_SIZE_MB = 2048;
 
 export function parseScanFlags(args: string[]): ScanFlags {
-  let target = ".";
+  let target: string | undefined;
   let out: string | undefined;
   let noCatalog = false;
   let json = false;
@@ -72,51 +48,100 @@ export function parseScanFlags(args: string[]): ScanFlags {
   let subpath: string | undefined;
   let allowUntrusted = false;
   let maxRepoSizeMb = DEFAULT_MAX_REPO_SIZE_MB;
+  let timeoutSec: number | undefined;
+  let strictTools = false;
+  let verifySecrets = false;
+  const usageErrors: string[] = [];
   const selection = emptySelection();
 
   const takeList = (value: string | undefined): string[] =>
     (value ?? "").split(",").map((s) => s.trim()).filter((s) => s.length > 0);
 
-  const takeValue = (i: number): string | undefined => args[i + 1];
+  const checkNames = (flag: string, names: string[]): string[] => {
+    for (const name of names) {
+      if (!ALL_SCAN_TOOLS.includes(name)) {
+        usageErrors.push(`${flag}: unknown scanner "${name}" (known: ${ALL_SCAN_TOOLS.join(", ")})`);
+      }
+    }
+    return names;
+  };
 
   for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
+    const arg = args[i]!;
+    const needValue = (): string | undefined => {
+      const next = args[i + 1];
+      if (next === undefined) {
+        usageErrors.push(`${arg} needs a value`);
+        return undefined;
+      }
+      i++;
+      return next;
+    };
+
     if (arg === "--target" || arg === "-t") {
-      const next = takeValue(i);
-      if (next !== undefined) { target = next; i++; }
+      const next = needValue();
+      if (next !== undefined) target = next;
     } else if (arg === "--out" || arg === "-o") {
-      const next = takeValue(i);
-      if (next !== undefined) { out = next; i++; }
+      const next = needValue();
+      if (next !== undefined) out = next;
     } else if (arg === "--branch") {
-      const next = takeValue(i);
-      if (next !== undefined) { branch = next; i++; }
+      const next = needValue();
+      if (next !== undefined) branch = next;
     } else if (arg === "--subpath") {
-      const next = takeValue(i);
-      if (next !== undefined) { subpath = next; i++; }
+      const next = needValue();
+      if (next !== undefined) subpath = next;
     } else if (arg === "--allow-untrusted") {
       allowUntrusted = true;
     } else if (arg === "--max-repo-size-mb") {
-      const next = takeValue(i);
+      const next = needValue();
       const parsed = next !== undefined ? Number.parseInt(next, 10) : NaN;
-      if (Number.isFinite(parsed) && parsed > 0) { maxRepoSizeMb = parsed; i++; }
+      if (Number.isFinite(parsed) && parsed > 0) maxRepoSizeMb = parsed;
+      else if (next !== undefined) usageErrors.push(`--max-repo-size-mb must be a positive integer, got "${next}"`);
+    } else if (arg === "--timeout") {
+      const next = needValue();
+      const parsed = next !== undefined ? Number(next) : NaN;
+      if (Number.isFinite(parsed) && parsed > 0) timeoutSec = parsed;
+      else if (next !== undefined) usageErrors.push(`--timeout must be a positive number of seconds, got "${next}"`);
     } else if (arg === "--scanners") {
-      const next = takeValue(i);
-      if (next !== undefined) { selection.only.push(...takeList(next)); i++; }
+      const next = needValue();
+      if (next !== undefined) selection.only.push(...checkNames(arg, takeList(next)));
     } else if (arg === "--scanner-disable") {
-      const next = takeValue(i);
-      if (next !== undefined) { selection.disabled.push(...takeList(next)); i++; }
+      const next = needValue();
+      if (next !== undefined) selection.disabled.push(...checkNames(arg, takeList(next)));
     } else if (arg === "--scanner-enable-all") {
       selection.enableAll = true;
+    } else if (arg === "--strict-tools") {
+      strictTools = true;
+    } else if (arg === "--verify-secrets") {
+      verifySecrets = true;
     } else if (arg === "--no-catalog") {
       noCatalog = true;
     } else if (arg === "--json") {
       json = true;
-    } else if (arg && !arg.startsWith("-")) {
+    } else if (arg.startsWith("-")) {
+      usageErrors.push(`Unknown flag: ${arg}`);
+    } else if (target === undefined) {
       target = arg;
+    } else {
+      usageErrors.push(`Unexpected argument: ${arg} (target is already ${target})`);
     }
   }
 
-  return { target, out, noCatalog, json, branch, subpath, allowUntrusted, maxRepoSizeMb, selection };
+  return {
+    target: target ?? ".",
+    out,
+    noCatalog,
+    json,
+    branch,
+    subpath,
+    allowUntrusted,
+    maxRepoSizeMb,
+    selection,
+    ...(timeoutSec !== undefined ? { timeoutSec } : {}),
+    strictTools,
+    verifySecrets,
+    usageErrors,
+  };
 }
 
 async function getPackageVersion(): Promise<string> {
@@ -128,253 +153,39 @@ async function getPackageVersion(): Promise<string> {
   }
 }
 
-async function getCommit(dir: string): Promise<string> {
-  try {
-    const result = await runCommandCapture(["git", "-C", dir, "rev-parse", "--short", "HEAD"]);
-    return result.exitCode === 0 && result.stdout.trim() ? result.stdout.trim() : "no-git";
-  } catch {
-    return "no-git";
+/** Format for `--out`, from the file extension. Anything unrecognised is HTML. */
+export function outFormat(path: string): "html" | "md" | "sarif" | "json" {
+  switch (extname(path).toLowerCase()) {
+    case ".md":
+    case ".markdown":
+      return "md";
+    case ".sarif":
+      return "sarif";
+    case ".json":
+      return "json";
+    default:
+      return "html";
   }
-}
-
-function today(): string {
-  return new Date().toISOString().slice(0, 10);
-}
-
-type ScannerOutcome = {
-  run: ScannerRun;
-  findings: NormalizedFinding[];
-  degraded: boolean;
-};
-
-function isDegraded(result: ScannerResult): boolean {
-  return result.degraded || result.status === "timeout" || result.status === "error";
-}
-
-const SEMGREP_RULE_PACKS = "rule packs: p/security-audit, p/secrets";
-
-async function runSemgrep(dir: string): Promise<ScannerOutcome> {
-  const result = await wrapSemgrep(dir);
-  const findings = result.status === "error" || result.status === "timeout"
-    ? []
-    : semgrepToNormalized(parseSemgrepFindings(result.stdout), dir);
-  return {
-    run: {
-      name: "semgrep",
-      version: await getScannerVersionSafe("semgrep"),
-      status: result.status,
-      durationMs: result.durationMs,
-      detail: `${SEMGREP_RULE_PACKS} — ERROR-severity results only`,
-    },
-    findings,
-    degraded: isDegraded(result),
-  };
-}
-
-async function runTrivy(dir: string): Promise<ScannerOutcome> {
-  const result = await wrapTrivy(["fs", "--scanners", "vuln", "--severity", "HIGH,CRITICAL", "--format", "json", dir]);
-  const findings = result.status === "error" || result.status === "timeout"
-    ? []
-    : trivyToNormalized(result.stdout, "");
-  return {
-    run: {
-      name: "trivy",
-      version: await getScannerVersionSafe("trivy"),
-      status: result.status,
-      durationMs: result.durationMs,
-      detail: "dependency CVEs from lockfiles — severity HIGH,CRITICAL",
-    },
-    findings,
-    degraded: isDegraded(result),
-  };
-}
-
-async function runTrufflehog(dir: string): Promise<ScannerOutcome> {
-  const result = await wrapTrufflehog(dir);
-  const findings = result.status === "error" || result.status === "timeout"
-    ? []
-    : trufflehogToNormalized(result.stdout);
-  return {
-    run: {
-      name: "trufflehog",
-      version: await getScannerVersionSafe("trufflehog"),
-      status: result.status,
-      durationMs: result.durationMs,
-      detail: "filesystem mode, bundled credential detectors — verified hits are CRITICAL, pattern hits HIGH",
-    },
-    findings,
-    degraded: isDegraded(result),
-  };
-}
-
-/**
- * Built-in regex scanners. One filesystem pass feeds every enabled family; each
- * is reported separately with the match time attributable to its own rules.
- */
-async function runBuiltins(
-  dir: string,
-  selection: ScannerSelection,
-  config: RulesConfig,
-): Promise<{ outcomes: ScannerOutcome[]; filesScanned: number }> {
-  const active = enabledBuiltins(selection, config);
-  const severityOverrides: Partial<Record<BuiltinScannerName, ReturnType<typeof severityOverride>>> = {};
-  const entropyOverrides: Partial<Record<BuiltinScannerName, number>> = {};
-  for (const name of active) {
-    const severity = severityOverride(name, config);
-    if (severity) severityOverrides[name] = severity;
-    const entropy = entropyOverride(name, config);
-    if (entropy != null) entropyOverrides[name] = entropy;
-  }
-
-  const outcome = await runBuiltinScan(dir, {
-    scanners: active,
-    extraIgnorePatterns: config.exclude_paths,
-    severityOverrides,
-    entropyOverrides,
-  });
-
-  const byScanner = new Map<BuiltinScannerName, NormalizedFinding[]>(active.map((s) => [s, []]));
-  for (const finding of outcome.findings) {
-    byScanner.get(finding.scanner as BuiltinScannerName)?.push(finding);
-  }
-
-  const truncated = outcome.truncated ? " (finding cap reached — results truncated)" : "";
-  const outcomes = BUILTIN_SCANNERS.map((name): ScannerOutcome => {
-    const rules = rulesForScanner(name);
-    if (!active.includes(name)) {
-      return {
-        run: {
-          name,
-          version: "builtin",
-          status: "skipped",
-          durationMs: 0,
-          ruleCount: rules.length,
-          detail: "disabled by --scanner-disable/--scanners or aegis-rules.json",
-        },
-        findings: [],
-        degraded: false,
-      };
-    }
-    return {
-      run: {
-        name,
-        version: "builtin",
-        status: "ok",
-        durationMs: outcome.durationByScanner[name] ?? 0,
-        ruleCount: rules.length,
-        detail: `${outcome.filesScanned} files, rules: ${rules.join(", ")}${truncated}`,
-      },
-      findings: byScanner.get(name) ?? [],
-      degraded: false,
-    };
-  });
-
-  return { outcomes, filesScanned: outcome.filesScanned };
-}
-
-/**
- * Optional third-party scanner. Absent binary ⇒ `skipped`, never `degraded`:
- * an optional tool's absence is reported, not treated as a failed scan.
- */
-async function runOptionalScanner(
-  name: "gitleaks" | "njsscan",
-  argv: string[],
-  budgetMs: number,
-  parse: (stdout: string) => NormalizedFinding[],
-  detail: string,
-): Promise<ScannerOutcome> {
-  if (!(await isScannerAvailable(name))) {
-    return {
-      run: { name, version: "not installed", status: "skipped", durationMs: 0, detail: `${detail} (binary not on PATH)` },
-      findings: [],
-      degraded: false,
-    };
-  }
-
-  const result = await runScannerWithTimeout(argv, budgetMs);
-  const findings = result.status === "error" || result.status === "timeout" ? [] : parse(result.stdout);
-  return {
-    run: {
-      name,
-      version: await getScannerVersionSafe(name),
-      status: result.status,
-      durationMs: result.durationMs,
-      detail,
-    },
-    findings,
-    degraded: isDegraded(result),
-  };
-}
-
-export type ScanDirectoryOptions = {
-  /** CLI scanner selection (`--scanners` / `--scanner-disable`). */
-  selection?: ScannerSelection;
-  /**
-   * Whether to honour an `aegis-rules.json` found inside the scan target. It is
-   * attacker-controlled for a cloned remote repo — a repo could otherwise
-   * silence the scanners that judge it — so callers opt in only for local
-   * targets the operator chose.
-   */
-  trustTargetConfig?: boolean;
-};
-
-/** Orchestrates all scanners against a local directory and builds a report. */
-export async function scanDirectory(dir: string, options?: ScanDirectoryOptions): Promise<ScanReport> {
-  const sel = options?.selection ?? emptySelection();
-  const cfg = options?.trustTargetConfig ? await loadRulesConfig(dir) : defaultRulesConfig();
-  const [semgrep, trivy, trufflehog, builtinResult, gitleaks, njsscan] = await Promise.all([
-    runSemgrep(dir),
-    runTrivy(dir),
-    runTrufflehog(dir),
-    runBuiltins(dir, sel, cfg),
-    // gitleaks output embeds the plaintext secret, so — like TruffleHog — it is
-    // run uncached and only its normalized (value-free) findings are kept.
-    runOptionalScanner(
-      "gitleaks",
-      gitleaksArgv(dir),
-      SCANNER_BUDGETS.trufflehog,
-      gitleaksToNormalized,
-      "directory mode, default gitleaks rule set — never cached (raw output embeds secrets)",
-    ),
-    runOptionalScanner(
-      "njsscan",
-      njsscanArgv(dir),
-      SCANNER_BUDGETS.semgrep,
-      njsscanToNormalized,
-      "Node.js SAST — semantic rules for express/template injection sinks",
-    ),
-  ]);
-
-  // `exclude_paths` is applied once, to every scanner. The built-in walker
-  // already skipped these files; the external scanners did not, and dropping
-  // their findings here is what makes the setting mean the same thing for all.
-  const isExcluded = createPathExcluder(dir, cfg.exclude_paths);
-  const outcomes: ScannerOutcome[] = [semgrep, trivy, trufflehog, ...builtinResult.outcomes, gitleaks, njsscan]
-    .map((o) => ({ ...o, findings: o.findings.filter((f) => !isExcluded(f.location?.file)) }));
-
-  const findings = outcomes.flatMap((o) => o.findings);
-  const counts = tallySeverities(findings);
-  const degraded = outcomes.filter((o) => o.degraded).map((o) => o.run.name);
-
-  return {
-    repo: basename(dir),
-    target: dir,
-    date: today(),
-    commit: await getCommit(dir),
-    counts,
-    findings,
-    degraded,
-    scanners: outcomes.map((o) => o.run),
-  };
 }
 
 function printSummary(report: ScanReport, catalogPath: string | null): void {
   const { counts } = report;
+  const dedupe =
+    report.rawFindingCount != null && report.rawFindingCount !== report.findings.length
+      ? ` (${report.rawFindingCount} before de-dup)`
+      : "";
   process.stderr.write(
-    `[AEGIS] Scan complete — ${report.repo} (${report.commit}) ` +
+    `[AEGIS] Scan complete — ${report.repo} (${report.commit}) ${report.findings.length} findings${dedupe} ` +
       `C:${counts.critical} H:${counts.high} M:${counts.medium} L:${counts.low} I:${counts.info}` +
       `${report.degraded.length > 0 ? ` | DEGRADED: ${report.degraded.join(",")}` : ""}\n`,
   );
+  for (const s of report.scanners) {
+    if (s.status === "timeout" || s.status === "error") {
+      process.stderr.write(`[AEGIS]   ${s.name}: ${s.status}${s.error ? ` — ${s.error}` : ""}\n`);
+    } else if (s.status === "skipped" && s.installHint) {
+      process.stderr.write(`[AEGIS]   ${s.name}: skipped (not installed) — ${s.installHint}\n`);
+    }
+  }
   if (catalogPath) {
     process.stderr.write(`[AEGIS] Report cataloged at ${catalogPath}\n`);
   }
@@ -535,6 +346,12 @@ export async function cleanupStaleClones(maxAgeMs = 24 * 60 * 60 * 1000): Promis
 }
 
 export async function runScan(flags: ScanFlags): Promise<number> {
+  if (flags.usageErrors && flags.usageErrors.length > 0) {
+    for (const e of flags.usageErrors) process.stderr.write(`[AEGIS] ${e}\n`);
+    process.stderr.write(`[AEGIS] Run aegis scan --help for usage.\n`);
+    return USAGE_EXIT_CODE;
+  }
+
   let tempCloneDir: string | null = null;
   try {
     const resolved = await resolveScanTarget(flags);
@@ -549,47 +366,72 @@ export async function runScan(flags: ScanFlags): Promise<number> {
       return SCAN_ERROR_EXIT_CODE;
     }
 
+    if (flags.verifySecrets) {
+      process.stderr.write(
+        "[AEGIS] --verify-secrets: TruffleHog will send candidate secrets to their providers to check them.\n",
+      );
+    }
+
     const report = await scanDirectory(dir, {
       selection: flags.selection,
       // A remote clone's own rules file is attacker-controlled; only a local
       // target the operator pointed at is trusted to configure the scan.
       trustTargetConfig: resolved.tempCloneDir === null,
+      ...(flags.timeoutSec !== undefined ? { timeoutMs: Math.round(flags.timeoutSec * 1000) } : {}),
+      verifySecrets: flags.verifySecrets ?? false,
     });
     // Prefer the git-derived repo identity (org/repo or repo name) for the catalog.
     if (resolved.repoName) {
       report.repo = resolved.repoName;
     }
     const version = await getPackageVersion();
+    report.toolVersion = version;
+    const doc = buildReportDocument(report, version);
     const sarif = findingsToSarif(report.findings, version);
     const html = renderReportHtml(report);
     const summary = {
+      schema: doc.schema,
       repo: report.repo,
       target: report.target,
       date: report.date,
       commit: report.commit,
       findings: report.counts,
+      total: report.findings.length,
+      rawFindingCount: doc.rawFindingCount,
       degraded: report.degraded,
+      skipped: doc.skipped,
     };
 
     let catalogPath: string | null = null;
     if (!flags.noCatalog) {
       catalogPath = await writeReportCatalog(
         { repo: report.repo, date: report.date },
-        { html, sarif, summary },
+        { json: doc, html, sarif, summary },
       );
     }
 
     if (flags.out) {
-      await Bun.write(resolve(flags.out), html);
+      const format = outFormat(flags.out);
+      const body =
+        format === "json" ? JSON.stringify(doc, null, 2) + "\n"
+        : format === "sarif" ? JSON.stringify(sarif, null, 2) + "\n"
+        : format === "md" ? renderReportMarkdown(report)
+        : html;
+      await Bun.write(resolve(flags.out), body);
     }
 
     if (flags.json) {
-      process.stdout.write(JSON.stringify({ ...summary, findings: report.findings, counts: report.counts }, null, 2) + "\n");
+      process.stdout.write(JSON.stringify(doc, null, 2) + "\n");
     } else {
       printSummary(report, catalogPath);
     }
 
-    // Aegis reports findings; it never gates. Exit 0 whenever the scan ran.
+    // Aegis reports findings; it never gates. Exit 0 whenever the scan ran,
+    // unless --strict-tools asked for a tool timeout/crash to fail the run.
+    if (flags.strictTools && report.degraded.length > 0) {
+      process.stderr.write(`[AEGIS] --strict-tools: ${report.degraded.join(", ")} timed out or crashed (exit ${SCAN_ERROR_EXIT_CODE}).\n`);
+      return SCAN_ERROR_EXIT_CODE;
+    }
     return 0;
   } catch (error) {
     process.stderr.write(`[AEGIS] Scan error: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -603,7 +445,6 @@ export async function runScan(flags: ScanFlags): Promise<number> {
 
 async function isDirectory(path: string): Promise<boolean> {
   try {
-    const { stat } = await import("node:fs/promises");
     return (await stat(path)).isDirectory();
   } catch {
     return false;

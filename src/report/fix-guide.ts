@@ -1,5 +1,5 @@
 import { RULE_FIX_INDEX } from "../core/patterns.ts";
-import type { NormalizedFinding } from "../events/types.ts";
+import type { NormalizedFinding } from "../core/findings.ts";
 import type { ScanReport } from "./types.ts";
 
 /**

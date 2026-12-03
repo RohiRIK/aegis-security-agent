@@ -22,6 +22,8 @@ export type SarifReportingDescriptor = {
   defaultConfiguration?: { level: SarifLevel };
   /** Remediation guidance — rendered by GitHub code scanning as rule help. */
   help?: { text: string };
+  /** `tags` carries CWE ids so code-scanning UIs can filter on them. */
+  properties?: { tags?: string[] };
 };
 
 export type SarifToolComponent = {

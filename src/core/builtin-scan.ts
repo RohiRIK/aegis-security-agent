@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 
-import type { AegisEventSeverity, NormalizedFinding } from "../events/types.ts";
+import type { Severity, NormalizedFinding } from "./findings.ts";
 import {
   BUILTIN_SCANNERS,
   detectLanguage,
@@ -42,7 +42,7 @@ export type BuiltinScanOptions = {
   /** Extra gitignore-style excludes, from `aegis-rules.json`. */
   extraIgnorePatterns?: string[];
   /** Pins every finding from a family to a fixed severity. */
-  severityOverrides?: Partial<Record<BuiltinScannerName, AegisEventSeverity>>;
+  severityOverrides?: Partial<Record<BuiltinScannerName, Severity>>;
   /** Replaces the per-rule entropy gate for a family. */
   entropyOverrides?: Partial<Record<BuiltinScannerName, number>>;
 };

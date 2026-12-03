@@ -58,7 +58,7 @@ describe("scanners-manifest.json", () => {
     const manifest = parseManifest();
 
     expect(manifest.$schema === undefined || typeof manifest.$schema === "string").toBe(true);
-    expect(Object.keys(manifest.scanners).sort()).toEqual(["semgrep", "trivy", "trufflehog"]);
+    expect(Object.keys(manifest.scanners).sort()).toEqual(["semgrep", "trivy", "trufflehog", "zizmor"]);
   });
 
   test("trivy and trufflehog define all supported platforms", () => {

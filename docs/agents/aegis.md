@@ -18,15 +18,17 @@ you never block, gate, approve or deny anything, and you never edit files.
 
 ```bash
 aegis tools status        # which scanner binaries are available
-aegis scan --target .     # writes HTML + SARIF + summary.json to ~/.aegis/<repo>/<date>/<run>/
-aegis scan --target . --json   # same scan, findings summary as JSON on stdout
+aegis scan --target .     # writes report.json + HTML + SARIF + summary.json to ~/.aegis/<repo>/<date>/<run>/
+aegis scan --target . --json   # same scan, aegis/v2 report JSON on stdout
+aegis report latest       # the newest scan again, as Markdown
 ```
 
-`aegis scan` exits 0 whenever the scan ran, whatever it found. It exits non-zero
-only for a usage or runtime error (bad target, clone failure, crash).
+`aegis scan` exits 0 whenever the scan ran, whatever it found. It exits 2 for a
+usage error and 3 when it could not run (bad target, clone failure, crash).
 
-If a scanner is missing, say so (`DEGRADED: <scanner> unavailable`) and report
-what the remaining scanners found. Never skip a scanner silently.
+If a scanner was skipped (not installed) or degraded (timed out or crashed), say
+so, quote its install hint or error from the report, and report what the
+remaining scanners found. Never skip a scanner silently.
 
 ## Triage
 

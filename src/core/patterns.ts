@@ -1,4 +1,4 @@
-import type { AegisEventSeverity, InternalScannerName } from "../events/types.ts";
+import type { Severity, InternalScannerName } from "./findings.ts";
 
 /**
  * Built-in regex scanners. Each family is surfaced as its own scanner in the
@@ -68,7 +68,7 @@ export type PatternRule = {
   id: string;
   /** Human-readable description of the *shape* matched — never the match. */
   title: string;
-  severity: AegisEventSeverity;
+  severity: Severity;
   /** Always constructed with the `g` flag; `lastIndex` is reset before use. */
   regex: RegExp;
   /** Remediation guidance rendered in the report's Fix Guide column. */
@@ -82,7 +82,7 @@ export type PatternRule = {
   /** Rejects a match when the *file path* matches — tests, fixtures, examples. */
   pathExcludes?: RegExp;
   /** Re-classifies (or drops, via null) a match at scan time. */
-  classify?: (match: string) => AegisEventSeverity | null;
+  classify?: (match: string) => Severity | null;
 };
 
 /**
@@ -154,7 +154,7 @@ function octets(ip: string): number[] {
  * netmasks are dropped (null) — they are configuration constants, not
  * environment coupling. RFC1918 space is low; routable space is medium.
  */
-export function classifyIpv4(ip: string): AegisEventSeverity | null {
+export function classifyIpv4(ip: string): Severity | null {
   const [a, b] = octets(ip) as [number, number, number, number];
   if (a === 0 || a === 127) return null; // unspecified / loopback
   if (a === 255) return null; // broadcast + netmask literals (255.255.255.0)
@@ -200,7 +200,7 @@ function expandIpv6(ip: string): number[] | null {
  * low (an IPv6 literal in source is weaker environment coupling than IPv4,
  * which is usually an internal endpoint).
  */
-export function classifyIpv6(ip: string): AegisEventSeverity | null {
+export function classifyIpv6(ip: string): Severity | null {
   const groups = expandIpv6(ip);
   if (!groups) return null;
 
@@ -1029,7 +1029,7 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     // matching runs of a few repeated characters. Real base64 of compressed or
     // random bytes spans most of the alphabet; a 120-char blob built from ≤8
     // distinct characters is padding or an encoded pattern, not an artifact.
-    classify: (value: string): AegisEventSeverity | null => (new Set(value).size <= 8 ? null : "low"),
+    classify: (value: string): Severity | null => (new Set(value).size <= 8 ? null : "low"),
   },
   {
     scanner: "custom-patterns",
@@ -1063,7 +1063,7 @@ export type PathRule = {
   scanner: BuiltinScannerName;
   id: string;
   title: string;
-  severity: AegisEventSeverity;
+  severity: Severity;
   regex: RegExp;
   fix: string;
 };

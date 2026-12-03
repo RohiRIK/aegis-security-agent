@@ -10,7 +10,7 @@ describe("registry", () => {
     const trufflehog = manifest.scanners.trufflehog;
     const semgrep = manifest.scanners.semgrep;
 
-    expect(Object.keys(manifest.scanners).sort()).toEqual(["semgrep", "trivy", "trufflehog"]);
+    expect(Object.keys(manifest.scanners).sort()).toEqual(["semgrep", "trivy", "trufflehog", "zizmor"]);
     expect(trivy).toBeDefined();
     expect(trufflehog).toBeDefined();
     expect(semgrep).toBeDefined();
