@@ -15,6 +15,9 @@
 # Build output
 dist/
 
+# Local scratch (not product docs)
+tasks/
+
 # Bun
 node_modules/
 bun.lockb

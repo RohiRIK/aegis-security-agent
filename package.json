@@ -37,5 +37,8 @@
   "devDependencies": {
     "@types/bun": "latest",
     "typescript": "^7.0.2"
+  },
+  "engines": {
+    "bun": ">=1.4.5"
   }
 }
