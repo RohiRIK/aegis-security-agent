@@ -170,8 +170,29 @@ describe("toRelativePath / relativizeFinding — consistent repo-relative paths"
     ["src/a.ts", "src/a.ts"],
     ["/elsewhere/a.ts", "/elsewhere/a.ts"],
     ["/repository/a.ts", "/repository/a.ts"],
+    ["/repo", "."],
+    ["/repo/", "."],
+    ["/repo/..hidden/a.ts", "..hidden/a.ts"],
+    ["src/../../etc/passwd", "/etc/passwd"],
+    ["../etc/passwd", "/etc/passwd"],
   ])("%s → %s", (input, expected) => {
     expect(toRelativePath(input, "/repo")).toBe(expected);
+  });
+
+  test("the scan root itself is '.', not the absolute path", () => {
+    expect(toRelativePath("/repo", "/repo")).toBe(".");
+    expect(toRelativePath("/tmp/scan", "/tmp/scan")).toBe(".");
+  });
+
+  test("a '..hidden' directory name is not treated as an escape", () => {
+    expect(toRelativePath("/repo/..hidden/key.pem", "/repo")).toBe("..hidden/key.pem");
+    expect(toRelativePath("..hidden/key.pem", "/repo")).toBe("..hidden/key.pem");
+  });
+
+  test("a relative path that would walk out of the root is emitted as an absolute path, never as '../…'", () => {
+    expect(toRelativePath("src/../../etc/passwd", "/repo")).toBe("/etc/passwd");
+    expect(toRelativePath("../etc/passwd", "/repo")).not.toMatch(/^\.\./);
+    expect(toRelativePath("/etc/passwd", "/repo")).toBe("/etc/passwd");
   });
 
   test("a tool that echoes the root's realpath still gets a repo-relative path", () => {

@@ -75,7 +75,7 @@ TruffleHog always runs with `--no-update`, so it cannot replace its own sha256-p
 ### Scan behaviour
 
 - Local path: used in place. The target is `realpath`'d. `aegis-rules.json` and `.aegisignore` at the target root are honoured unless you pass `--ignore-target-config` (see [Target config trust](#target-config-trust) and the [README](../README.md#rules-configuration-aegis-rulesjson)).
-- Git URL (`http(s)`, `git://`, `ssh://`, or `git@host:path`): refused unless `--allow-untrusted`. Then a shallow clone (`--depth 1`) into a `0700` temp directory, optional `--branch` / `--subpath` (confined to the clone root), size check after clone (default 2048 MB), cleanup in `finally`, plus a sweep of `aegis-clone-*` temp dirs older than 24 hours. The clone's own `aegis-rules.json` and `.aegisignore` are ignored.
+- Git URL (`http(s)`, `git://`, `ssh://`, or `git@host:path`): refused unless `--allow-untrusted`. Then a shallow clone (`--depth 1`) into a `0700` temp directory, optional `--branch` / `--subpath` (confined to the clone root), size check after clone (default 2048 MB), cleanup in `finally`, plus a sweep of `aegis-clone-*` temp dirs older than 24 hours. The `git clone` process is tracked with the scanners, and temp-clone cleanup is registered as soon as the directory is created, so SIGINT / SIGTERM during the clone stops git and removes the directory. The clone's own `aegis-rules.json` and `.aegisignore` are ignored.
 - File paths in findings are made relative to the scan root, then `exclude_paths` is applied and findings are de-duplicated across tools (see [SCHEMA.md](SCHEMA.md#de-duplication)).
 - Catalog (unless `--no-catalog`): `~/.aegis/<repo>/<YYYY-MM-DD>/<HHMMSS>/` containing `report.json`, `report.html`, `report.sarif` and `summary.json`. The date and `HHMMSS` segments are **UTC**. Override the root with `AEGIS_HOME`.
 - `--out <file>` writes one more report; the format comes from the extension (`.md`/`.markdown`, `.sarif`, `.json`, anything else HTML). The file is created with mode `0600`, and an existing file is tightened to `0600`, like the catalog. `aegis report --output` does the same.
@@ -103,7 +103,7 @@ Use `--ignore-target-config` for a local checkout of a repo you do not trust (a 
 | 0 | The scan ran, including when it found issues and when a tool was skipped, timed out or crashed |
 | 2 | Usage error: unknown command or flag, missing or invalid flag value, unknown scanner name |
 | 3 | The scan could not run (bad target, `--subpath` escape, refused git URL, clone failure, size guard, runtime error), or `--strict-tools` was given and a tool timed out or crashed |
-| 130 / 143 | Interrupted by SIGINT (Ctrl-C) / SIGTERM. Every running tool's process group is stopped first (SIGTERM, then SIGKILL after 2 s), and a temp clone is removed |
+| 130 / 143 | Interrupted by SIGINT (Ctrl-C) / SIGTERM. Every running tracked process group is stopped first (tools, `git clone`, `--version` probes; SIGTERM, then SIGKILL after 2 s), and a temp clone is removed |
 
 There is no verdict exit code and no `--fail-on`.
 

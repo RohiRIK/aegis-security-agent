@@ -138,6 +138,32 @@ export function looksLikePlaceholder(text: string): boolean {
 }
 
 /**
+ * True when the whole string is a character-set literal (an alphabet or
+ * digit run, possibly with a few skipped ambiguous letters such as
+ * `abcdefghjkmnpqrstuvwxyz…23456789`). A real random secret that merely
+ * contains a short run like `12345` or `ABCDE` is not treated as one.
+ */
+function isCharacterSetLiteral(value: string): boolean {
+  if (value.length < 8 || !/^[A-Za-z0-9]+$/.test(value)) return false;
+  if (new Set(value).size < value.length * 0.9) return false;
+  let monotonic = 0;
+  for (let i = 1; i < value.length; i++) {
+    const d = value.charCodeAt(i) - value.charCodeAt(i - 1);
+    const prev = value[i - 1]!;
+    const next = value[i]!;
+    if (d > 0 && d <= 3) monotonic++;
+    else if (
+      (prev === "z" && next === "A") ||
+      (prev === "Z" && (next === "0" || next === "2")) ||
+      (prev === "9" && /[A-Za-z]/.test(next))
+    ) {
+      monotonic++;
+    }
+  }
+  return monotonic / (value.length - 1) >= 0.8;
+}
+
+/**
  * True for strings that are high-entropy only because they are long, not
  * because they are random: kebab/snake-case ids (`m365-groups-activity`),
  * lower-case URL paths (`/api/auth/callback`), and character-set literals
@@ -150,7 +176,7 @@ export function looksLikeIdentifier(value: string): boolean {
     return true;
   }
   if (/^\/[a-z0-9_\-./{}:]*$/.test(value)) return true;
-  return /abcde|bcdef|ABCDE|BCDEF|12345|23456|34567/.test(value);
+  return isCharacterSetLiteral(value);
 }
 
 /**

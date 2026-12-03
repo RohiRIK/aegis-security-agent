@@ -89,11 +89,43 @@ async function killProcessGroup(proc: { pid: number; kill: (signal?: number | No
 type GroupLeader = { pid: number; kill: (signal?: number | NodeJS.Signals) => void };
 
 /**
- * Tool processes currently running. Each leads its own process group
- * (`detached`), so a Ctrl-C to the terminal does not reach them and nothing
- * else would stop them if `aegis scan` were interrupted.
+ * Tracked processes currently running (scanner tools, `git clone`,
+ * `--version` probes). Each leads its own process group (`detached`), so a
+ * Ctrl-C to the terminal does not reach them and nothing else would stop
+ * them if `aegis scan` were interrupted.
  */
 const inFlight = new Set<GroupLeader>();
+
+/**
+ * Spawns a process as the leader of its own group and records it so SIGINT /
+ * SIGTERM (and {@link killInFlightScanners}) can stop it and its children.
+ * Used for scanner tools, `git clone`, and `--version` probes.
+ */
+export function spawnTracked(argv: string[], options?: { cwd?: string }) {
+  const proc = Bun.spawn(argv, {
+    cwd: options?.cwd,
+    stdout: "pipe",
+    stderr: "pipe",
+    detached: true,
+  });
+  inFlight.add(proc);
+  void proc.exited.then(() => inFlight.delete(proc), () => inFlight.delete(proc));
+  return proc;
+}
+
+/** Like `runCommandCapture`, but the child is process-group tracked. */
+export async function runTrackedCommandCapture(
+  argv: string[],
+  options?: { cwd?: string },
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const proc = spawnTracked(argv, { cwd: options?.cwd });
+  const [exitCode, stdout, stderr] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  return { exitCode, stdout, stderr };
+}
 
 /** How many tool processes are running right now (for tests and diagnostics). */
 export function inFlightScannerCount(): number {
@@ -120,12 +152,19 @@ export const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const;
 
 let signalHandlersInstalled = false;
 let interrupted = false;
+let lastSignal: keyof typeof SIGNAL_EXIT_CODES | undefined;
+
+/** Exit code for a signal already being handled, or undefined if none. */
+export function interruptedExitCode(): number | undefined {
+  return lastSignal ? SIGNAL_EXIT_CODES[lastSignal] : undefined;
+}
 
 /**
  * Installs SIGINT/SIGTERM handlers (once per process) that stop every running
- * tool's process group, run registered cleanups, and exit 130 / 143. Without
- * this, interrupting `aegis scan` left semgrep-core / pysemgrep running in
- * their own groups. A second signal while cleaning up SIGKILLs at once.
+ * tracked process group (tools, `git clone`, `--version` probes), run
+ * registered cleanups (including a temp clone, registered as soon as the
+ * directory is created), and exit 130 / 143. A second signal while cleaning
+ * up SIGKILLs at once.
  */
 export function installScanSignalHandlers(exit: (code: number) => void = (code) => process.exit(code)): void {
   if (signalHandlersInstalled) return;
@@ -133,6 +172,7 @@ export function installScanSignalHandlers(exit: (code: number) => void = (code) 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => {
       const code = SIGNAL_EXIT_CODES[signal];
+      lastSignal = signal;
       if (interrupted) {
         // Second signal: no more grace.
         void killInFlightScanners(0).finally(() => exit(code));
@@ -158,14 +198,7 @@ export async function runScannerWithTimeout(
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   try {
-    const proc = Bun.spawn(argv, {
-      stdout: "pipe",
-      stderr: "pipe",
-      // Own process group, so a timeout can kill grandchildren (see killProcessGroup).
-      detached: true,
-    });
-    inFlight.add(proc);
-    void proc.exited.then(() => inFlight.delete(proc), () => inFlight.delete(proc));
+    const proc = spawnTracked(argv);
 
     const timeout = new Promise<{ status: "timeout" }>((resolve) => {
       timer = setTimeout(() => resolve({ status: "timeout" }), budgetMs);
@@ -253,7 +286,7 @@ async function getScannerVersion(scanner: string): Promise<string> {
   }
 
   try {
-    const proc = Bun.spawn([await resolveScanner(scanner), "--version"], { stdout: "pipe", stderr: "pipe" });
+    const proc = spawnTracked([await resolveScanner(scanner), "--version"]);
     const exitCode = await proc.exited;
     if (exitCode === 0) {
       const version = normalizeVersionOutput(await new Response(proc.stdout).text());

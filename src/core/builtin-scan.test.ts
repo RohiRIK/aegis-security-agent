@@ -593,6 +593,13 @@ describe("scanContent — round-1 rule noise (Argus)", () => {
     expect(looksLikeIdentifier("m365-groups-activity")).toBe(true);
     expect(looksLikeIdentifier("/api/auth/callback")).toBe(true);
     expect(looksLikeIdentifier("Zq8vT2mKwRnLyHbC5dFgJsXa")).toBe(false); // aegis:ignore
+    expect(looksLikeIdentifier("abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789")).toBe(true);
+    // A real random secret that merely contains 12345 or ABCDE still reports.
+    expect(looksLikeIdentifier("Zq8vT2mKwRnLyHbC5dFgJsXaABCDE")).toBe(false); // aegis:ignore
+    expect(looksLikeIdentifier("kxQm7vN12345WpLABCDE9sT2")).toBe(false);
+    expect(rules("src/a.ts", 'const token = "Zq8vT2mKwRnLyHbC5dFgJsXaABCDE12345";')).toContain( // aegis:ignore
+      "gitleaks-replacement/high-entropy-string-assignment",
+    );
   });
 
   test.each([

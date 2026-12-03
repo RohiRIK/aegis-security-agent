@@ -105,7 +105,7 @@ Small companion file in each run directory, for cron jobs and dashboards that sh
 There is one result per de-duplicated finding, in its primary tool's run. Each result has:
 
 - `fingerprints["aegis/v2"]` and `partialFingerprints["aegis/v2"]` (both the finding's fingerprint; GitHub code scanning matches alerts between uploads by `partialFingerprints`);
-- `locations[0].physicalLocation.artifactLocation.uri` repo-relative with `uriBaseId: "%SRCROOT%"` (for Trivy: the lockfile, with no `region`); an absolute path outside the scan root is a `file://` URI without a base;
+- `locations[0].physicalLocation.artifactLocation.uri` repo-relative with `uriBaseId: "%SRCROOT%"` (for Trivy: the lockfile, with no `region`); the scan root itself is `.`; an absolute path outside the scan root is a `file://` URI without a base (intentionally — it is never rewritten as `../…`);
 - `properties.scanner` (primary tool), `properties.tools` (every tool), `properties.severity` (the Aegis severity, so `critical` and `high` stay distinct although both are SARIF `level: error`) and `properties["security-severity"]` (`9.5` critical, `8.0` high, `5.5` medium, `2.0` low, `0.0` info — the score GitHub code scanning shows as Critical / High / Medium / Low);
 - `properties.context` and `properties.originalSeverity` for test / example paths;
 - `properties.cwe`, `properties.owasp`, `properties.package`, `properties.packageName`, `properties.installedVersion` and `properties.fixedVersion` when set.

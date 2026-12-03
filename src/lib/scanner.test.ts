@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import crypto from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,6 +14,7 @@ import {
   wrapTrivy,
   wrapTrufflehog,
   trufflehogArgv,
+  getScannerVersionSafe,
   type ScannerResult,
 } from "./scanner.ts";
 
@@ -340,5 +341,53 @@ await runScannerWithTimeout(["bash", "-c", ${JSON.stringify(`sleep 30 & echo $! 
     const r = await runInterrupted("SIGINT");
     expect(r.code).toBe(130);
     expect(r.grandchildAlive).toBe(false);
+  }, 20_000);
+
+  test("SIGTERM during a --version probe stops that process and exits 143", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "scanner-version-sig-"));
+    const bin = join(tempDir, "hang-version");
+    const pidFile = join(tempDir, "version.pid");
+    await Bun.write(bin, `#!/usr/bin/env bash
+echo $$ > ${JSON.stringify(pidFile)}
+sleep 30
+`);
+    await chmod(bin, 0o755);
+    const script = join(tempDir, "parent.ts");
+    await Bun.write(
+      script,
+      `import { installScanSignalHandlers, getScannerVersionSafe } from ${JSON.stringify(join(import.meta.dir, "scanner.ts"))};
+installScanSignalHandlers();
+await getScannerVersionSafe(${JSON.stringify(bin)});
+`,
+    );
+    const parent = Bun.spawn([process.execPath, script], { stdout: "ignore", stderr: "pipe" });
+    try {
+      let pid = NaN;
+      const ready = Date.now() + 10_000;
+      while (Date.now() < ready) {
+        const text = await readFile(pidFile, "utf8").catch(() => "");
+        pid = Number(text.trim());
+        if (text.trim() && Number.isFinite(pid)) break;
+        await Bun.sleep(25);
+      }
+      expect(Number.isFinite(pid)).toBe(true);
+      expect(await processExists(pid)).toBe(true);
+
+      parent.kill("SIGTERM");
+      const code = await parent.exited;
+      expect(code).toBe(143);
+
+      const deadline = Date.now() + 3_000;
+      let alive = true;
+      while (Date.now() < deadline) {
+        alive = await processExists(pid);
+        if (!alive) break;
+        await Bun.sleep(25);
+      }
+      expect(alive).toBe(false);
+    } finally {
+      parent.kill("SIGKILL");
+      await rm(tempDir, { recursive: true, force: true });
+    }
   }, 20_000);
 });

@@ -8,7 +8,7 @@ Controls that apply to `aegis scan` today. Aegis reports findings; it does not b
 - `--subpath` is confined with `confineSubpath()`: both root and candidate are `realpath`'d, and the result must stay under the root. An escape fails the scan (exit 3).
 - Git URLs are refused without `--allow-untrusted`. An allowed clone is `git clone --depth 1` into a `0700` temp directory; `--branch` is passed as a separate argv element (no shell). The URL is rejected if it contains `` ;&|`$\! `` or does not look like `http(s)` / `git` / `ssh` / `git@host:path`.
 - Clone size is checked **after** the clone (`du -sm`) against `--max-repo-size-mb` (default 2048). A hostile repo can still use disk and bandwidth during the shallow clone; that is accepted.
-- Temp clones are deleted in `finally`. `cleanupStaleClones()` removes `aegis-clone-*` directories older than 24 hours.
+- Temp clones are deleted in `finally`. Cleanup is also registered with the SIGINT / SIGTERM handler as soon as the directory is created, and `git clone` (and `du`) run in a tracked process group, so an interrupt during the clone does not leave the directory or the git process behind. `cleanupStaleClones()` removes `aegis-clone-*` directories older than 24 hours.
 
 **Accepted residual:** only the top-level target is canonicalized. Symlinks *inside* the tree that point outside it are left to the scanners. Semgrep, Trivy `fs` and TruffleHog `filesystem` do not follow symlinked directories by default.
 

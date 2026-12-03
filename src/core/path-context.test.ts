@@ -46,6 +46,11 @@ describe("pathContext", () => {
     "src/attestation/verify.ts",
     "scripts/qa-report.ts",
     "src/testing-library-shim.ts",
+    "src/testing_utils.ts",
+    "contest/",
+    "contest/solve.py",
+    "latest/",
+    "latest/index.ts",
     "docs/README.md",
     undefined,
   ])("%s is ordinary source", (file) => {

@@ -7,27 +7,39 @@ import { severityRank, type AegisFinding, type NormalizedFinding } from "./findi
 export const DEDUPE_LINE_WINDOW = 2;
 
 /**
-/**
  * Rewrites a file path to be relative to the scan root, with POSIX separators
  * and no `./` or `a/../` segments. Scanners disagree: Semgrep, TruffleHog,
  * Gitleaks and njsscan echo the absolute target, Trivy and the built-ins report
  * root-relative paths, and on some systems a tool reports the root's realpath
- * (`/private/tmp/...` for `/tmp/...`) — pass it as `realRoot`. A path outside
- * the root is left absolute, so it is never mistaken for a repo file. Parsers
- * call this *before* fingerprinting, so a fingerprint never depends on where
- * the tree is checked out.
+ * (`/private/tmp/...` for `/tmp/...`) — pass it as `realRoot`. The scan root
+ * itself is `.`. A path outside the root is left absolute (intentionally),
+ * so it is never mistaken for a repo file — including a relative path that
+ * would normalise to `../…`, which is rewritten as an absolute path. A
+ * `..hidden` directory name is not treated as an escape. Parsers call this
+ * *before* fingerprinting, so a fingerprint never depends on where the tree
+ * is checked out.
  */
 export function toRelativePath(file: string, root: string, realRoot?: string): string {
   if (isAbsolute(file)) {
     for (const base of realRoot && realRoot !== root ? [root, realRoot] : [root]) {
       const rel = relative(base, file);
-      if (rel && !rel.startsWith("..") && !isAbsolute(rel)) return rel.split(sep).join("/");
+      if (rel === "") return ".";
+      const escapes = rel === ".." || rel.startsWith(".." + sep);
+      if (!escapes && !isAbsolute(rel)) return rel.split(sep).join("/");
     }
+    // Out-of-tree absolute paths stay absolute so they are never mistaken
+    // for a file inside the repo.
     return file;
   }
   const posix = file.split(sep).join("/");
   const normalized = posixPath.normalize(posix).replace(/^(?:\.\/)+/, "");
-  return normalized === "." ? posix : normalized;
+  if (normalized === "." || normalized === "") return ".";
+  // A relative path that walks out of the root must not be emitted as
+  // `../etc/passwd`. Resolve it against the root and leave it absolute.
+  if (normalized === ".." || normalized.startsWith("../")) {
+    return posixPath.resolve(root.split(sep).join("/"), normalized);
+  }
+  return normalized;
 }
 
 /** Applies {@link toRelativePath} to a finding's location (a no-op when already relative). */

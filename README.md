@@ -116,7 +116,7 @@ bun src/cli/index.ts scan ~/projects/my-app
 bun src/cli/index.ts scan https://github.com/example/repo.git --allow-untrusted
 ```
 
-**Exit codes:** `0` = the scan ran (whatever it found); `2` = usage error (unknown command or flag, bad flag value, unknown scanner name); `3` = it could not run (bad target, clone failure, runtime error), or, only with `--strict-tools`, a tool timed out or crashed; `130` / `143` = interrupted by SIGINT / SIGTERM (running tools are stopped first). Aegis does not gate on findings. To fail a pipeline on severity, read `summary.json`, `report.json` or the SARIF yourself.
+**Exit codes:** `0` = the scan ran (whatever it found); `2` = usage error (unknown command or flag, bad flag value, unknown scanner name); `3` = it could not run (bad target, clone failure, runtime error), or, only with `--strict-tools`, a tool timed out or crashed; `130` / `143` = interrupted by SIGINT / SIGTERM (running tools, an in-flight `git clone` and `--version` probes are stopped first, and a temp clone is removed). Aegis does not gate on findings. To fail a pipeline on severity, read `summary.json`, `report.json` or the SARIF yourself.
 
 Full command reference: [`docs/CLI.md`](docs/CLI.md). Report schema: [`docs/SCHEMA.md`](docs/SCHEMA.md). Tool licences, network behaviour and install details: [`docs/TOOLS.md`](docs/TOOLS.md).
 
