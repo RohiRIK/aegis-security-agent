@@ -30,7 +30,7 @@ The core is identical: `aegis scan` runs Semgrep, Trivy, TruffleHog, built-in mu
 > **Note:** Use the native Bun installed at `~/.bun/bin/bun` (not the snap version, which cannot write to `~/.aegis`).
 
 ```bash
-# 1. Build the CLI (requires bun ~1.x)
+# 1. Build the CLI (requires Bun 1.4.5+; dist/ is generated, not committed)
 cd ~/projects/aegis-security-agent
 bun install
 bun run build

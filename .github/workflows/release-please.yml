@@ -18,36 +18,41 @@ jobs:
         uses: googleapis/release-please-action@v4
         id: release
         with:
-          release-type: node
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
 
+      # Use release_created (singular) compared to 'true'.
+      # v4's releases_created output is untrustworthy and can be true when only
+      # a release PR is opened or updated, which previously ran npm publish on
+      # ordinary main pushes (and failed this check).
       - name: Checkout
-        if: ${{ steps.release.outputs.releases_created }}
+        if: ${{ steps.release.outputs.release_created == 'true' }}
         uses: actions/checkout@v4
 
       - name: Setup Bun
-        if: ${{ steps.release.outputs.releases_created }}
+        if: ${{ steps.release.outputs.release_created == 'true' }}
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: 1.4.5
 
       - name: Install dependencies
-        if: ${{ steps.release.outputs.releases_created }}
+        if: ${{ steps.release.outputs.release_created == 'true' }}
         run: bun install --frozen-lockfile
 
       - name: Version sync
-        if: ${{ steps.release.outputs.releases_created }}
+        if: ${{ steps.release.outputs.release_created == 'true' }}
         run: bun run scripts/verify-version-sync.ts
 
       - name: Test
-        if: ${{ steps.release.outputs.releases_created }}
+        if: ${{ steps.release.outputs.release_created == 'true' }}
         run: bun test
 
       - name: Build
-        if: ${{ steps.release.outputs.releases_created }}
+        if: ${{ steps.release.outputs.release_created == 'true' }}
         run: bun run build
 
       - name: Publish
-        if: ${{ steps.release.outputs.releases_created }}
+        if: ${{ steps.release.outputs.release_created == 'true' }}
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
