@@ -13,6 +13,8 @@ export type SarifResult = {
   message: { text: string };
   locations?: SarifLocation[];
   fingerprints?: Record<string, string>;
+  /** What GitHub code scanning uses to match an alert between uploads. */
+  partialFingerprints?: Record<string, string>;
   properties?: Record<string, unknown>;
 };
 
@@ -22,6 +24,8 @@ export type SarifReportingDescriptor = {
   defaultConfiguration?: { level: SarifLevel };
   /** Remediation guidance — rendered by GitHub code scanning as rule help. */
   help?: { text: string };
+  /** `tags` carries CWE ids so code-scanning UIs can filter on them. */
+  properties?: { tags?: string[] };
 };
 
 export type SarifToolComponent = {

@@ -1,0 +1,343 @@
+import { basename } from "node:path";
+
+import { runCommandCapture } from "../lib/base.ts";
+import {
+  SCANNER_BUDGETS,
+  SEMGREP_CONFIGS,
+  getScannerVersionSafe,
+  runScannerWithTimeout,
+  wrapSemgrep,
+  wrapTrivy,
+  wrapTrufflehog,
+  type ScannerResult,
+} from "../lib/scanner.ts";
+import { resolveToolPath } from "../lib/provisioner/manager.ts";
+import { createPathExcluder, runBuiltinScan } from "./builtin-scan.ts";
+import { dedupeFindings, relativizeFinding } from "./dedupe.ts";
+import {
+  gitleaksArgv,
+  gitleaksToNormalized,
+  njsscanArgv,
+  njsscanToNormalized,
+} from "./external-scanners.ts";
+import type { NormalizedFinding } from "./findings.ts";
+import { BUILTIN_SCANNERS, rulesForScanner, type BuiltinScannerName } from "./patterns.ts";
+import {
+  defaultRulesConfig,
+  emptySelection,
+  enabledBuiltins,
+  entropyOverride,
+  isScannerEnabled,
+  loadRulesConfig,
+  severityOverride,
+  type RulesConfig,
+  type ScannerSelection,
+} from "./rules-config.ts";
+import { parseSemgrepFindings, semgrepToNormalized, trivyToNormalized, trufflehogToNormalized } from "./security.ts";
+import { tallySeverities } from "./severity.ts";
+import type { ScanReport, ScannerRun } from "../report/types.ts";
+
+/** External tools `aegis scan` drives, in report order. */
+export const EXTERNAL_TOOLS = ["semgrep", "trivy", "trufflehog", "gitleaks", "njsscan"] as const;
+export type ExternalTool = (typeof EXTERNAL_TOOLS)[number];
+
+/** Every name `--scanners` / `--scanner-disable` / `aegis-rules.json` accept. */
+export const ALL_SCAN_TOOLS: readonly string[] = [...EXTERNAL_TOOLS, ...BUILTIN_SCANNERS];
+
+/** How to get a missing tool, shown next to `skipped (not installed)`. */
+export const INSTALL_HINTS: Record<ExternalTool, string> = {
+  semgrep: "aegis tools install semgrep",
+  trivy: "aegis tools install trivy",
+  trufflehog: "aegis tools install trufflehog",
+  gitleaks: "optional: brew install gitleaks (not provisioned by aegis tools)",
+  njsscan: "optional: pipx install njsscan (not provisioned by aegis tools)",
+};
+
+/**
+ * Exit codes a tool uses when it ran correctly. Anything else is a crash,
+ * reported as `error` with the tool's own stderr — never hidden as "no findings".
+ */
+const OK_EXIT_CODES: Record<ExternalTool, number[]> = {
+  semgrep: [0, 1],
+  trivy: [0],
+  trufflehog: [0],
+  gitleaks: [0],
+  njsscan: [0, 1],
+};
+
+/** Detection: provisioned pin first, then `Bun.which` on PATH. */
+export type ToolLocator = (tool: ExternalTool) => string | null;
+
+export const defaultLocator: ToolLocator = (tool) => {
+  if (tool === "semgrep" || tool === "trivy" || tool === "trufflehog") {
+    return resolveToolPath(tool);
+  }
+  return Bun.which(tool) ?? null;
+};
+
+export type ScanDirectoryOptions = {
+  /** CLI scanner selection (`--scanners` / `--scanner-disable` / `--scanner-enable-all`). */
+  selection?: ScannerSelection;
+  /**
+   * Whether to honour an `aegis-rules.json` found inside the scan target. It is
+   * attacker-controlled for a cloned remote repo — a repo could otherwise
+   * silence the scanners that judge it — so callers opt in only for local
+   * targets the operator chose. Also gates the target's `.aegisignore`, which
+   * can hide files from the built-in scan the same way (`.gitignore` is always read).
+   */
+  trustTargetConfig?: boolean;
+  /** Per-tool timeout override in ms (`--timeout`); default is each tool's own budget. */
+  timeoutMs?: number;
+  /** Opt in to TruffleHog live verification (`--verify-secrets`). Off by default. */
+  verifySecrets?: boolean;
+  /** Test seam: how external tools are located. */
+  locate?: ToolLocator;
+};
+
+type ScannerOutcome = {
+  run: ScannerRun;
+  findings: NormalizedFinding[];
+  degraded: boolean;
+};
+
+/** Last non-empty stderr lines, trimmed, for the report. Tools' stderr never carries secret values. */
+export function summarizeStderr(stderr: string, max = 300): string {
+  const text = stderr
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+    .slice(-3)
+    .join(" | ");
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/**
+ * Classifies a finished tool process. `timeout` and spawn errors pass through;
+ * an unexpected exit code becomes `error` with the tool's stderr attached.
+ */
+export function classifyResult(tool: ExternalTool, result: ScannerResult): { status: string; error?: string } {
+  if (result.status === "timeout") {
+    const ms = result.durationMs;
+    return { status: "timeout", error: `timed out after ${ms < 1000 ? `${Math.round(ms)}ms` : `${Number((ms / 1000).toFixed(1))}s`}` };
+  }
+  if (result.status === "error") return { status: "error", error: summarizeStderr(result.stderr) || "failed to start" };
+  if (result.status === "cached") return { status: "cached" };
+  if (!OK_EXIT_CODES[tool].includes(result.exitCode)) {
+    const why = summarizeStderr(result.stderr);
+    return { status: "error", error: `exit ${result.exitCode}${why ? `: ${why}` : ""}` };
+  }
+  return { status: "ok" };
+}
+
+function skippedRun(name: string, detail: string, extra?: Partial<ScannerRun>): ScannerOutcome {
+  return {
+    run: { name, version: extra?.version ?? "—", status: "skipped", durationMs: 0, detail, ...extra },
+    findings: [],
+    degraded: false,
+  };
+}
+
+type ExternalSpec = {
+  tool: ExternalTool;
+  detail: string;
+  run: (dir: string, timeoutMs: number | undefined) => Promise<ScannerResult>;
+  parse: (stdout: string, dir: string) => NormalizedFinding[];
+};
+
+function externalSpecs(opts: { verifySecrets: boolean }): ExternalSpec[] {
+  return [
+    {
+      tool: "semgrep",
+      detail: `rule packs: ${SEMGREP_CONFIGS.join(", ")} (fetched from the registry at run time) — ERROR-severity results only`,
+      run: (dir, timeoutMs) => wrapSemgrep(dir, { timeoutMs }),
+      parse: (stdout, dir) => semgrepToNormalized(parseSemgrepFindings(stdout), dir, dir),
+    },
+    {
+      tool: "trivy",
+      detail: "dependency CVEs from lockfiles — severity HIGH,CRITICAL",
+      run: (dir, timeoutMs) =>
+        wrapTrivy(["fs", "--scanners", "vuln", "--severity", "HIGH,CRITICAL", "--format", "json", dir], { timeoutMs }),
+      parse: (stdout) => trivyToNormalized(stdout, ""),
+    },
+    {
+      tool: "trufflehog",
+      detail: opts.verifySecrets
+        ? "filesystem mode, --no-update; verification ON (--verify-secrets): candidate secrets are checked against their providers — verified hits CRITICAL, others HIGH"
+        : "filesystem mode, --no-update --no-verification (secrets are never sent to providers) — hits are HIGH",
+      run: (dir, timeoutMs) => wrapTrufflehog(dir, { timeoutMs, verification: opts.verifySecrets }),
+      parse: (stdout, dir) => trufflehogToNormalized(stdout, { verification: opts.verifySecrets, root: dir }),
+    },
+    {
+      // gitleaks output embeds the plaintext secret, so — like TruffleHog — it is
+      // run uncached and only its normalized (value-free) findings are kept.
+      tool: "gitleaks",
+      detail: "optional — directory mode, default gitleaks rule set; never cached (raw output embeds secrets)",
+      run: (dir, timeoutMs) => runScannerWithTimeout(gitleaksArgv(dir), timeoutMs ?? SCANNER_BUDGETS.trufflehog),
+      parse: (stdout, dir) => gitleaksToNormalized(stdout, dir),
+    },
+    {
+      tool: "njsscan",
+      detail: "optional — Node.js SAST, semantic rules for express/template injection sinks",
+      run: (dir, timeoutMs) => runScannerWithTimeout(njsscanArgv(dir), timeoutMs ?? SCANNER_BUDGETS.semgrep),
+      parse: (stdout, dir) => njsscanToNormalized(stdout, dir),
+    },
+  ];
+}
+
+async function runExternal(
+  spec: ExternalSpec,
+  dir: string,
+  options: { selection: ScannerSelection; config: RulesConfig; timeoutMs?: number; locate: ToolLocator },
+): Promise<ScannerOutcome> {
+  const { tool } = spec;
+  if (!isScannerEnabled(tool, options.selection, options.config)) {
+    return skippedRun(tool, "disabled by --scanners/--scanner-disable or aegis-rules.json");
+  }
+  if (!options.locate(tool)) {
+    return skippedRun(tool, `skipped (not installed) — ${spec.detail}`, {
+      version: "not installed",
+      installHint: INSTALL_HINTS[tool],
+    });
+  }
+
+  const result = await spec.run(dir, options.timeoutMs);
+  const { status, error } = classifyResult(tool, result);
+  const failed = status === "error" || status === "timeout";
+  const findings = failed ? [] : spec.parse(result.stdout, dir);
+  return {
+    run: {
+      name: tool,
+      version: await getScannerVersionSafe(tool),
+      status,
+      durationMs: result.durationMs,
+      detail: spec.detail,
+      ...(error ? { error } : {}),
+    },
+    findings,
+    degraded: failed,
+  };
+}
+
+/**
+ * Built-in regex scanners. One filesystem pass feeds every enabled family; each
+ * is reported separately with the match time attributable to its own rules.
+ */
+async function runBuiltins(
+  dir: string,
+  selection: ScannerSelection,
+  config: RulesConfig,
+  trustTargetConfig: boolean,
+): Promise<{ outcomes: ScannerOutcome[]; filesScanned: number }> {
+  const active = enabledBuiltins(selection, config);
+  const severityOverrides: Partial<Record<BuiltinScannerName, ReturnType<typeof severityOverride>>> = {};
+  const entropyOverrides: Partial<Record<BuiltinScannerName, number>> = {};
+  for (const name of active) {
+    const severity = severityOverride(name, config);
+    if (severity) severityOverrides[name] = severity;
+    const entropy = entropyOverride(name, config);
+    if (entropy != null) entropyOverrides[name] = entropy;
+  }
+
+  const outcome = active.length > 0
+    ? await runBuiltinScan(dir, {
+        scanners: active,
+        extraIgnorePatterns: config.exclude_paths,
+        severityOverrides,
+        entropyOverrides,
+        useTargetIgnoreFile: trustTargetConfig,
+      })
+    : { findings: [], filesScanned: 0, durationByScanner: {} as Record<string, number>, truncated: false };
+
+  const byScanner = new Map<BuiltinScannerName, NormalizedFinding[]>(active.map((s) => [s, []]));
+  for (const finding of outcome.findings) {
+    // The secret family's rules are all hard-coded credentials (CWE-798); the
+    // id lets them de-duplicate against TruffleHog / Gitleaks hits on the same line.
+    const tagged = finding.scanner === "gitleaks-replacement" && !finding.cwe ? { ...finding, cwe: ["CWE-798"] } : finding;
+    byScanner.get(finding.scanner as BuiltinScannerName)?.push(tagged);
+  }
+
+  const truncated = outcome.truncated ? " (finding cap reached — results truncated)" : "";
+  const outcomes = BUILTIN_SCANNERS.map((name): ScannerOutcome => {
+    const rules = rulesForScanner(name);
+    if (!active.includes(name)) {
+      return skippedRun(name, "disabled by --scanners/--scanner-disable or aegis-rules.json", {
+        version: "builtin",
+        ruleCount: rules.length,
+      });
+    }
+    return {
+      run: {
+        name,
+        version: "builtin",
+        status: "ok",
+        durationMs: (outcome.durationByScanner as Record<string, number>)[name] ?? 0,
+        ruleCount: rules.length,
+        detail: `${outcome.filesScanned} files, rules: ${rules.join(", ")}${truncated}`,
+      },
+      findings: byScanner.get(name) ?? [],
+      degraded: false,
+    };
+  });
+
+  return { outcomes, filesScanned: outcome.filesScanned };
+}
+
+async function getCommit(dir: string): Promise<string> {
+  try {
+    const result = await runCommandCapture(["git", "-C", dir, "rev-parse", "--short", "HEAD"]);
+    return result.exitCode === 0 && result.stdout.trim() ? result.stdout.trim() : "no-git";
+  } catch {
+    return "no-git";
+  }
+}
+
+/**
+ * Runs every selected tool against a local directory **in parallel**, each
+ * under its own timeout, then normalizes paths, applies `exclude_paths`,
+ * de-duplicates across tools and builds the report. A tool that is missing is
+ * `skipped` with an install hint; one that times out or crashes is shown as
+ * `timeout` / `error` and listed in `degraded` — never silently dropped.
+ */
+export async function scanDirectory(dir: string, options?: ScanDirectoryOptions): Promise<ScanReport> {
+  const startedAt = new Date();
+  const t0 = performance.now();
+  const selection = options?.selection ?? emptySelection();
+  const config = options?.trustTargetConfig ? await loadRulesConfig(dir) : defaultRulesConfig();
+  const locate = options?.locate ?? defaultLocator;
+  const specs = externalSpecs({ verifySecrets: options?.verifySecrets ?? false });
+
+  const [builtinResult, ...externals] = await Promise.all([
+    runBuiltins(dir, selection, config, options?.trustTargetConfig ?? false),
+    ...specs.map((spec) => runExternal(spec, dir, { selection, config, timeoutMs: options?.timeoutMs, locate })),
+  ]);
+
+  // `exclude_paths` is applied once, to every scanner. The built-in walker
+  // already skipped these files; the external scanners did not, and dropping
+  // their findings here is what makes the setting mean the same thing for all.
+  const isExcluded = createPathExcluder(dir, config.exclude_paths);
+  const outcomes: ScannerOutcome[] = [...externals, ...builtinResult.outcomes].map((o) => ({
+    ...o,
+    findings: o.findings
+      .filter((f) => !isExcluded(f.location?.file))
+      .map((f) => relativizeFinding(f, dir)),
+  }));
+
+  const raw = outcomes.flatMap((o) => o.findings);
+  const findings = dedupeFindings(raw);
+
+  return {
+    repo: basename(dir),
+    target: dir,
+    date: startedAt.toISOString().slice(0, 10),
+    startedAt: startedAt.toISOString(),
+    commit: await getCommit(dir),
+    counts: tallySeverities(findings),
+    findings,
+    rawFindingCount: raw.length,
+    degraded: outcomes.filter((o) => o.degraded).map((o) => o.run.name),
+    skipped: outcomes.filter((o) => o.run.status === "skipped" && o.run.installHint).map((o) => o.run.name),
+    scanners: outcomes.map((o) => o.run),
+    durationMs: performance.now() - t0,
+    filesScanned: builtinResult.filesScanned,
+  };
+}

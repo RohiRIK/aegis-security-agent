@@ -7,6 +7,7 @@ import { parseToolsFlags, runToolsCommand, runToolsInstall, runToolsRemove, runT
 let installSpy: ReturnType<typeof spyOn>;
 let removeSpy: ReturnType<typeof spyOn>;
 let listSpy: ReturnType<typeof spyOn>;
+let statusSpy: ReturnType<typeof spyOn>;
 
 beforeEach(() => {
   installSpy = spyOn(manager, "installTool").mockImplementation(
@@ -14,6 +15,10 @@ beforeEach(() => {
       success: true,
       toolPath: `/mock/bin/${_scanner}`,
     }),
+  );
+
+  statusSpy = spyOn(manager, "getToolStatus").mockImplementation(
+    async (name: string): Promise<ToolInfo> => ({ name: name as never, state: "installed", version: "1", path: `/mock/bin/${name}`, source: "provisioned" }),
   );
 
   removeSpy = spyOn(manager, "removeTool").mockImplementation(async (_scanner: string): Promise<void> => {});
@@ -31,6 +36,7 @@ afterEach(() => {
   installSpy.mockRestore();
   removeSpy.mockRestore();
   listSpy.mockRestore();
+  statusSpy.mockRestore();
 });
 
 function captureOutput(fn: () => Promise<number>): Promise<{ code: number; output: string }> {
@@ -96,19 +102,26 @@ describe("runToolsInstall", () => {
     expect(code).toBe(0);
   });
 
-  test("with --all calls installTool for all scanners", async () => {
+  test("with --all calls installTool for all four tools, zizmor included", async () => {
     const { code } = await captureOutput(() =>
       runToolsInstall({ tool: undefined, all: true, ci: false }),
     );
-    expect(installSpy).toHaveBeenCalledTimes(3);
+    expect(installSpy).toHaveBeenCalledTimes(4);
+    expect(installSpy.mock.calls.map((c: unknown[]) => c[0])).toEqual(["trivy", "trufflehog", "semgrep", "zizmor"]);
     expect(code).toBe(0);
   });
 
-  test("with no tool and no --all shows error and returns 1", async () => {
-    const stderrSpy = spyOn(process.stderr, "write").mockImplementation(() => true);
-    const code = await runToolsInstall({ tool: undefined, all: false, ci: false });
-    stderrSpy.mockRestore();
-    expect(code).toBe(1);
+  test("with no tool and no --all installs every tool (bare `aegis tools install`)", async () => {
+    const { code } = await captureOutput(() => runToolsCommand("install", []));
+    expect(code).toBe(0);
+    expect(installSpy.mock.calls.map((c: unknown[]) => c[0])).toEqual(["trivy", "trufflehog", "semgrep", "zizmor"]);
+  });
+
+  test("warns (without failing) when a tool is not at its pin, outside --ci", async () => {
+    statusSpy.mockImplementation(async (name: string) => ({ name, state: "outdated", version: "0.1", path: "/x", source: "system" }));
+    const { code, output } = await captureOutput(() => runToolsInstall({ tool: "semgrep", all: false, ci: false }));
+    expect(code).toBe(0);
+    expect(output).toContain("not the pinned version");
   });
 
   test("returns 1 when installTool fails", async () => {
@@ -160,6 +173,30 @@ describe("runToolsStatus", () => {
     );
     expect(output).toContain("0.50.0");
   });
+
+  test("columns line up once colour codes are ignored", async () => {
+    const { output } = await captureOutput(() =>
+      runToolsStatus({ tool: undefined, all: false, ci: false }),
+    );
+    const plain = output.replace(/\x1b\[[0-9;]*m/g, "");
+    const lines = plain.split("\n");
+    const header = lines.find((l) => l.includes("Tool") && l.includes("State"))!;
+    const stateCol = header.indexOf("State");
+    const versionCol = header.indexOf("Version");
+    const pathCol = header.indexOf("Path");
+    for (const name of ["trivy", "trufflehog", "semgrep"]) {
+      const row = lines.find((l) => l.trimStart().startsWith(name))!;
+      expect(row.slice(stateCol, versionCol).trim()).not.toBe("");
+      expect(row.slice(versionCol, pathCol).trim().length).toBeLessThanOrEqual(7);
+      expect(row[stateCol - 1]).toBe(" ");
+      expect(row[versionCol - 1]).toBe(" ");
+      expect(row[pathCol - 1]).toBe(" ");
+    }
+    const trivy = lines.find((l) => l.trimStart().startsWith("trivy"))!;
+    expect(trivy.slice(stateCol, versionCol).trim()).toBe("installed");
+    expect(trivy.slice(versionCol, pathCol).trim()).toBe("0.50.0");
+    expect(trivy.slice(pathCol)).toContain("/mock/bin/trivy");
+  });
 });
 
 describe("runToolsRemove", () => {
@@ -172,11 +209,11 @@ describe("runToolsRemove", () => {
     expect(code).toBe(0);
   });
 
-  test("without --tool flag shows error and returns 1", async () => {
+  test("without --tool flag shows error and returns 2 (usage)", async () => {
     const stderrSpy = spyOn(process.stderr, "write").mockImplementation(() => true);
     const code = await runToolsRemove({ tool: undefined, all: false, ci: false });
     stderrSpy.mockRestore();
-    expect(code).toBe(1);
+    expect(code).toBe(2);
   });
 });
 
@@ -193,17 +230,30 @@ describe("runToolsCommand", () => {
     expect(code).toBe(0);
   });
 
-  test("dispatches 'remove' subcommand with no --tool returns 1", async () => {
+  test("dispatches 'remove' subcommand with no tool returns 2 (usage)", async () => {
     const stderrSpy = spyOn(process.stderr, "write").mockImplementation(() => true);
     const code = await runToolsCommand("remove", []);
     stderrSpy.mockRestore();
-    expect(code).toBe(1);
+    expect(code).toBe(2);
   });
 
-  test("unknown subcommand shows usage and returns 1", async () => {
+  test("unknown subcommand, tool or flag shows usage and returns 2", async () => {
     const stderrSpy = spyOn(process.stderr, "write").mockImplementation(() => true);
-    const code = await runToolsCommand("unknown-cmd", []);
+    expect(await runToolsCommand("unknown-cmd", [])).toBe(2);
+    expect(await runToolsCommand("install", ["gitleaks"])).toBe(2);
+    expect(await runToolsCommand("install", ["--bogus"])).toBe(2);
     stderrSpy.mockRestore();
-    expect(code).toBe(1);
+    expect(installSpy).not.toHaveBeenCalled();
+  });
+
+  test("accepts a bare tool name and --tool <name>", () => {
+    expect(parseToolsFlags(["zizmor"]).tool).toBe("zizmor");
+    expect(parseToolsFlags(["--tool", "trivy"]).tool).toBe("trivy");
+  });
+
+  test("--help prints usage and returns 0", async () => {
+    const { code, output } = await captureOutput(() => runToolsCommand("install", ["--help"]));
+    expect(code).toBe(0);
+    expect(output).toContain("no tool = all tools");
   });
 });

@@ -1,4 +1,4 @@
-import type { AegisEvent, AegisEventSeverity, NormalizedFinding } from "../events/types.ts";
+import type { NormalizedFinding, Severity } from "../core/findings.ts";
 import type {
   SarifLog,
   SarifResult,
@@ -11,7 +11,7 @@ import type {
 const SARIF_SCHEMA =
   "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json";
 
-function aegisSeverityToSarifLevel(severity: AegisEventSeverity): SarifLevel {
+function aegisSeverityToSarifLevel(severity: Severity): SarifLevel {
   switch (severity) {
     case "critical":
     case "high":
@@ -49,57 +49,40 @@ function findingToResult(finding: NormalizedFinding): SarifResult {
   }
 
   if (finding.fingerprint) {
-    result.fingerprints = { "aegis/v1": finding.fingerprint };
+    result.fingerprints = { "aegis/v2": finding.fingerprint };
+    // GitHub code scanning tracks an alert across uploads by partialFingerprints;
+    // without them it falls back to its own line hash, which breaks when lines move.
+    result.partialFingerprints = { "aegis/v2": finding.fingerprint };
   }
 
-  if (finding.package) {
-    result.properties = { package: finding.package };
-  }
+  const properties: Record<string, unknown> = {};
+  if (finding.package) properties.package = finding.package;
+  if (finding.cwe && finding.cwe.length > 0) properties.cwe = finding.cwe;
+  if (finding.owasp && finding.owasp.length > 0) properties.owasp = finding.owasp;
+  properties.tools = finding.tools && finding.tools.length > 0 ? finding.tools : [finding.scanner];
+  result.properties = properties;
 
   return result;
-}
-
-function extractFindings(event: AegisEvent): NormalizedFinding[] {
-  if (event.kind !== "scanner.finding") return [];
-  const evidence = event.evidence as Record<string, unknown> | undefined;
-  if (!evidence) return [];
-  const findings = evidence.findings;
-  if (!Array.isArray(findings) || findings.length === 0) return [];
-  return findings as NormalizedFinding[];
 }
 
 function buildRules(findings: NormalizedFinding[]): SarifReportingDescriptor[] {
   const seen = new Map<string, SarifReportingDescriptor>();
   for (const f of findings) {
     if (!seen.has(f.ruleId)) {
+      const tags = [...(f.cwe ?? [])];
       seen.set(f.ruleId, {
         id: f.ruleId,
         shortDescription: { text: f.message },
         defaultConfiguration: { level: aegisSeverityToSarifLevel(f.severity) },
         ...(f.fix ? { help: { text: f.fix } } : {}),
+        ...(tags.length > 0 ? { properties: { tags } } : {}),
       });
     }
   }
   return [...seen.values()];
 }
 
-function buildInvocations(events: AegisEvent[]): SarifInvocation[] | undefined {
-  const start = events.find((e) => e.kind === "session.start");
-  const end = events.find((e) => e.kind === "session.end");
-  if (!start && !end) return undefined;
-  return [
-    {
-      executionSuccessful: true,
-      ...(start ? { startTimeUtc: start.ts } : {}),
-      ...(end ? { endTimeUtc: end.ts } : {}),
-    },
-  ];
-}
-
-/**
- * Builds a SARIF log directly from normalized findings (headless scan path).
- * `eventsToSarif` delegates here after flattening events → findings.
- */
+/** Builds a SARIF 2.1.0 log from (de-duplicated) findings. */
 export function findingsToSarif(
   findings: NormalizedFinding[],
   packageVersion: string,
@@ -126,13 +109,4 @@ export function findingsToSarif(
       },
     ],
   };
-}
-
-export function eventsToSarif(events: AegisEvent[], packageVersion: string): SarifLog {
-  const allFindings: NormalizedFinding[] = [];
-  for (const event of events) {
-    allFindings.push(...extractFindings(event));
-  }
-
-  return findingsToSarif(allFindings, packageVersion, buildInvocations(events));
 }

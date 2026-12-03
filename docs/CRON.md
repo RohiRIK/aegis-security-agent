@@ -12,9 +12,9 @@ $AEGIS_BIN scan --target "<path-or-url>"
 
 and, if the targets file has a `,scanners` suffix, appends `--scanners "<list>"`.
 
-It does **not** pass `--no-catalog` or `--json`. A successful scan therefore writes the normal catalog under `$AEGIS_HOME/<repo>/<YYYY-MM-DD>/<HHMMSS>/` (`report.html`, `report.sarif`, `summary.json`). The date and `HHMMSS` segments are **UTC**, the same as an interactive `aegis scan`.
+It does **not** pass `--no-catalog` or `--json`. A successful scan therefore writes the normal catalog under `$AEGIS_HOME/<repo>/<YYYY-MM-DD>/<HHMMSS>/` (`report.json`, `report.html`, `report.sarif`, `summary.json`). The date and `HHMMSS` segments are **UTC**, the same as an interactive `aegis scan`.
 
-`--scanners` only affects Aegis's built-in regex families. Semgrep, Trivy and TruffleHog still run; Gitleaks and njsscan still run if they are on `PATH`. See the [README](../README.md#rules-configuration-aegis-rulesjson).
+`--scanners` is an allowlist over every tool and built-in family: `semgrep`, `trivy`, `trufflehog`, `gitleaks`, `njsscan`, `custom-patterns`, `gitleaks-replacement`, `path-traversal`, `hardcoded-ip`, `weak-crypto`. An unknown name makes that scan exit 2 (usage error). Without a suffix, every installed tool and every enabled built-in family runs. See the [README](../README.md#rules-configuration-aegis-rulesjson).
 
 The wrapper also:
 
@@ -32,10 +32,10 @@ chmod +x ~/.aegis/aegis-scan.sh
 
 cp deploy/cron/targets.conf.sample ~/.aegis/targets.conf
 # Edit ~/.aegis/targets.conf
-# Format: <path|url>[,scanners]
+# Format: <path>[,scanner,scanner...]
 # Example:
 #   ~/projects/my-app
-#   https://github.com/example/repo.git,semgrep,trivy
+#   ~/projects/api,semgrep,trivy,trufflehog
 
 crontab -e
 # Example: nightly at 02:30 local time for cron, catalog folders still UTC
@@ -53,7 +53,7 @@ Build the CLI (or point `AEGIS_BIN` at `bun src/cli/index.ts`) before the first 
 - `AEGIS_HOME`: catalog and cron log/lock root (default `$HOME/.aegis`)
 - `AEGIS_BIN`: command used to invoke Aegis. Default in the script is `bun $HOME/projects/aegis-security-agent/dist/cli/index.js`. Override for a different clone path, `bun /path/to/src/cli/index.ts`, or a global `aegis` after 1.0.0 (`AEGIS_BIN=aegis`).
 - `AEGIS_NOTIFY_CMD`: optional command run after the batch, with two arguments:
-  1. Highest exit code across the scan jobs (`0` = every scan ran, `3` = at least one could not run, `2` = wrapper usage error). Findings never change the scan exit code.
+  1. Highest exit code across the scans in the batch: `0` = every scan ran; `2` = at least one scan rejected its arguments (for example an unknown scanner name in a targets line); `3` = at least one scan could not run. Findings never change the scan exit code. The wrapper's own argument errors (unknown option, missing config file, no targets) exit before the notify command runs, so they never reach it.
   2. Number of targets in this batch
 
 Example: notify only when a scan could not run, and inspect findings yourself by reading the latest `summary.json` under `$AEGIS_HOME/<repo>/<date>/<run>/`:
@@ -69,7 +69,7 @@ fi
 
 `chmod +x` the script and set `AEGIS_NOTIFY_CMD=$HOME/.aegis/notify-aegis.sh` in the crontab environment.
 
-Git URL targets still need the same trust model as the CLI: `aegis scan` refuses a remote URL without `--allow-untrusted`. The wrapper does not add that flag, so a git URL in the targets file will fail until you change the wrapper or scan those remotes some other way. That gap is documented, not changed in this docs slice.
+Git URL targets still need the same trust model as the CLI: `aegis scan` refuses a remote URL without `--allow-untrusted`. The wrapper does not add that flag, so a git URL in the targets file fails with exit 3 until you change the wrapper or scan those remotes some other way. The wrapper is unchanged.
 
 ## Log rotation
 
@@ -104,9 +104,9 @@ The default `AEGIS_BIN` is `bun $HOME/projects/aegis-security-agent/dist/cli/ind
 
 `~/.aegis` must be writable by the cron user. The catalog uses `0700` / `0600`.
 
-### Scanner not found / `DEGRADED`
+### Scanner skipped / `DEGRADED`
 
-Install Semgrep, Trivy and TruffleHog (`aegis tools install --all`, or the [README](../README.md#quick-start-from-source-today) install commands) and make sure the cron environment has the same `PATH` as your interactive shell (`~/.local/bin`, `~/.aegis/bin/...`, Homebrew).
+A tool that is not installed shows as `skipped (not installed)`; one that timed out or crashed shows as `DEGRADED` with its error in `report.json` and the HTML. Install the tools with `aegis tools install` (or the [README](../README.md#quick-start-from-source-today) commands) and make sure the cron environment has the same `PATH` as your interactive shell (`~/.local/bin` for Semgrep and zizmor; Trivy and TruffleHog are found under `~/.aegis/bin` without `PATH`).
 
 ### No output in the log
 
@@ -120,6 +120,6 @@ Confirm the cron daemon is running and the crontab entry was saved. On many Linu
 
 ## Customization
 
-Place an `aegis-rules.json` in a **local** target root to disable built-in families or set `exclude_paths` (see [README](../README.md#rules-configuration-aegis-rulesjson)). A file in a cloned remote is ignored.
+Place an `aegis-rules.json` in a **local** target root to disable tools or built-in families or set `exclude_paths` (see [README](../README.md#rules-configuration-aegis-rulesjson)). A file in a cloned remote is ignored.
 
 `--no-catalog` and `--json` are CLI flags you can add if you edit the wrapper yourself; they are not the default.

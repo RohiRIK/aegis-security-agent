@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { chmod } from "node:fs/promises";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { chmod, readdir, stat } from "node:fs/promises";
 
 import { ensureDir } from "../lib/base.ts";
 
@@ -29,10 +29,12 @@ export type CatalogArtifacts = {
   html: string;
   sarif: unknown;
   summary: unknown;
+  /** Canonical `aegis/v2` document; `aegis report <run>` re-renders from it. */
+  json?: unknown;
 };
 
 /**
- * Writes report.html / report.sarif / summary.json into
+ * Writes report.json (when given) / report.html / report.sarif / summary.json into
  * `<root>/<repo>/<date>/<runId>/` and returns the directory path.
  */
 export async function writeReportCatalog(
@@ -53,6 +55,7 @@ export async function writeReportCatalog(
   }
 
   const files: [string, string][] = [
+    ...(artifacts.json !== undefined ? ([["report.json", JSON.stringify(artifacts.json, null, 2)]] as [string, string][]) : []),
     ["report.html", artifacts.html],
     ["report.sarif", JSON.stringify(artifacts.sarif, null, 2)],
     ["summary.json", JSON.stringify(artifacts.summary, null, 2)],
@@ -64,4 +67,76 @@ export async function writeReportCatalog(
   }
 
   return dir;
+}
+
+async function isDir(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function sortedSubdirs(path: string): Promise<string[]> {
+  try {
+    const entries = await readdir(path, { withFileTypes: true });
+    return entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  } catch {
+    return [];
+  }
+}
+
+/** Newest `<date>/<runId>` under one repo directory, or null. */
+async function latestRunInRepo(repoDir: string): Promise<{ dir: string; key: string } | null> {
+  const dates = await sortedSubdirs(repoDir);
+  for (let i = dates.length - 1; i >= 0; i--) {
+    const runs = await sortedSubdirs(join(repoDir, dates[i]!));
+    if (runs.length > 0) {
+      const runId = runs[runs.length - 1]!;
+      return { dir: join(repoDir, dates[i]!, runId), key: `${dates[i]}/${runId}` };
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves the `<run>` argument of `aegis report` to a catalog run directory.
+ * Accepts, in order:
+ * - a path to a run directory or to a `report.json` file;
+ * - `latest`: the newest run across all repos;
+ * - `<repo>`: that repo's newest run;
+ * - `<repo>/<date>`: the newest run on that UTC date;
+ * - `<repo>/<date>/<runId>`.
+ * Returns the run directory, or null when nothing matches.
+ */
+export async function resolveCatalogRun(spec: string, opts?: { root?: string; cwd?: string }): Promise<string | null> {
+  const root = opts?.root ?? aegisHome();
+  const asPath = isAbsolute(spec) ? spec : resolve(opts?.cwd ?? process.cwd(), spec);
+  if (spec.endsWith(".json") && (await Bun.file(asPath).exists())) return dirname(asPath);
+  if ((spec.includes("/") || spec.startsWith(".")) && (await isDir(asPath)) && (await Bun.file(join(asPath, "report.json")).exists())) {
+    return asPath;
+  }
+
+  if (spec === "latest") {
+    let best: { dir: string; key: string } | null = null;
+    for (const repo of await sortedSubdirs(root)) {
+      if (repo === "bin") continue;
+      const run = await latestRunInRepo(join(root, repo));
+      if (run && (!best || run.key > best.key)) best = run;
+    }
+    return best?.dir ?? null;
+  }
+
+  const parts = spec.split("/").filter(Boolean);
+  if (parts.length === 0 || parts.some((p) => p === ".." || p === ".")) return null;
+  const [repo, date, runId] = [sanitizeRepoName(parts[0]!), parts[1], parts[2]];
+  const repoDir = join(root, repo);
+  if (!(await isDir(repoDir))) return null;
+  if (!date) return (await latestRunInRepo(repoDir))?.dir ?? null;
+  if (!runId) {
+    const runs = await sortedSubdirs(join(repoDir, date));
+    return runs.length > 0 ? join(repoDir, date, runs[runs.length - 1]!) : null;
+  }
+  const dir = join(repoDir, date, runId);
+  return (await isDir(dir)) ? dir : null;
 }

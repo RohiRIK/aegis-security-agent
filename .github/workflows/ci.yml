@@ -5,6 +5,8 @@ on:
     branches:
       - main
   pull_request:
+    # labeled/unlabeled re-run docs-sync when the docs-skip label changes.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read

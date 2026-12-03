@@ -13,6 +13,7 @@ import {
   wrapSemgrep,
   wrapTrivy,
   wrapTrufflehog,
+  trufflehogArgv,
   type ScannerResult,
 } from "./scanner.ts";
 
@@ -106,6 +107,59 @@ describe("runScannerWithTimeout", () => {
     }
   });
 
+  test("a timeout kills grandchildren too (the whole process group)", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "scanner-group-"));
+    const pidFile = join(tempDir, "grandchild.pid");
+    try {
+      // The shell forks a background `sleep` (the "worker") and waits for it,
+      // like Semgrep and its job processes.
+      const result = await runScannerWithTimeout(
+        ["bash", "-c", `sleep 30 & echo $! > ${JSON.stringify(pidFile)}; wait`],
+        300,
+      );
+      expect(result.status).toBe("timeout");
+      const pid = Number((await readFile(pidFile, "utf8")).trim());
+      expect(Number.isFinite(pid)).toBe(true);
+
+      const deadline = Date.now() + 2_000;
+      let alive = true;
+      while (Date.now() < deadline) {
+        alive = await processExists(pid);
+        if (!alive) break;
+        await Bun.sleep(25);
+      }
+      expect(alive).toBe(false);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("escalates to SIGKILL when the tool ignores SIGTERM", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "scanner-kill9-"));
+    const pidFile = join(tempDir, "stubborn.pid");
+    try {
+      const startedAt = performance.now();
+      const result = await runScannerWithTimeout(
+        ["bash", "-c", `trap '' TERM; echo $$ > ${JSON.stringify(pidFile)}; while true; do sleep 0.1; done`],
+        300,
+        { killGraceMs: 200 },
+      );
+      expect(result.status).toBe("timeout");
+      expect(performance.now() - startedAt).toBeLessThan(3_000);
+      const pid = Number((await readFile(pidFile, "utf8")).trim());
+      const deadline = Date.now() + 2_000;
+      let alive = true;
+      while (Date.now() < deadline) {
+        alive = await processExists(pid);
+        if (!alive) break;
+        await Bun.sleep(25);
+      }
+      expect(alive).toBe(false);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   test("timeout result includes degraded marker", async () => {
     const result = await runScannerWithTimeout(["bash", "-c", "sleep 10"], 200);
 
@@ -133,7 +187,7 @@ describe("scanner wrappers", () => {
       await wrapSemgrep(targetPath);
 
       expect(runnerSpy).toHaveBeenCalledWith(
-        [await resolveScanner("semgrep"), "scan", "--config=p/security-audit", "--config=p/secrets", "--json", targetPath],
+        [await resolveScanner("semgrep"), "scan", "--config=p/security-audit", "--config=p/secrets", "--json", "--metrics=off", targetPath],
         SCANNER_BUDGETS.semgrep,
       );
     } finally {
@@ -181,12 +235,39 @@ describe("scanner wrappers", () => {
       expect(first.stdout).toBe(secretStdout);
       expect(second.stdout).toBe(secretStdout);
       expect(runnerSpy).toHaveBeenCalledWith(
-        [await resolveScanner("trufflehog"), "filesystem", "--json", targetPath],
+        [await resolveScanner("trufflehog"), "filesystem", "--json", "--no-update", "--no-verification", targetPath],
         SCANNER_BUDGETS.trufflehog,
       );
     } finally {
       runnerSpy.mockRestore();
       versionSpy.mockRestore();
+    }
+  });
+});
+
+describe("trufflehogArgv", () => {
+  test("always passes --no-update and, by default, --no-verification", () => {
+    expect(trufflehogArgv("th", "/repo")).toEqual(["th", "filesystem", "--json", "--no-update", "--no-verification", "/repo"]);
+  });
+
+  test("only an explicit opt-in drops --no-verification; --no-update stays", () => {
+    const argv = trufflehogArgv("th", "/repo", true);
+    expect(argv).not.toContain("--no-verification");
+    expect(argv).toContain("--no-update");
+  });
+
+  test("wrapTrufflehog forwards the opt-in and a custom timeout", async () => {
+    const runnerSpy = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue(okResult);
+    const ensureSpy = spyOn(manager, "ensureLatest").mockResolvedValue(undefined);
+    try {
+      await wrapTrufflehog("/repo", { verification: true, timeoutMs: 5_000 });
+      const [argv, budget] = runnerSpy.mock.calls[0] as [string[], number];
+      expect(argv).not.toContain("--no-verification");
+      expect(argv).toContain("--no-update");
+      expect(budget).toBe(5_000);
+    } finally {
+      runnerSpy.mockRestore();
+      ensureSpy.mockRestore();
     }
   });
 });

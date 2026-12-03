@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import * as downloaderModule from "./downloader.ts";
 import * as platformModule from "./platform.ts";
 import { getExpectedVersion, loadManifest, resolveToolEntry } from "./registry.ts";
+import * as pythonToolModule from "./python-tool.ts";
 import * as semgrepModule from "./semgrep.ts";
 import { getToolsDir, type ProvisionResult, type ScannerName, type ToolInfo } from "./types.ts";
 
@@ -82,17 +83,19 @@ export async function getToolStatus(scanner: ScannerName): Promise<ToolInfo> {
   const manifest = loadManifest();
   const expectedVersion = getExpectedVersion(manifest, scanner);
 
-  if (scanner === "semgrep") {
-    const semgrep = await semgrepModule.isSemgrepAvailable();
-    if (!semgrep.available) {
+  if (manifest.scanners[scanner]?.kind === "python-tool") {
+    const tool = scanner === "semgrep"
+      ? await semgrepModule.isSemgrepAvailable()
+      : await pythonToolModule.isPythonToolAvailable(scanner);
+    if (!tool.available) {
       return { name: scanner, state: "not_installed", version: "", path: "", source: "none" };
     }
 
     return {
       name: scanner,
-      state: semgrep.version === expectedVersion ? "installed" : "outdated",
-      version: semgrep.version,
-      path: semgrep.path,
+      state: tool.version === expectedVersion ? "installed" : "outdated",
+      version: tool.version,
+      path: tool.path,
       source: "system",
     };
   }
@@ -131,53 +134,36 @@ export async function getToolStatus(scanner: ScannerName): Promise<ToolInfo> {
   return { name: scanner, state: "not_installed", version: "", path: "", source: "none" };
 }
 
-async function isBrewAvailable(): Promise<boolean> {
-  try {
-    const result = await runCommandCapture(["brew", "--version"]);
-    return result.exitCode === 0;
-  } catch {
-    return false;
-  }
-}
-
-async function brewProvision(scanner: ScannerName): Promise<ProvisionResult> {
-  const formulaMap: Record<ScannerName, string> = {
-    trivy: "trivy",
-    trufflehog: "trufflehog",
-    semgrep: "semgrep",
-  };
-
-  const formula = formulaMap[scanner];
-  const listResult = await runCommandCapture(["brew", "list", formula]);
-  const subcommand = listResult.exitCode === 0 ? "upgrade" : "install";
-
-  const result = await runCommandCapture(["brew", subcommand, formula]);
-  if (result.exitCode !== 0 && subcommand === "upgrade" && result.stderr.includes("already installed")) {
-    const whichResult = await runCommandCapture(["brew", "--prefix"]);
-    const brewPath = Bun.which(scanner);
-    return { success: true, toolPath: brewPath ?? scanner };
-  }
-
-  if (result.exitCode !== 0) {
-    return { success: false, toolPath: "", error: result.stderr || `brew ${subcommand} ${formula} failed` };
-  }
-
-  const toolPath = Bun.which(scanner);
-  return { success: true, toolPath: toolPath ?? scanner };
-}
-
-export async function installTool(scanner: ScannerName, _options?: { ci?: boolean }): Promise<ProvisionResult> {
+/**
+ * Installs a tool **at its manifest pin**:
+ * - binary tools (Trivy, TruffleHog): the sha256-pinned release archive, on
+ *   every platform. Homebrew is never used, even when `brew` is on PATH,
+ *   because brew installs its own latest and would defeat the pin.
+ * - python tools (Semgrep, zizmor): `pipx install <tool>==<pin>`, then
+ *   `uv tool install <tool>==<pin>`.
+ *
+ * With `ci: true` the install also fails unless the tool that now resolves
+ * reports exactly the pinned version (for example, an older Semgrep earlier on
+ * PATH would shadow the pinned one).
+ */
+export async function installTool(scanner: ScannerName, options?: { ci?: boolean }): Promise<ProvisionResult> {
   const manifest = loadManifest();
   const expectedVersion = getExpectedVersion(manifest, scanner);
 
-  if (await isBrewAvailable()) {
-    const brewResult = await brewProvision(scanner);
-    if (brewResult.success) {
-      return brewResult;
-    }
+  const result = await installToolBinary(scanner, manifest, expectedVersion);
+  if (!result.success || !options?.ci) {
+    return result;
   }
 
-  return installToolBinary(scanner, manifest, expectedVersion);
+  const status = await getToolStatus(scanner);
+  if (status.state !== "installed") {
+    return {
+      success: false,
+      toolPath: status.path || result.toolPath,
+      error: `--ci: ${scanner} resolves to ${status.version || "an unknown version"} at ${status.path || "?"}, not the pinned ${expectedVersion}`,
+    };
+  }
+  return result;
 }
 
 async function installToolBinary(
@@ -187,6 +173,9 @@ async function installToolBinary(
 ): Promise<ProvisionResult> {
   if (scanner === "semgrep") {
     return semgrepModule.provisionSemgrep(expectedVersion);
+  }
+  if (manifest.scanners[scanner]?.kind === "python-tool") {
+    return pythonToolModule.provisionPythonTool(scanner, expectedVersion);
   }
 
   const platform = platformModule.detectPlatform();
@@ -200,7 +189,10 @@ async function installToolBinary(
   const result = await downloaderModule.atomicDownload(downloadUrl, destinationDir, resolvedEntry.binaryName, resolvedEntry.sha256);
 
   if (!result.success) {
-    return result;
+    return {
+      ...result,
+      error: `${result.error ?? "download failed"} (pinned ${scanner} ${expectedVersion}; to install an unpinned build yourself: brew install ${scanner})`,
+    };
   }
 
   const verification = await runCommandCapture([result.toolPath, "--version"]);

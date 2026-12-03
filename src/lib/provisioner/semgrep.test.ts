@@ -128,7 +128,7 @@ describe("semgrep provisioner", () => {
       const result = await provisionSemgrep("3.1.4");
 
       expect(result.success).toBe(false);
-      expect(result.error).toContain("Could not install semgrep. Please install manually: pip install semgrep or pipx install semgrep");
+      expect(result.error).toContain("Could not install semgrep==3.1.4 with pipx or uv");
       expect(result.error).toContain("pipx install failed");
       expect(result.error).toContain("uv tool install failed");
     } finally {

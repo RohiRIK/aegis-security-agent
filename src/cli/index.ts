@@ -7,42 +7,49 @@ const HELP_TEXT = [
   `    ${c.cyan("aegis")} ${c.dim("<command> [flags]")}`,
   "",
   `  ${c.bold("Commands")}`,
-  `    ${c.cyan("scan")}     ${c.dim("Scan a directory or git URL → HTML/SARIF reports (findings only, never blocks)")}`,
-  `    ${c.cyan("tools")}    ${c.dim("Install, check, or remove scanner binaries")}`,
-  `    ${c.cyan("report")}   ${c.dim("Generate a SARIF report from an audit log")}`,
-  `    ${c.cyan("status")}   ${c.dim("Show scanner tool status")}`,
+  `    ${c.cyan("scan")}     ${c.dim("Run the scanners on a directory or git URL and catalog the report (never blocks)")}`,
+  `    ${c.cyan("report")}   ${c.dim("Render a catalogued scan as html, md, sarif or json")}`,
+  `    ${c.cyan("tools")}    ${c.dim("Install (at pinned versions), check, or remove scanner tools")}`,
   `    ${c.cyan("help")}     ${c.dim("Show this help")}`,
+  "",
+  `  ${c.dim("Run aegis <command> --help for that command's flags.")}`,
 ].join("\n");
 
 const SCAN_HELP_TEXT = [
   `  ${c.bold("Usage")}`,
-  `    ${c.cyan("aegis scan")} ${c.dim("[options]")}`,
+  `    ${c.cyan("aegis scan")} ${c.dim("[path|git-url] [options]")}`,
   "",
-  `  ${c.bold("Options")}`,
+  `  ${c.bold("Target")}`,
   `    ${c.cyan("--target, -t <path|git-url>")}  ${c.dim("Target to scan (default: current directory)")}`,
   `    ${c.cyan("--branch <name>")}              ${c.dim("Git branch to check out (git URLs only)")}`,
   `    ${c.cyan("--subpath <dir>")}              ${c.dim("Limit scan to a subdirectory within the target")}`,
   `    ${c.cyan("--allow-untrusted")}            ${c.dim("Allow scanning untrusted git URLs (shallow clone to tmp)")}`,
   `    ${c.cyan("--max-repo-size-mb <N>")}       ${c.dim("Max size for cloned repos in MB (default: 2048)")}`,
-  `    ${c.cyan("--out, -o <file>")}             ${c.dim("Write the HTML report to this file")}`,
-  `    ${c.cyan("--no-catalog")}                 ${c.dim("Skip saving report to the ~/.aegis catalog")}`,
-  `    ${c.cyan("--json")}                       ${c.dim("Print the findings summary as JSON")}`,
+  "",
+  `  ${c.bold("Scanners")}`,
+  `    ${c.cyan("--scanners <a,b>")}             ${c.dim("Run only these tools/built-in families")}`,
+  `    ${c.cyan("--scanner-disable <a,b>")}      ${c.dim("Do not run these tools/built-in families")}`,
+  `    ${c.cyan("--scanner-enable-all")}         ${c.dim("Override enabled:false in aegis-rules.json")}`,
+  `    ${c.cyan("--timeout <seconds>")}          ${c.dim("Per-tool timeout (default: semgrep 120, trivy 60, trufflehog 90; max 86400)")}`,
+  `    ${c.cyan("--ignore-target-config")}       ${c.dim("Ignore the target's aegis-rules.json and .aegisignore (always ignored for git URLs)")}`,
+  `    ${c.cyan("--verify-secrets")}             ${c.dim("Opt in: let TruffleHog check candidate secrets with their providers (off by default)")}`,
+  `    ${c.cyan("--strict-tools")}               ${c.dim("Exit 3 if any tool timed out or crashed")}`,
+  "",
+  `  ${c.bold("Output")}`,
+  `    ${c.cyan("--out, -o <file>")}             ${c.dim("Also write a report (mode 0600); format from extension: .html .md .sarif .json")}`,
+  `    ${c.cyan("--no-catalog")}                 ${c.dim("Skip saving the run to the ~/.aegis catalog")}`,
+  `    ${c.cyan("--json")}                       ${c.dim("Print the aegis/v2 report JSON to stdout")}`,
   `    ${c.cyan("--help, -h")}                   ${c.dim("Show this help")}`,
+  "",
+  `  ${c.bold("Names")} ${c.dim("semgrep, trivy, trufflehog, gitleaks, njsscan, custom-patterns, gitleaks-replacement, path-traversal, hardcoded-ip, weak-crypto")}`,
+  `  ${c.bold("Exit")}  ${c.dim("0 scan ran (whatever it found) · 2 usage error · 3 could not run, or a tool failed with --strict-tools")}`,
 ].join("\n");
-
-async function showStatus(): Promise<number> {
-  printHeader();
-  const { runToolsCommand } = await import("./tools.ts");
-  return await runToolsCommand("status", []);
-}
 
 async function main(): Promise<number> {
   const [rawCommand, ...args] = Bun.argv.slice(2);
   const command = rawCommand ?? "help";
 
   switch (command) {
-    case "status":
-      return await showStatus();
     case "tools": {
       const { runToolsCommand } = await import("./tools.ts");
       const [subcommand, ...toolArgs] = args;
@@ -57,6 +64,7 @@ async function main(): Promise<number> {
       return 0;
     case "report": {
       const { runReport, parseReportFlags } = await import("./report.ts");
+      if (args.includes("--help") || args.includes("-h")) printHeader();
       return await runReport(parseReportFlags(args));
     }
     case "scan": {
@@ -72,7 +80,7 @@ async function main(): Promise<number> {
     default:
       process.stderr.write(`  ${icon.fail} Unknown command: ${c.bold(command)}\n`);
       process.stderr.write(`  Run ${c.cyan("aegis help")} for usage.\n`);
-      return 1;
+      return 2;
   }
 }
 

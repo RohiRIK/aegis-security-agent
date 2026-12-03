@@ -60,7 +60,7 @@ for (const file of files) {
     const [pathPart, anchor] = href.split("#");
     if (!pathPart) continue;
     const target = normalize(resolve(dirname(file), pathPart));
-    if (!target.startsWith(ROOT)) {
+    if (target !== ROOT && !target.startsWith(ROOT + "/")) {
       console.error(`FAIL  ${relFile}: link escapes repo: ${href}`);
       failures++;
       continue;

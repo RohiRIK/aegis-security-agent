@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  extractCweIds,
   parseSemgrepFindings,
   semgrepToNormalized,
+  trivyToNormalized,
   trufflehogToNormalized,
 } from "./security.ts";
 
@@ -54,5 +56,64 @@ describe("semgrepToNormalized per-file path", () => {
     });
     const [f] = semgrepToNormalized(parseSemgrepFindings(stdout), "single.ts");
     expect(f?.location?.file).toBe("single.ts");
+  });
+});
+
+describe("slice 4 normalizer metadata", () => {
+  test("Semgrep CWE and OWASP come from rule metadata", () => {
+    const stdout = JSON.stringify({
+      results: [{
+        check_id: "r.xss",
+        path: "/repo/a.js",
+        start: { line: 3 },
+        extra: {
+          severity: "ERROR",
+          message: "xss",
+          metadata: { cwe: ["CWE-79: Improper Neutralization"], owasp: ["A03:2021 - Injection"] },
+        },
+      }],
+    });
+    const [f] = semgrepToNormalized(parseSemgrepFindings(stdout), "/repo");
+    expect(f?.cwe).toEqual(["CWE-79"]);
+    expect(f?.owasp).toEqual(["A03:2021 - Injection"]);
+  });
+
+  test("extractCweIds normalizes case and de-duplicates", () => {
+    expect(extractCweIds(["cwe-79", "CWE-79: x", "CWE-89"])).toEqual(["CWE-79", "CWE-89"]);
+    expect(extractCweIds("CWE-22")).toEqual(["CWE-22"]);
+    expect(extractCweIds(undefined)).toEqual([]);
+  });
+
+  test("Trivy findings carry the lockfile, installed version, fix and CWE", () => {
+    const stdout = JSON.stringify({
+      Results: [{
+        Target: "package-lock.json",
+        Vulnerabilities: [{
+          VulnerabilityID: "CVE-2024-45590",
+          PkgName: "body-parser",
+          InstalledVersion: "1.18.3",
+          FixedVersion: "1.20.3",
+          Severity: "HIGH",
+          CweIDs: ["CWE-405"],
+          Title: "body-parser DoS",
+        }],
+      }],
+    });
+    const [f] = trivyToNormalized(stdout, "");
+    expect(f?.location).toEqual({ file: "package-lock.json" });
+    expect(f?.package).toBe("body-parser@1.18.3");
+    expect(f?.fix).toBe("Upgrade body-parser to 1.20.3 or later.");
+    expect(f?.cwe).toEqual(["CWE-405"]);
+  });
+
+  test("TruffleHog: CWE-798, in-memory secret hash, no plaintext, verification wording", () => {
+    const line = JSON.stringify({ DetectorName: "AWS", Verified: false, Raw: "AKIA-plaintext-value" });
+    const [off] = trufflehogToNormalized(line);
+    expect(off?.cwe).toEqual(["CWE-798"]);
+    expect(off?.secretHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(off?.message).toContain("not verified; verification is off");
+    expect(JSON.stringify({ ...off, secretHash: undefined })).not.toContain("AKIA-plaintext-value");
+    const [on] = trufflehogToNormalized(line, { verification: true });
+    expect(on?.message).toBe("Unverified secret detected: AWS");
   });
 });

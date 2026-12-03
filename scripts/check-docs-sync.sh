@@ -36,12 +36,12 @@ fi
 docs_changed="$(printf '%s\n' "$changed" | grep -E '^(README\.md|CHANGELOG\.md|docs/)' || true)"
 if [[ -n "$docs_changed" ]]; then
   echo "src/cli/** changed, and docs or changelog also changed:"
-  printf '  %s\n' $docs_changed
+  printf '%s\n' "$docs_changed" | sed 's/^/  /'
   exit 0
 fi
 
 echo "src/cli/** changed without a README.md, docs/, or CHANGELOG.md change:"
-printf '  %s\n' $cli_changed
+printf '%s\n' "$cli_changed" | sed 's/^/  /'
 echo
 echo "Update docs in this PR, or add the docs-skip label if the CLI change has no user-facing doc impact."
 exit 1

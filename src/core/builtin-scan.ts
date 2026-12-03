@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 
-import type { AegisEventSeverity, NormalizedFinding } from "../events/types.ts";
+import type { Severity, NormalizedFinding } from "./findings.ts";
 import {
   BUILTIN_SCANNERS,
   detectLanguage,
@@ -42,9 +42,15 @@ export type BuiltinScanOptions = {
   /** Extra gitignore-style excludes, from `aegis-rules.json`. */
   extraIgnorePatterns?: string[];
   /** Pins every finding from a family to a fixed severity. */
-  severityOverrides?: Partial<Record<BuiltinScannerName, AegisEventSeverity>>;
+  severityOverrides?: Partial<Record<BuiltinScannerName, Severity>>;
   /** Replaces the per-rule entropy gate for a family. */
   entropyOverrides?: Partial<Record<BuiltinScannerName, number>>;
+  /**
+   * Read the target's own `.aegisignore` (default true). Off for an untrusted
+   * clone or `--ignore-target-config`: the file is written by whoever owns the
+   * scanned tree and could otherwise hide files from the scan.
+   */
+  useTargetIgnoreFile?: boolean;
 };
 
 const DEFAULTS = {
@@ -187,9 +193,9 @@ export function createPathExcluder(root: string, patterns: string[]): (file?: st
   };
 }
 
-async function readIgnorePatterns(root: string, extra?: string[]): Promise<RegExp[]> {
+async function readIgnorePatterns(root: string, extra?: string[], useAegisIgnore = true): Promise<RegExp[]> {
   const patterns: RegExp[] = extra?.length ? compileIgnorePatterns(extra.join("\n")) : [];
-  for (const name of [".aegisignore", ".gitignore"]) {
+  for (const name of useAegisIgnore ? [".aegisignore", ".gitignore"] : [".gitignore"]) {
     try {
       patterns.push(...compileIgnorePatterns(await readFile(join(root, name), "utf8")));
     } catch {
@@ -299,6 +305,12 @@ export function scanContent(
               severity,
               location: { file: path, startLine: i + 1 },
               fingerprint: fingerprint([rule.scanner, ruleId, path, String(i + 1)]),
+              // In-memory only (never serialized): lets the cross-tool dedupe tell two
+              // different credentials on nearby lines apart. The private-key block rule
+              // matches only the BEGIN header, not the secret itself, so it carries none.
+              ...(rule.scanner === "gitleaks-replacement" && rule.id !== "private-key-block" && value.length > 0
+                ? { secretHash: crypto.createHash("sha256").update(value).digest("hex") }
+                : {}),
               fix: rule.fix,
             });
 
@@ -411,7 +423,7 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
   const maxFileBytes = options?.maxFileBytes ?? DEFAULTS.maxFileBytes;
   const maxFindings = options?.maxFindings ?? DEFAULTS.maxFindings;
 
-  const ignore = await readIgnorePatterns(root, options?.extraIgnorePatterns);
+  const ignore = await readIgnorePatterns(root, options?.extraIgnorePatterns, options?.useTargetIgnoreFile ?? true);
   const files = await collectFiles(root, ignore, maxFileBytes);
 
   const findings: NormalizedFinding[] = [];

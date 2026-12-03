@@ -1,8 +1,8 @@
 # Aegis Security Agent — Architecture
 
-Aegis is a scan-and-report orchestrator CLI (`aegis-security-agent`). It shells out to external scanners, runs built-in regex families in-process, and writes one HTML / SARIF / JSON report. It does not run a server, and it never blocks, gates or approves work.
+Aegis is a scan-and-report orchestrator CLI (`aegis-security-agent`). It shells out to external scanners, runs built-in regex families in-process, de-duplicates their findings, and writes one canonical `aegis/v2` JSON report plus HTML / Markdown / SARIF renderings. It does not run a server, and it never blocks, gates or approves work.
 
-This document describes the tree as it is today (package version 0.3.0, unpublished). Planned 1.0 work (merged schema, de-duplication, OWASP / CWE mapping, zizmor, plugin) is noted only as planned. Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
+This document describes the tree as it is today (package version 0.3.0, unpublished). Remaining 1.0 work (OWASP / CWE mapping tables, zizmor in `aegis scan`, `explain` / `rules update`, plugin) is noted only as planned. The report schema is in [SCHEMA.md](SCHEMA.md). Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
 
 ---
 
@@ -16,13 +16,12 @@ aegis-security-agent/
 │   └── aegis.ts                 ← published shim (#!/usr/bin/env bun), imports ../dist/cli/index.js
 ├── src/
 │   ├── cli/                     ← scan, tools, report, argv dispatch
-│   ├── core/                    ← built-in patterns, rules-config, normalizers, optional adapters
+│   ├── core/                    ← orchestrator (scanDirectory), finding types, de-dup, built-in patterns, rules-config, normalizers
 │   ├── lib/                     ← scanner runner, provisioner, scan-cache, UI
-│   ├── report/                  ← HTML + catalog writer
-│   ├── sarif/                   ← SARIF 2.1 builder
-│   └── events/                  ← leftover aegis/v1 types + emitEvent (see SIEM.md)
-├── scanners-manifest.json       ← pinned Trivy / TruffleHog / Semgrep versions and hashes (published)
-├── aegis-rules.json             ← example built-in config (see README for the `scanners` vs `custom_scanners` mismatch)
+│   ├── report/                  ← aegis/v2 document, HTML + Markdown renderers, catalog writer/reader
+│   └── sarif/                   ← SARIF 2.1 builder
+├── scanners-manifest.json       ← pinned Trivy / TruffleHog / Semgrep / zizmor versions (and hashes for binaries; published)
+├── aegis-rules.json             ← this repo's own scan config (`scanners` + `exclude_paths`)
 ├── docs/agents/aegis.md         ← published analyst prompt
 ├── docs/skills/                 ← published guidance skills
 ├── skills/_advisory/            ← parked CommandPathSafety skill (not an active skill)
@@ -43,13 +42,14 @@ Source, tests, `.github/`, and most of `docs/` are not published. There are no r
 
 ## 2. Scan pipeline
 
-`aegis scan` resolves the target, then `scanDirectory()` runs Semgrep, Trivy, TruffleHog, the enabled built-in families, and optional Gitleaks / njsscan **in parallel** (`Promise.all`).
+`aegis scan` parses flags (any usage error → exit 2 before anything runs), resolves the target, then `scanDirectory()` (`src/core/orchestrator.ts`) runs the selected external tools (Semgrep, Trivy, TruffleHog, optional Gitleaks / njsscan) and the enabled built-in families **in parallel** (`Promise.all`), each external tool under its own timeout (`--timeout` overrides).
 
-- Missing Semgrep / Trivy / TruffleHog → that tool is **degraded** (zero findings from it, named in `summary.json` and the HTML banner). The process still exits 0 if the run finished.
-- Missing Gitleaks / njsscan → **skipped**, not degraded.
-- Findings are concatenated. There is no de-duplication and no CWE / OWASP mapping.
-- `exclude_paths` from a trusted local `aegis-rules.json` are applied to the built-in walk and then used to drop matching findings from every scanner. A cloned remote's rules file is not trusted (`trustTargetConfig` is true only when there was no temp clone).
-- Exit 0 if the scan ran; exit 3 if it could not (bad target, refused git URL, clone failure, size guard, unexpected throw).
+- Selection (`--scanners`, `--scanner-disable`, `--scanner-enable-all`, `aegis-rules.json` `enabled`) applies to every tool and family. Disabled → `skipped`.
+- Detection: provisioned pin first, then `PATH` (`Bun.which`). Not installed → `skipped` with an install hint, not degraded.
+- Timeout → `timeout`; unexpected exit code → `error` with the exit code and stderr tail. Both are **degraded** (named in `report.json`, `summary.json`, the HTML banner and the stderr summary) and contribute no findings. The process still exits 0, or 3 with `--strict-tools`.
+- TruffleHog always gets `--no-update`, and `--no-verification` unless `--verify-secrets`.
+- Findings are made root-relative, filtered by `exclude_paths` (from a trusted local `aegis-rules.json`; a cloned remote's file is ignored), then de-duplicated across tools (`src/core/dedupe.ts`, rules in [SCHEMA.md](SCHEMA.md#de-duplication)).
+- Exit 0 if the scan ran; 2 on a usage error; 3 if it could not run (bad target, refused git URL, clone failure, size guard, unexpected throw) or, with `--strict-tools`, a tool failed.
 
 Git URL handling, symlink canonicalization, temp-clone cleanup and cache rules are in [SECURITY-HARDENING.md](SECURITY-HARDENING.md).
 
@@ -57,29 +57,30 @@ Git URL handling, symlink canonicalization, temp-clone cleanup and cache rules a
 
 `writeReportCatalog()` writes `~/.aegis/<repo>/<YYYY-MM-DD>/<HHMMSS>/` (`AEGIS_HOME` overrides the root):
 
-- `report.html` — self-contained HTML (severity heatmap, per-scanner cards, fix-guide column, dark mode)
+- `report.json` — canonical `aegis/v2` document ([SCHEMA.md](SCHEMA.md)); `aegis report <run>` re-renders from it
+- `report.html` — self-contained HTML (severity heatmap, per-scanner cards, fix-guide column, CWE and contributing tools per finding, dark mode)
 - `report.sarif` — SARIF 2.1.0 from `findingsToSarif`
-- `summary.json` — `{ repo, target, date, commit, findings: <severity counts>, degraded }` (no `verdict` field)
+- `summary.json` — `{ schema, repo, target, date, commit, findings: <severity counts>, total, rawFindingCount, degraded, skipped }`
 
-The `<YYYY-MM-DD>` and `<HHMMSS>` segments come from `Date.toISOString()` and are **UTC**. Intermediate catalog directories are `0700`; files are `0600`, so repo identity in the path is not world-listable.
+The `<YYYY-MM-DD>` and `<HHMMSS>` segments come from `Date.toISOString()` and are **UTC**. Intermediate catalog directories are `0700`; files are `0600`, so repo identity in the path is not world-listable. `resolveCatalogRun()` maps `latest`, `<repo>`, `<repo>/<date>[/<runId>]` or a path back to a run directory.
 
-Today's finding object (`NormalizedFinding`) has `scanner`, `ruleId`, `message`, `severity`, optional `location` (`file`, `startLine`, `endLine`), `package`, `fingerprint`, and `fix`. The planned 1.0 `aegis/v2` schema (CWE / OWASP arrays, multi-tool fingerprints, etc.) is not implemented.
+Internally each adapter emits a `NormalizedFinding` (`src/core/findings.ts`); the de-duplicator merges them and `toAegisFinding()` produces the public shape. The in-memory secret hash used for de-duplication is never serialized.
 
 ---
 
 ## 3. Scanner provisioning
 
-Versions and (for binaries) sha256-pinned URLs live in `scanners-manifest.json`. Current pins: Trivy **0.70.0**, TruffleHog **3.95.2**, Semgrep **1.158.0**.
+Versions and (for binaries) sha256-pinned URLs live in `scanners-manifest.json`. Current pins: Trivy **0.70.0**, TruffleHog **3.95.2**, Semgrep **1.158.0**, zizmor **1.33.1**.
 
-`aegis tools install`:
+`aegis tools install [tool]` (no tool = all four) installs at the pin and never uses Homebrew:
 
-1. If `brew` is on `PATH`, use Homebrew (`brew list` then `upgrade` or `install`). This can install brew's latest, not the manifest pin.
-2. Otherwise, for Trivy and TruffleHog: download the platform archive, verify sha256, extract atomically into `~/.aegis/bin/<tool>/<version>/<platform>/` (`AEGIS_TOOLS_DIR` overrides the `bin` root; a temp file lock avoids concurrent downloads).
-3. For Semgrep: `pipx install semgrep==<pin>`, then `uv tool install semgrep==<pin>`.
+1. Trivy and TruffleHog: download the platform archive, verify sha256, extract atomically into `~/.aegis/bin/<tool>/<version>/<platform>/` (`AEGIS_TOOLS_DIR` overrides the `bin` root; a temp file lock avoids concurrent downloads). A failed download is an error that names the pin and suggests an unpinned `brew install` you can run yourself.
+2. Semgrep and zizmor (`python-tool` entries): `pipx install <tool>==<pin>`, then `uv tool install <tool>==<pin>` (`src/lib/provisioner/python-tool.ts`).
+3. With `--ci`, the install fails unless the tool now resolving reports exactly the pin; without it, a mismatch is a warning.
 
-`aegis tools status` / `aegis status` lists state (`installed`, `system`, `outdated`, `not_installed`) and path. `aegis tools remove --tool=<name>` deletes a provisioned tree. Auto-update is opt-in: `AEGIS_TOOLS_AUTO_UPDATE=1`.
+`aegis tools status` lists state (`installed`, `system`, `outdated`, `not_installed`) and path. `aegis tools remove <tool>` deletes a provisioned tree. Auto-update before a scan is opt-in: exactly `AEGIS_TOOLS_AUTO_UPDATE=1` (tested); it also installs at the pin.
 
-zizmor, Gitleaks and njsscan are not in the manifest or the install command.
+Gitleaks and njsscan are optional and not provisioned. zizmor is provisioned but not yet run by `aegis scan`.
 
 ---
 
@@ -98,7 +99,6 @@ zizmor, Gitleaks and njsscan are not in the manifest or the install command.
 | Path | Role |
 |------|------|
 | `scan-cache/` | Semgrep and Trivy stdout cache (`0700` / `0600`). TruffleHog is never cached. |
-| `audit.jsonl` | **Not written by `aegis scan`.** Legacy `aegis/v1` log still understood by `aegis report`. |
 
 Aegis does not write into `.opencode/`, hook directories, or a Docker sandbox. Those installers were removed.
 
@@ -146,4 +146,4 @@ A second job, `docs-sync`, fails when `src/cli/**` changes in a pull request (or
 |---------|--------|
 | 0.2.1 | Latest on npm (2026-05-09). No `aegis scan`. |
 | 0.3.0 | Version in this repository. Unpublished. Headless `aegis scan` and built-in scanners live here. |
-| 1.0.0 | Planned release of the orchestrator contract (new schema, plugin, TruffleHog verification off by default). Not cut yet. |
+| 1.0.0 | Planned release of the orchestrator contract (`aegis/v2` report, mapping, plugin). Not cut yet. |

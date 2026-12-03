@@ -1,159 +1,203 @@
-import { describe, expect, test, beforeEach, afterEach } from "bun:test";
-import { mkdtempSync, rmSync, mkdirSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
 import { parseReportFlags, runReport } from "./report.ts";
-import { createEvent } from "../events/types.ts";
+import { buildReportDocument, parseReportDocument } from "../report/document.ts";
+import { resolveCatalogRun, writeReportCatalog } from "../report/catalog.ts";
+import type { ScanReport } from "../report/types.ts";
 
-function makeTmpDir(): string {
-  return mkdtempSync(join(tmpdir(), "aegis-report-test-"));
-}
-
-function stableEvent(
-  kind: Parameters<typeof createEvent>[0],
-  severity: Parameters<typeof createEvent>[1],
-  subject: string,
-  message: string,
-  overrides?: Partial<ReturnType<typeof createEvent>>,
-) {
-  const event = createEvent(kind, severity, subject, message, overrides);
-  event.id = "00000000-0000-0000-0000-000000000000";
-  event.ts = "2026-01-01T00:00:00.000Z";
-  return event;
+function sampleReport(): ScanReport {
+  return {
+    repo: "demo",
+    target: "/tmp/demo",
+    date: "2026-12-04",
+    startedAt: "2026-12-04T00:00:00.000Z",
+    commit: "abc1234",
+    counts: { critical: 0, high: 2, medium: 0, low: 0, info: 0 },
+    findings: [
+      {
+        scanner: "trufflehog",
+        ruleId: "trufflehog/PrivateKey",
+        message: "Secret detected (not verified; verification is off): PrivateKey",
+        severity: "high",
+        location: { file: "certs/server.key", startLine: 1 },
+        fingerprint: "aaaaaaaaaaaa",
+        cwe: ["CWE-798"],
+        tools: ["gitleaks-replacement", "trufflehog"],
+        secretHash: "f".repeat(64),
+      },
+      {
+        scanner: "semgrep",
+        ruleId: "semgrep/sqli",
+        message: "SQL | injection",
+        severity: "high",
+        location: { file: "app/db.js", startLine: 10 },
+        fingerprint: "bbbbbbbbbbbb",
+        cwe: ["CWE-89"],
+        owasp: ["A03:2021 - Injection"],
+        tools: ["semgrep"],
+      },
+    ],
+    rawFindingCount: 3,
+    degraded: ["trivy"],
+    skipped: ["njsscan"],
+    scanners: [
+      { name: "trivy", version: "0.70.0", status: "timeout", durationMs: 1000, error: "timed out after 1s" },
+      { name: "njsscan", version: "not installed", status: "skipped", durationMs: 0, installHint: "pipx install njsscan" },
+    ],
+  };
 }
 
 describe("parseReportFlags", () => {
-  test("parses --format sarif", () => {
-    const flags = parseReportFlags(["--format", "sarif"]);
-    expect(flags.format).toBe("sarif");
+  test("defaults to markdown and takes the run positionally", () => {
+    const flags = parseReportFlags(["latest"]);
+    expect(flags.run).toBe("latest");
+    expect(flags.format).toBe("md");
+    expect(flags.usageErrors).toEqual([]);
   });
 
-  test("parses --output path", () => {
-    const flags = parseReportFlags(["--format", "sarif", "--output", "/tmp/report.sarif"]);
-    expect(flags.output).toBe("/tmp/report.sarif");
+  test("accepts every documented format, -f and --format=", () => {
+    for (const f of ["html", "md", "sarif", "json"]) {
+      expect(parseReportFlags(["x", "--format", f]).format).toBe(f as never);
+    }
+    expect(parseReportFlags(["x", "-f", "json"]).format).toBe("json");
+    expect(parseReportFlags(["x", "--format=sarif"]).format).toBe("sarif");
   });
 
-  test("parses -o shorthand", () => {
-    const flags = parseReportFlags(["--format", "sarif", "-o", "/tmp/report.sarif"]);
-    expect(flags.output).toBe("/tmp/report.sarif");
+  test("usage errors: bad format, unknown flag, missing run, extra positional", () => {
+    expect(parseReportFlags(["x", "--format", "pdf"]).usageErrors[0]).toContain("Unsupported format");
+    expect(parseReportFlags(["x", "--input", "a"]).usageErrors[0]).toContain("Unknown flag");
+    expect(parseReportFlags([]).usageErrors[0]).toContain("Missing <run>");
+    expect(parseReportFlags(["a", "b"]).usageErrors[0]).toContain("Unexpected argument");
   });
 
-  test("parses --input path", () => {
-    const flags = parseReportFlags(["--format", "sarif", "--input", "/tmp/audit.jsonl"]);
-    expect(flags.input).toBe("/tmp/audit.jsonl");
-  });
-
-  test("parses -i shorthand", () => {
-    const flags = parseReportFlags(["-i", "/tmp/audit.jsonl"]);
-    expect(flags.input).toBe("/tmp/audit.jsonl");
-  });
-
-  test("defaults format to sarif when no args given", () => {
-    const flags = parseReportFlags([]);
-    expect(flags.format).toBe("sarif");
+  test("--help is help, not a run", () => {
+    const flags = parseReportFlags(["--help"]);
+    expect(flags.help).toBe(true);
+    expect(flags.usageErrors).toEqual([]);
   });
 });
 
-describe("runReport", () => {
-  let tmpDir: string;
-
-  beforeEach(() => {
-    tmpDir = makeTmpDir();
-  });
-
-  afterEach(() => {
-    rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  test("reads audit.jsonl and outputs valid SARIF JSON", async () => {
-    const aegisDir = join(tmpDir, ".aegis");
-    mkdirSync(aegisDir, { recursive: true });
-    const event = stableEvent("scanner.finding", "high", "src/auth.ts", "Semgrep: 1 finding", {
-      source: "plugin",
-      outcome: "warn",
-      evidence: {
-        scanner: "semgrep",
-        findings: [
-          { scanner: "semgrep", ruleId: "semgrep/test-rule", message: "Test", severity: "high", location: { file: "src/auth.ts", startLine: 10 }, fingerprint: "abc123" },
-        ],
-      },
+describe("report document", () => {
+  test("aegis/v2 document never contains the secret hash", () => {
+    const doc = buildReportDocument(sampleReport(), "1.0.0");
+    expect(doc.schema).toBe("aegis/v2");
+    expect(JSON.stringify(doc)).not.toContain("f".repeat(64));
+    expect(doc.findings[0]).toMatchObject({
+      tool: "trufflehog",
+      file: "certs/server.key",
+      line: 1,
+      cwe: ["CWE-798"],
+      tools: ["gitleaks-replacement", "trufflehog"],
     });
-    await Bun.write(join(aegisDir, "audit.jsonl"), JSON.stringify(event) + "\n");
+    expect(doc.rawFindingCount).toBe(3);
+    expect(doc.skipped).toEqual(["njsscan"]);
+  });
 
-    const chunks: string[] = [];
-    const origWrite = process.stdout.write.bind(process.stdout);
-    process.stdout.write = ((chunk: string) => {
-      chunks.push(chunk);
+  test("parseReportDocument rejects other schemas", () => {
+    expect(() => parseReportDocument("{}")).toThrow("aegis/v2");
+    expect(() => parseReportDocument("nope")).toThrow("JSON");
+  });
+});
+
+describe("aegis report <run>", () => {
+  let home: string;
+  let prevHome: string | undefined;
+  let out: string[];
+  let outSpy: ReturnType<typeof spyOn>;
+  let errSpy: ReturnType<typeof spyOn>;
+
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), "aegis-report-"));
+    prevHome = process.env.AEGIS_HOME;
+    process.env.AEGIS_HOME = home;
+    out = [];
+    outSpy = spyOn(process.stdout, "write").mockImplementation(((chunk: string) => {
+      out.push(String(chunk));
       return true;
-    }) as typeof process.stdout.write;
-
-    try {
-      const code = await runReport({ format: "sarif", input: join(aegisDir, "audit.jsonl") });
-      expect(code).toBe(0);
-      const output = chunks.join("");
-      const sarif = JSON.parse(output);
-      expect(sarif.version).toBe("2.1.0");
-      expect(sarif.runs[0].results).toHaveLength(1);
-      expect(sarif.runs[0].results[0].ruleId).toBe("semgrep/test-rule");
-    } finally {
-      process.stdout.write = origWrite;
-    }
+    }) as never);
+    errSpy = spyOn(process.stderr, "write").mockImplementation((() => true) as never);
   });
 
-  test("writes to file when --output specified", async () => {
-    const aegisDir = join(tmpDir, ".aegis");
-    mkdirSync(aegisDir, { recursive: true });
-    await Bun.write(join(aegisDir, "audit.jsonl"), "");
-
-    const outPath = join(tmpDir, "report.sarif");
-    const code = await runReport({ format: "sarif", input: join(aegisDir, "audit.jsonl"), output: outPath });
-    expect(code).toBe(0);
-
-    const content = await Bun.file(outPath).text();
-    const sarif = JSON.parse(content);
-    expect(sarif.version).toBe("2.1.0");
+  afterEach(async () => {
+    outSpy.mockRestore();
+    errSpy.mockRestore();
+    if (prevHome === undefined) delete process.env.AEGIS_HOME;
+    else process.env.AEGIS_HOME = prevHome;
+    await rm(home, { recursive: true, force: true });
   });
 
-  test("returns 0 with empty SARIF when audit log is empty", async () => {
-    const aegisDir = join(tmpDir, ".aegis");
-    mkdirSync(aegisDir, { recursive: true });
-    await Bun.write(join(aegisDir, "audit.jsonl"), "");
-
-    const outPath = join(tmpDir, "report.sarif");
-    const code = await runReport({ format: "sarif", input: join(aegisDir, "audit.jsonl"), output: outPath });
-    expect(code).toBe(0);
-
-    const sarif = JSON.parse(await Bun.file(outPath).text());
-    expect(sarif.runs[0].results).toEqual([]);
-  });
-
-  test("returns 0 with empty SARIF when audit log does not exist", async () => {
-    const outPath = join(tmpDir, "report.sarif");
-    const code = await runReport({
-      format: "sarif",
-      input: join(tmpDir, "nonexistent", "audit.jsonl"),
-      output: outPath,
-    });
-    expect(code).toBe(0);
-
-    const sarif = JSON.parse(await Bun.file(outPath).text());
-    expect(sarif.runs[0].results).toEqual([]);
-  });
-
-  test("skips unparseable NDJSON lines", async () => {
-    const aegisDir = join(tmpDir, ".aegis");
-    mkdirSync(aegisDir, { recursive: true });
-    const event = stableEvent("session.start", "info", "test", "Started", { source: "plugin", outcome: "allow" });
-    await Bun.write(
-      join(aegisDir, "audit.jsonl"),
-      `not-json\n${JSON.stringify(event)}\nalso-bad\n`,
+  async function catalog(runId: string, date = "2026-12-04", repo = "demo"): Promise<string> {
+    const report = { ...sampleReport(), repo, date };
+    return writeReportCatalog(
+      { repo, date, runId },
+      { json: buildReportDocument(report, "1.0.0"), html: "<html></html>", sarif: {}, summary: {} },
     );
+  }
 
-    const outPath = join(tmpDir, "report.sarif");
-    const code = await runReport({ format: "sarif", input: join(aegisDir, "audit.jsonl"), output: outPath });
-    expect(code).toBe(0);
+  test("resolveCatalogRun: latest, repo, repo/date, repo/date/run, and a path", async () => {
+    await catalog("010000");
+    const newest = await catalog("020000");
+    const other = await catalog("000001", "2026-12-05", "other");
+    expect(await resolveCatalogRun("latest")).toBe(other);
+    expect(await resolveCatalogRun("demo")).toBe(newest);
+    expect(await resolveCatalogRun("demo/2026-12-04")).toBe(newest);
+    expect(await resolveCatalogRun("demo/2026-12-04/010000")).toBe(join(home, "demo", "2026-12-04", "010000"));
+    expect(await resolveCatalogRun(newest)).toBe(newest);
+    expect(await resolveCatalogRun(join(newest, "report.json"))).toBe(newest);
+    expect(await resolveCatalogRun("missing")).toBeNull();
+    expect(await resolveCatalogRun("demo/../..")).toBeNull();
+  });
 
-    const sarif = JSON.parse(await Bun.file(outPath).text());
-    expect(sarif.runs[0].invocations?.[0]?.startTimeUtc).toBeDefined();
+  test("renders json, sarif, md and html from report.json", async () => {
+    await catalog("010000");
+
+    expect(await runReport(parseReportFlags(["demo", "--format", "json"]))).toBe(0);
+    const doc = JSON.parse(out.join(""));
+    expect(doc.schema).toBe("aegis/v2");
+    expect(doc.findings).toHaveLength(2);
+
+    out.length = 0;
+    expect(await runReport(parseReportFlags(["demo", "--format", "sarif"]))).toBe(0);
+    const sarif = JSON.parse(out.join(""));
+    expect(sarif.version).toBe("2.1.0");
+    expect(sarif.runs[0].results).toHaveLength(2);
+    expect(sarif.runs[0].results[0].properties.cwe).toEqual(["CWE-798"]);
+
+    out.length = 0;
+    expect(await runReport(parseReportFlags(["demo"]))).toBe(0);
+    const md = out.join("");
+    expect(md).toContain("# Aegis scan — demo");
+    expect(md).toContain("SQL \\| injection");
+    expect(md).toContain("3 before de-duplication");
+    expect(md).toContain("install: pipx install njsscan");
+    expect(md).toContain("timed out after 1s");
+
+    out.length = 0;
+    expect(await runReport(parseReportFlags(["demo", "--format", "html"]))).toBe(0);
+    const html = out.join("");
+    expect(html).toContain("<!doctype html>");
+    expect(html).toContain("also: gitleaks-replacement");
+    expect(html).toContain("Skipped (not installed): njsscan");
+  });
+
+  test("--output writes a file", async () => {
+    await catalog("010000");
+    const dest = join(home, "out.md");
+    expect(await runReport(parseReportFlags(["latest", "-o", dest]))).toBe(0);
+    expect(await Bun.file(dest).text()).toContain("# Aegis scan");
+    expect((await stat(dest)).mode & 0o777).toBe(0o600);
+  });
+
+  test("exit 1 for an unknown run, 2 for a usage error", async () => {
+    expect(await runReport(parseReportFlags(["nothing-here"]))).toBe(1);
+    expect(await runReport(parseReportFlags(["x", "--format", "pdf"]))).toBe(2);
+  });
+
+  test("exit 1 when a run directory predates report.json", async () => {
+    const dir = await writeReportCatalog({ repo: "old", date: "2026-01-01", runId: "000000" }, { html: "", sarif: {}, summary: {} });
+    expect(await runReport(parseReportFlags([dir]))).toBe(1);
   });
 });

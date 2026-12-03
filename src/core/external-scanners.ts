@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 
-import type { AegisEventSeverity, NormalizedFinding } from "../events/types.ts";
+import { toRelativePath } from "./dedupe.ts";
+import type { Severity, NormalizedFinding } from "./findings.ts";
 
 /**
  * Adapters for optional third-party scanners. Neither binary ships with Aegis:
@@ -25,8 +26,9 @@ type GitleaksResult = {
   StartLine?: number;
   EndLine?: number;
   Entropy?: number;
-  // `Match` and `Secret` are deliberately absent from this type: gitleaks emits
-  // the plaintext credential in both, and neither may enter a finding.
+  /** Plaintext credential. Read only to hash it in memory; never copied into a finding. */
+  Secret?: string;
+  // `Match` is deliberately absent from this type: it embeds the plaintext credential.
 };
 
 /** Gitleaks rule ids whose hits are live credentials rather than shape guesses. */
@@ -36,7 +38,7 @@ const GITLEAKS_CRITICAL = /(?:private-key|aws-secret|gcp-|slack-|stripe|github-p
  * Parses `gitleaks ... --report-format json` output.
  * NEVER copies the `Secret`/`Match` fields — only rule identity and location.
  */
-export function gitleaksToNormalized(stdout: string): NormalizedFinding[] {
+export function gitleaksToNormalized(stdout: string, root?: string): NormalizedFinding[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout);
@@ -49,10 +51,10 @@ export function gitleaksToNormalized(stdout: string): NormalizedFinding[] {
   for (const raw of parsed as GitleaksResult[]) {
     if (!raw || typeof raw !== "object") continue;
     const rule = typeof raw.RuleID === "string" && raw.RuleID.length > 0 ? raw.RuleID : "unknown";
-    const file = typeof raw.File === "string" ? raw.File : "";
+    const file = typeof raw.File === "string" ? (root ? toRelativePath(raw.File, root) : raw.File) : "";
     const line = typeof raw.StartLine === "number" ? raw.StartLine : undefined;
     const ruleId = `gitleaks/${rule}`;
-    const severity: AegisEventSeverity = GITLEAKS_CRITICAL.test(rule) ? "critical" : "high";
+    const severity: Severity = GITLEAKS_CRITICAL.test(rule) ? "critical" : "high";
 
     findings.push({
       scanner: "gitleaks",
@@ -64,6 +66,10 @@ export function gitleaksToNormalized(stdout: string): NormalizedFinding[] {
       severity,
       ...(file ? { location: { file, ...(line != null ? { startLine: line } : {}) } } : {}),
       fingerprint: fingerprint(["gitleaks", ruleId, file, String(line ?? 0)]),
+      cwe: ["CWE-798"],
+      ...(typeof raw.Secret === "string" && raw.Secret.length > 0
+        ? { secretHash: crypto.createHash("sha256").update(raw.Secret).digest("hex") }
+        : {}),
       fix: "Rotate the exposed credential, then purge it from git history (git filter-repo) — deleting the line is not enough.",
     });
   }
@@ -89,7 +95,7 @@ type NjsscanRule = {
   };
 };
 
-function mapNjsscanSeverity(severity: string | undefined): AegisEventSeverity {
+function mapNjsscanSeverity(severity: string | undefined): Severity {
   switch ((severity ?? "").toUpperCase()) {
     case "ERROR":
       return "high";
@@ -112,7 +118,7 @@ function firstMatchLine(value: unknown): number | undefined {
  * Parses `njsscan --json` output. njsscan groups by rule id under a
  * `nodejs`/`templates` section, each holding the files it fired on.
  */
-export function njsscanToNormalized(stdout: string): NormalizedFinding[] {
+export function njsscanToNormalized(stdout: string, root?: string): NormalizedFinding[] {
   let parsed: Record<string, unknown>;
   try {
     const raw: unknown = JSON.parse(stdout);
@@ -135,7 +141,7 @@ export function njsscanToNormalized(stdout: string): NormalizedFinding[] {
       const ruleId = `njsscan/${rule}`;
 
       for (const file of body.files ?? []) {
-        const path = typeof file?.file_path === "string" ? file.file_path : "";
+        const path = typeof file?.file_path === "string" ? (root ? toRelativePath(file.file_path, root) : file.file_path) : "";
         const line = firstMatchLine(file?.match_lines);
         findings.push({
           scanner: "njsscan",
@@ -144,6 +150,9 @@ export function njsscanToNormalized(stdout: string): NormalizedFinding[] {
           severity,
           ...(path ? { location: { file: path, ...(line != null ? { startLine: line } : {}) } } : {}),
           fingerprint: fingerprint(["njsscan", ruleId, path, String(line ?? 0)]),
+          ...(body.metadata?.cwe && /CWE-\d+/i.test(body.metadata.cwe)
+            ? { cwe: [...new Set([...body.metadata.cwe.matchAll(/CWE-(\d+)/gi)].map((m) => `CWE-${m[1]}`))] }
+            : {}),
           fix: body.metadata?.cwe
             ? `Review against ${body.metadata.cwe}${body.metadata.owasp ? ` / ${body.metadata.owasp}` : ""} and apply the framework-recommended mitigation.`
             : "Apply the framework-recommended mitigation for this rule.",

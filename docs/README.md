@@ -6,6 +6,8 @@ Aegis is a scan-and-report orchestrator. It reports findings and never blocks. T
 
 - [../README.md](../README.md) — vision, install (from source today; npm after 1.0.0), what a scan does
 - [CLI.md](CLI.md) — command reference, matching `aegis --help` today
+- [SCHEMA.md](SCHEMA.md) — `aegis/v2` report and finding schema, de-duplication rules
+- [SIEM.md](SIEM.md) — shipping `report.json`, SARIF or `summary.json`
 - [TOOLS.md](TOOLS.md) — each scanner: behaviour, licence, network use, install; optional TruffleHog pre-commit snippet
 - [ARCHITECTURE.md](ARCHITECTURE.md) — package layout, provisioner, catalog, release pipeline
 - [CRON.md](CRON.md) — `deploy/cron/aegis-scan.sh` setup
@@ -22,8 +24,4 @@ Shipped with the package (`package.json` `files`):
 
 The former CommandPathSafety skill lives at `skills/_advisory/command-path-safety/` in the repo root (advisory only, not an active skill) until the knowledge-skills slice folds it into CWE-78 / CWE-22 playbooks.
 
-## Legacy
-
-- [SIEM.md](SIEM.md) — `aegis/v1` NDJSON audit log and the `aegis report` converter. `aegis scan` does not write this log. Current machine-readable output is the catalog SARIF, `summary.json`, and `aegis scan --json`.
-
-Stale research, design, SPEC/PLAN, OpenCode port/ADR, and similar documents were removed in this slice; they remain in git history.
+Stale research, design, SPEC/PLAN, OpenCode port/ADR, and similar documents were removed in the docs slice; they remain in git history.

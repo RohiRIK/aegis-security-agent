@@ -444,3 +444,41 @@ describe("defaultRulesConfig", () => {
     expect(defaultRulesConfig()).not.toBe(defaultRulesConfig());
   });
 });
+
+describe("legacy custom_scanners key", () => {
+  test("is read when scanners is absent", () => {
+    const cfg = parseRulesConfig(JSON.stringify({ custom_scanners: { "hardcoded-ip": { enabled: false } } }));
+    expect(cfg.scanners["hardcoded-ip"]?.enabled).toBe(false);
+  });
+
+  test("scanners wins per scanner when both are present", () => {
+    const cfg = parseRulesConfig(JSON.stringify({
+      custom_scanners: { "weak-crypto": { enabled: false }, "hardcoded-ip": { enabled: false } },
+      scanners: { "weak-crypto": { enabled: true } },
+    }));
+    expect(cfg.scanners["weak-crypto"]?.enabled).toBe(true);
+    expect(cfg.scanners["hardcoded-ip"]?.enabled).toBe(false);
+  });
+
+  test("the repo's own aegis-rules.json is applied", async () => {
+    const cfg = await loadRulesConfig(new URL("../..", import.meta.url).pathname);
+    expect(cfg.scanners["hardcoded-ip"]?.enabled).toBe(false);
+  });
+});
+
+describe("selection precedence: disable > --scanners > enable-all > config > default", () => {
+  const cfg = parseRulesConfig(JSON.stringify({ scanners: { semgrep: { enabled: false } } }));
+  test("disable beats --scanners", () => {
+    expect(isScannerEnabled("trivy", { only: ["trivy"], disabled: ["trivy"], enableAll: false }, cfg)).toBe(false);
+  });
+  test("--scanners beats enable-all", () => {
+    expect(isScannerEnabled("trivy", { only: ["semgrep"], disabled: [], enableAll: true }, cfg)).toBe(false);
+  });
+  test("enable-all beats config enabled:false", () => {
+    expect(isScannerEnabled("semgrep", { only: [], disabled: [], enableAll: true }, cfg)).toBe(true);
+  });
+  test("config beats default; default is on", () => {
+    expect(isScannerEnabled("semgrep", { only: [], disabled: [], enableAll: false }, cfg)).toBe(false);
+    expect(isScannerEnabled("trivy", { only: [], disabled: [], enableAll: false }, cfg)).toBe(true);
+  });
+});

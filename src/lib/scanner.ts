@@ -42,24 +42,76 @@ export const SCANNER_BUDGETS = {
   trufflehog: 90_000,
 } as const;
 
-export async function runScannerWithTimeout(argv: string[], budgetMs: number): Promise<ScannerResult> {
+/** How long a timed-out tool gets to exit after SIGTERM before its whole group is SIGKILLed. */
+export const KILL_GRACE_MS = 2_000;
+
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stops a tool and everything it spawned. Tools run as the leader of their own
+ * process group (`detached`), so `-pid` reaches grandchildren too (Semgrep
+ * forks workers that a plain `proc.kill()` leaves running). SIGTERM first,
+ * SIGKILL for whatever is still in the group after the grace period.
+ */
+async function killProcessGroup(proc: { pid: number; kill: (signal?: number | NodeJS.Signals) => void }, graceMs: number): Promise<void> {
+  const { pid } = proc;
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    try {
+      proc.kill("SIGTERM");
+    } catch {
+      return;
+    }
+  }
+  const deadline = performance.now() + graceMs;
+  while (groupAlive(pid) && performance.now() < deadline) await Bun.sleep(25);
+  if (groupAlive(pid)) {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      try {
+        proc.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+  }
+}
+
+export async function runScannerWithTimeout(
+  argv: string[],
+  budgetMs: number,
+  options?: { killGraceMs?: number },
+): Promise<ScannerResult> {
   const startedAt = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
   try {
     const proc = Bun.spawn(argv, {
       stdout: "pipe",
       stderr: "pipe",
+      // Own process group, so a timeout can kill grandchildren (see killProcessGroup).
+      detached: true,
     });
 
     const timeout = new Promise<{ status: "timeout" }>((resolve) => {
-      setTimeout(() => resolve({ status: "timeout" }), budgetMs);
+      timer = setTimeout(() => resolve({ status: "timeout" }), budgetMs);
     });
 
     const completion = proc.exited.then((exitCode) => ({ status: "completed" as const, exitCode }));
     const outcome = await Promise.race([completion, timeout]);
+    clearTimeout(timer);
 
     if (outcome.status === "timeout") {
-      proc.kill();
+      await killProcessGroup(proc, options?.killGraceMs ?? KILL_GRACE_MS);
       return {
         status: "timeout",
         exitCode: -1,
@@ -85,6 +137,7 @@ export async function runScannerWithTimeout(argv: string[], budgetMs: number): P
       durationMs,
     };
   } catch (error) {
+    clearTimeout(timer);
     // Binary not found, not executable, or stream read failure — degrade
     // instead of throwing so a missing scanner never aborts the whole scan.
     return {
@@ -218,8 +271,22 @@ async function writeScannerCache(scanner: string, key: string, result: ScannerRe
   });
 }
 
-export async function wrapSemgrep(filePath: string): Promise<ScannerResult> {
-  const config = "--config=p/security-audit|--config=p/secrets|--json";
+/** Per-call options for the external scanner wrappers. */
+export type WrapOptions = {
+  /** Overrides the tool's default budget from `SCANNER_BUDGETS`. */
+  timeoutMs?: number;
+};
+
+/** Semgrep rule packs fetched from the registry at runtime (never vendored). */
+export const SEMGREP_CONFIGS = ["p/security-audit", "p/secrets"] as const;
+
+/** Pure argv for the Semgrep scan. `--metrics=off` stops Semgrep's usage telemetry. */
+export function semgrepArgv(bin: string, filePath: string): string[] {
+  return [bin, "scan", ...SEMGREP_CONFIGS.map((c) => `--config=${c}`), "--json", "--metrics=off", filePath];
+}
+
+export async function wrapSemgrep(filePath: string, options?: WrapOptions): Promise<ScannerResult> {
+  const config = "--config=p/security-audit|--config=p/secrets|--json|--metrics=off";
   const { key, cached } = await readScannerCache("semgrep", config, [filePath]);
 
   if (cached) {
@@ -227,15 +294,15 @@ export async function wrapSemgrep(filePath: string): Promise<ScannerResult> {
   }
 
   const result = await scannerRunner.runScannerWithTimeout(
-    [await resolveScanner("semgrep"), "scan", "--config=p/security-audit", "--config=p/secrets", "--json", filePath],
-    SCANNER_BUDGETS.semgrep,
+    semgrepArgv(await resolveScanner("semgrep"), filePath),
+    options?.timeoutMs ?? SCANNER_BUDGETS.semgrep,
   );
 
   await writeScannerCache("semgrep", key, result);
   return result;
 }
 
-export async function wrapTrivy(args: string[]): Promise<ScannerResult> {
+export async function wrapTrivy(args: string[], options?: WrapOptions): Promise<ScannerResult> {
   const config = args.join("|");
   const { key, cached } = await readScannerCache("trivy", config, args);
 
@@ -243,19 +310,49 @@ export async function wrapTrivy(args: string[]): Promise<ScannerResult> {
     return cached;
   }
 
-  const result = await scannerRunner.runScannerWithTimeout([await resolveScanner("trivy"), ...args], SCANNER_BUDGETS.trivy);
+  const result = await scannerRunner.runScannerWithTimeout(
+    [await resolveScanner("trivy"), ...args],
+    options?.timeoutMs ?? SCANNER_BUDGETS.trivy,
+  );
   await writeScannerCache("trivy", key, result);
   return result;
 }
 
-export async function wrapTrufflehog(targetPath: string): Promise<ScannerResult> {
+export type TrufflehogOptions = WrapOptions & {
+  /**
+   * Opt in to TruffleHog's live verification (it calls each provider's API
+   * with the candidate secret). Off unless `aegis scan --verify-secrets`.
+   */
+  verification?: boolean;
+};
+
+/**
+ * Pure argv for the TruffleHog filesystem scan.
+ *
+ * - `--no-update` is always passed: TruffleHog otherwise self-updates in place,
+ *   replacing a sha256-pinned binary with whatever is newest.
+ * - `--no-verification` is passed unless verification was explicitly opted in,
+ *   so candidate secrets are never sent to their providers by default.
+ */
+export function trufflehogArgv(bin: string, targetPath: string, verification = false): string[] {
+  return [
+    bin,
+    "filesystem",
+    "--json",
+    "--no-update",
+    ...(verification ? [] : ["--no-verification"]),
+    targetPath,
+  ];
+}
+
+export async function wrapTrufflehog(targetPath: string, options?: TrufflehogOptions): Promise<ScannerResult> {
   // SECRETS SCANNER — never cache. TruffleHog's `--json` output embeds the
   // plaintext secret value (Raw/RawV2 fields). Persisting raw stdout to
   // .aegis/scan-cache would write real secrets to disk, violating the
   // no-secret-persistence directive. Only normalized findings (secret stripped)
   // may be stored; the raw stdout stays in memory for the life of the scan.
   return scannerRunner.runScannerWithTimeout(
-    [await resolveScanner("trufflehog"), "filesystem", "--json", targetPath],
-    SCANNER_BUDGETS.trufflehog,
+    trufflehogArgv(await resolveScanner("trufflehog"), targetPath, options?.verification ?? false),
+    options?.timeoutMs ?? SCANNER_BUDGETS.trufflehog,
   );
 }

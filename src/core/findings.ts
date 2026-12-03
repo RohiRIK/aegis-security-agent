@@ -1,0 +1,80 @@
+/**
+ * Finding types shared by every scanner adapter, the de-duplicator and the
+ * report renderers.
+ *
+ * - `NormalizedFinding` is what one scanner adapter produces (one tool, one hit).
+ * - `AegisFinding` is the public `aegis/v2` shape written to `report.json` and
+ *   printed by `aegis scan --json`, after de-duplication across tools.
+ *
+ * Neither shape ever carries a plaintext secret. Secret scanners may set
+ * `secretHash` (sha256 of the matched value) on a `NormalizedFinding` so the
+ * de-duplicator can merge two tools' hits on the same credential; the hash is
+ * dropped before anything is serialized.
+ */
+
+export type Severity = "critical" | "high" | "medium" | "low" | "info";
+
+export const SEVERITY_ORDER: readonly Severity[] = ["critical", "high", "medium", "low", "info"];
+
+export function severityRank(severity: Severity): number {
+  return SEVERITY_ORDER.indexOf(severity);
+}
+
+/** External scanner binaries Aegis drives. */
+export type ExternalScannerName = "semgrep" | "trivy" | "trufflehog" | "gitleaks" | "njsscan";
+
+/** In-process regex scanners (see `core/patterns.ts`). */
+export type InternalScannerName =
+  | "custom-patterns"
+  | "gitleaks-replacement"
+  | "path-traversal"
+  | "hardcoded-ip"
+  | "weak-crypto";
+
+export type ScannerName = ExternalScannerName | InternalScannerName;
+
+export type NormalizedFinding = {
+  scanner: ScannerName;
+  ruleId: string;
+  message: string;
+  severity: Severity;
+  location?: {
+    file: string;
+    startLine?: number;
+    endLine?: number;
+  };
+  package?: string;
+  fingerprint?: string;
+  /** Remediation guidance shown in the report's Fix Guide column. */
+  fix?: string;
+  /** CWE ids as `CWE-<n>`, taken from the scanner's own metadata when it has any. */
+  cwe?: string[];
+  /** OWASP Top 10 labels as the scanner reported them (mapping lands in a later slice). */
+  owasp?: string[];
+  /** Every tool that reported this finding, after de-duplication. */
+  tools?: string[];
+  /**
+   * sha256 of the matched secret value, in memory only. Used to de-duplicate
+   * secret hits across tools. Never serialized.
+   */
+  secretHash?: string;
+};
+
+/** Public finding shape, schema `aegis/v2`. */
+export type AegisFinding = {
+  /** Primary tool (the one whose hit was kept when duplicates merged). */
+  tool: string;
+  ruleId: string;
+  title: string;
+  severity: Severity;
+  file?: string;
+  line?: number;
+  cwe: string[];
+  owasp: string[];
+  fix?: string;
+  fingerprint: string;
+  /** Every tool that reported this finding. */
+  tools: string[];
+  /** Affected package, for dependency findings. */
+  package?: string;
+};
