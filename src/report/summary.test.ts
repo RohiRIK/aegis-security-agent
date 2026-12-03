@@ -69,3 +69,37 @@ describe("buildSummary", () => {
     expect(buildSummary(reparsed).byTool.trivy?.critical).toBe(1);
   });
 });
+
+describe("parseReportDocument — round-1 fields", () => {
+  const doc = () => JSON.parse(JSON.stringify(buildReportDocument(report(), "1.0.0")));
+
+  test("keeps package versions, path context and tool warnings", () => {
+    const raw = doc();
+    raw.findings[0].packageName = "lodash";
+    raw.findings[0].installedVersion = "4.17.20";
+    raw.findings[0].fixedVersion = "4.17.21";
+    const parsed = parseReportDocument(JSON.stringify(raw));
+    expect(parsed.findings[0]).toMatchObject({ packageName: "lodash", installedVersion: "4.17.20", fixedVersion: "4.17.21" });
+    expect(parsed.findings.find((f) => f.file === "tests/a.ts")).toMatchObject({ context: "test", originalSeverity: "high" });
+    expect(parsed.tools.find((t) => t.name === "trufflehog")?.warning).toBe("w");
+  });
+
+  test("drops an unknown context, rejects a bad originalSeverity, and recomputes countsByTool", () => {
+    const raw = doc();
+    raw.findings[2].context = "<script>";
+    raw.countsByTool = { trivy: { critical: "lots" } };
+    const parsed = parseReportDocument(JSON.stringify(raw));
+    expect(parsed.findings[2]?.context).toBeUndefined();
+    expect(parsed.countsByTool?.trivy?.critical).toBe(1);
+    raw.findings[2].originalSeverity = "apocalyptic";
+    expect(() => parseReportDocument(JSON.stringify(raw))).toThrow("originalSeverity");
+  });
+});
+
+describe("renderReportMarkdown — path context", () => {
+  test("shows the mark next to the capped severity", async () => {
+    const { renderReportMarkdown } = await import("./markdown.ts");
+    const md = renderReportMarkdown(report());
+    expect(md).toContain("| low (test path; was high) |");
+  });
+});

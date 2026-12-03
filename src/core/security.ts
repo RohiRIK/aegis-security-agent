@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
-import { toRepoRelative } from "./dedupe.ts";
 import type { Severity, NormalizedFinding } from "./findings.ts";
+import { toRelativePath } from "./dedupe.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -81,7 +81,7 @@ export function semgrepWarnings(stdout: string, root?: string): string | undefin
     const type = Array.isArray(raw.type) ? String(raw.type[0]) : typeof raw.type === "string" ? raw.type : "error";
     const files = byType.get(type) ?? [];
     if (typeof raw.path === "string") {
-      const rel = root ? toRepoRelative(raw.path, root) : raw.path;
+      const rel = root ? toRelativePath(raw.path, root) : raw.path;
       if (!files.includes(rel)) files.push(rel);
     }
     byType.set(type, files);
@@ -169,9 +169,11 @@ function mapTrivySeverity(severity: string): Severity {
   }
 }
 
-export function semgrepToNormalized(findings: SemgrepFinding[], filePath: string): NormalizedFinding[] {
+export function semgrepToNormalized(findings: SemgrepFinding[], filePath: string, root?: string): NormalizedFinding[] {
   return findings.map((f) => {
-    const file = f.file ?? filePath;
+    // Fingerprint from the repo-relative path so the same tree checked out in
+    // two places yields the same fingerprint.
+    const file = root ? toRelativePath(f.file ?? filePath, root) : (f.file ?? filePath);
     return {
       scanner: "semgrep" as const,
       ruleId: `semgrep/${f.rule}`,
@@ -260,7 +262,7 @@ export function hashSecret(value: string): string {
  * NEVER copies the raw secret value into the finding: `Raw` is hashed in
  * memory for de-duplication and the hash is never serialized.
  */
-export function trufflehogToNormalized(stdout: string, options?: { verification?: boolean }): NormalizedFinding[] {
+export function trufflehogToNormalized(stdout: string, options?: { verification?: boolean; root?: string }): NormalizedFinding[] {
   const verification = options?.verification ?? false;
   const findings: NormalizedFinding[] = [];
   for (const line of stdout.split("\n")) {
@@ -277,9 +279,12 @@ export function trufflehogToNormalized(stdout: string, options?: { verification?
 
     const verified = result.Verified === true;
     const detector = result.DetectorName;
-    const location = extractTrufflehogLocation(result);
+    const rawLocation = extractTrufflehogLocation(result);
+    const location = rawLocation && options?.root ? { ...rawLocation, file: toRelativePath(rawLocation.file, options.root) } : rawLocation;
     const ruleId = `trufflehog/${detector}`;
-    const fingerprintParts = ["trufflehog", ruleId, location?.file ?? "", String(location?.line ?? 0), String(verified)];
+    // `verified` is deliberately not part of the fingerprint: toggling
+    // --verify-secrets must not change a finding's identity.
+    const fingerprintParts = ["trufflehog", ruleId, location?.file ?? "", String(location?.line ?? 0)];
 
     findings.push({
       scanner: "trufflehog" as const,

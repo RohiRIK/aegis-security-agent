@@ -27,6 +27,9 @@ exports[`SARIF golden output mixed Semgrep + Trivy findings 1`] = `
           "message": {
             "text": "Hardcoded JWT secret",
           },
+          "partialFingerprints": {
+            "aegis/v2": "abc123def456",
+          },
           "properties": {
             "cwe": [
               "CWE-798",
@@ -65,6 +68,9 @@ exports[`SARIF golden output mixed Semgrep + Trivy findings 1`] = `
           ],
           "message": {
             "text": "SQL injection via string concat",
+          },
+          "partialFingerprints": {
+            "aegis/v2": "def456abc123",
           },
           "properties": {
             "cwe": [
@@ -143,6 +149,9 @@ exports[`SARIF golden output mixed Semgrep + Trivy findings 1`] = `
           ],
           "message": {
             "text": "Lodash command injection",
+          },
+          "partialFingerprints": {
+            "aegis/v2": "ghi789jkl012",
           },
           "properties": {
             "cwe": [

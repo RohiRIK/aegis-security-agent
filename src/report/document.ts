@@ -1,5 +1,5 @@
 import { fromAegisFinding, toAegisFinding } from "../core/dedupe.ts";
-import type { AegisFinding } from "../core/findings.ts";
+import type { AegisFinding, PathContext, Severity } from "../core/findings.ts";
 import { countsByTool, emptyCounts, type SeverityCounts, type ToolCounts } from "../core/severity.ts";
 import type { ScanReport, ScannerRun } from "./types.ts";
 
@@ -61,7 +61,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Validates and loads a `report.json`. Throws with a readable message when it is not one. */
 /**
  * `summary.json` — the small file a cron job or dashboard reads. Per-tool
  * counts and tool status (version, ok/timeout/error/skipped, why) included, so
@@ -99,6 +98,87 @@ export function buildSummary(doc: AegisReportDocument) {
   };
 }
 
+const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
+
+function str(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function optStr(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function strList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+}
+
+/** A non-negative safe integer, or 0 — never a string that could reach a renderer. */
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
+function optCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined;
+}
+
+function severityOf(value: unknown, where: string): Severity {
+  if (typeof value === "string" && (SEVERITIES as readonly string[]).includes(value)) return value as Severity;
+  throw new Error(`${where} has an invalid severity (expected one of ${SEVERITIES.join(", ")})`);
+}
+
+function parseTool(raw: unknown): ScannerRun {
+  const t = isRecord(raw) ? raw : {};
+  const ruleCount = optCount(t.ruleCount);
+  return {
+    name: str(t.name, "unknown"),
+    version: str(t.version, "unknown"),
+    status: str(t.status, "unknown"),
+    durationMs: optCount(t.durationMs) ?? 0,
+    ...(optStr(t.detail) ? { detail: optStr(t.detail)! } : {}),
+    ...(ruleCount != null ? { ruleCount } : {}),
+    ...(optStr(t.installHint) ? { installHint: optStr(t.installHint)! } : {}),
+    ...(optStr(t.error) ? { error: optStr(t.error)! } : {}),
+    ...(optStr(t.warning) ? { warning: optStr(t.warning)! } : {}),
+  };
+}
+
+const PATH_CONTEXTS: readonly PathContext[] = ["test", "example"];
+
+function parseFinding(raw: unknown, index: number): AegisFinding {
+  if (!isRecord(raw)) throw new Error(`finding ${index} is not an object`);
+  const tool = str(raw.tool, "unknown");
+  const line = optCount(raw.line);
+  return {
+    tool,
+    ruleId: str(raw.ruleId),
+    title: str(raw.title),
+    severity: severityOf(raw.severity, `finding ${index}`),
+    ...(optStr(raw.file) ? { file: optStr(raw.file)! } : {}),
+    ...(line != null ? { line } : {}),
+    cwe: strList(raw.cwe),
+    owasp: strList(raw.owasp),
+    ...(optStr(raw.fix) ? { fix: optStr(raw.fix)! } : {}),
+    fingerprint: str(raw.fingerprint),
+    tools: strList(raw.tools).length > 0 ? strList(raw.tools) : [tool],
+    ...(optStr(raw.package) ? { package: optStr(raw.package)! } : {}),
+    ...(optStr(raw.packageName) ? { packageName: optStr(raw.packageName)! } : {}),
+    ...(optStr(raw.installedVersion) ? { installedVersion: optStr(raw.installedVersion)! } : {}),
+    ...(optStr(raw.fixedVersion) ? { fixedVersion: optStr(raw.fixedVersion)! } : {}),
+    ...(typeof raw.context === "string" && (PATH_CONTEXTS as readonly string[]).includes(raw.context)
+      ? { context: raw.context as PathContext }
+      : {}),
+    ...(raw.originalSeverity != null ? { originalSeverity: severityOf(raw.originalSeverity, `finding ${index} originalSeverity`) } : {}),
+  };
+}
+
+/**
+ * Validates and loads a `report.json`. Throws with a readable message when it
+ * is not one. The file is untrusted input (a report can come from anywhere),
+ * and `aegis report` renders it into HTML and Markdown, so every field is
+ * rebuilt with its declared type: counts become non-negative integers,
+ * severities must be one of the five levels, and text and list fields are
+ * forced to strings. Unknown extra keys are dropped.
+ */
 export function parseReportDocument(text: string): AegisReportDocument {
   let raw: unknown;
   try {
@@ -112,14 +192,33 @@ export function parseReportDocument(text: string): AegisReportDocument {
   if (!Array.isArray(raw.findings) || !Array.isArray(raw.tools)) {
     throw new Error("report is missing findings or tools");
   }
-  const doc = raw as unknown as AegisReportDocument;
-  return {
-    ...doc,
-    counts: { ...emptyCounts(), ...(isRecord(raw.counts) ? (raw.counts as Partial<SeverityCounts>) : {}) },
-    degraded: Array.isArray(raw.degraded) ? (raw.degraded as string[]) : [],
-    skipped: Array.isArray(raw.skipped) ? (raw.skipped as string[]) : [],
-    findings: doc.findings.map((f) => ({ ...f, cwe: f.cwe ?? [], owasp: f.owasp ?? [], tools: f.tools ?? [f.tool] })),
+  const rawCounts = isRecord(raw.counts) ? raw.counts : {};
+  const counts = emptyCounts();
+  for (const sev of SEVERITIES) counts[sev] = count(rawCounts[sev]);
+  const durationMs = optCount(raw.durationMs);
+  const filesScanned = optCount(raw.filesScanned);
+  const findings = raw.findings.map(parseFinding);
+  const doc: AegisReportDocument = {
+    schema: REPORT_SCHEMA,
+    aegisVersion: str(raw.aegisVersion, "unknown"),
+    repo: str(raw.repo, "unknown"),
+    target: str(raw.target),
+    commit: str(raw.commit, "unknown"),
+    date: str(raw.date),
+    ...(optStr(raw.startedAt) ? { startedAt: optStr(raw.startedAt)! } : {}),
+    ...(durationMs != null ? { durationMs } : {}),
+    ...(filesScanned != null ? { filesScanned } : {}),
+    counts,
+    rawFindingCount: count(raw.rawFindingCount) || findings.length,
+    degraded: strList(raw.degraded),
+    skipped: strList(raw.skipped),
+    tools: raw.tools.map(parseTool),
+    findings,
   };
+  // Per-tool counts are derived data: recompute them from the validated
+  // findings instead of trusting the file's copy.
+  doc.countsByTool = countsByTool(findings.map(fromAegisFinding), doc.tools.map((t) => t.name));
+  return doc;
 }
 
 /** Rebuilds the renderer input from a canonical document. */

@@ -25,7 +25,10 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
 - **`aegis scan --json` prints the `aegis/v2` report document** (see `docs/SCHEMA.md`) instead of the old summary-plus-findings object. `summary.json` gains `schema`, `total`, `rawFindingCount` and `skipped`.
 - **`--scanners` and `aegis-rules.json` now apply to every tool**, not only the built-in families: `--scanners semgrep,trivy` runs just those two, and `"scanners": {"trivy": {"enabled": false}}` turns Trivy off.
 - **`aegis report` now re-renders a catalogued scan** (`aegis report <run> [--format md|html|sarif|json]`). The old `.aegis/audit.jsonl` → SARIF conversion and its `--input` / `--output` flags are gone.
-- SARIF `partialFingerprints` are now keyed `aegis/v2` (they were `aegis/v1`), so code-scanning tools will treat existing alerts as new once.
+- SARIF result `fingerprints` are now keyed `aegis/v2` (they were `aegis/v1`), and results now also carry `partialFingerprints["aegis/v2"]`, which is what GitHub code scanning matches alerts on. The fingerprint values themselves change (repo-relative paths; see Fixed), so code-scanning tools treat existing alerts as new once.
+- **`--timeout` is clamped to 24 h** (86400 s); larger values used to overflow the timer.
+- `aegis scan --out` and `aegis report --output` write files with mode `0600`.
+- `.aegisignore` in the scan target is now only read for a trusted local target (never for a git-URL clone); see `--ignore-target-config` under Added.
 
 ### Added
 - **Orchestrator core** (`src/core/orchestrator.ts`): Semgrep, Trivy, TruffleHog, Gitleaks and njsscan run in parallel next to the built-in families, each under its own timeout (Semgrep 120 s, Trivy 60 s, TruffleHog 90 s, Gitleaks 90 s, njsscan 120 s; `aegis scan --timeout <seconds>` overrides all of them). A tool that is not installed is reported as *skipped* with an install hint; one that times out or exits with an unexpected code is *degraded* with its error, and the other tools' findings are still reported. `--strict-tools` makes a degraded tool exit `3`.
@@ -34,6 +37,9 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
 - `report.json` (the `aegis/v2` document) is written to every catalog run, and `aegis report` renders Markdown from it.
 - `aegis tools install zizmor` (pinned 1.33.1, via pipx or uv). zizmor is installed and reported by `tools status` but not yet run by `scan`.
 - Semgrep runs with `--metrics=off`.
+- `aegis scan --ignore-target-config`: skip the target's own `aegis-rules.json` and `.aegisignore` (for a local checkout you don't trust). A clone from a git URL always ignores both. Documented in `docs/CLI.md`.
+- A `WARNING: no external scanner ran` line on stderr when no external tool was installed or selected, since the result is then built-in pattern checks only.
+- Built-in secret matches carry an in-memory sha256 of the matched value (never serialized), so two different credentials on nearby lines are no longer merged by the cross-tool de-duplication.
 - Tests: the orchestrator (timeouts, crashes, missing tools, selection), de-duplication, the report document round trip, and that auto-update stays off unless `AEGIS_TOOLS_AUTO_UPDATE=1`.
 
 ### Changed
@@ -54,6 +60,10 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
 - The unused `aegis/v1` event model (`src/events/`: `AegisEvent`, `createEvent`, `emitEvent`) and `eventsToSarif`. Nothing in the scan path emitted events.
 
 ### Fixed
+- **Fingerprints no longer depend on the checkout path.** Semgrep, TruffleHog, Gitleaks and njsscan echo absolute paths, and their fingerprints were computed from them before the path was made repo-relative, so the same tree scanned from two directories (a CI workspace per run, say) produced different fingerprints. The parsers now hash the repo-relative path. TruffleHog's `verified` flag is also no longer part of its fingerprint, so `--verify-secrets` does not change a finding's identity.
+- `parseReportDocument` (used by `aegis report`) did not validate what it read: a hand-edited `report.json` could put a string in `counts` or an arbitrary `severity` and have it printed into the HTML and Markdown output. Counts are now non-negative integers, severities must be one of the five levels (otherwise the report is rejected), and text and list fields are forced to strings. Markdown output also escapes `degraded`, `skipped` and `severity`, and `escapeMdCell` now escapes `[ ] ( ) !` so a value cannot become a link or an image.
+- A timed-out tool left its child processes running (Semgrep's workers): tools now run in their own process group, which gets SIGTERM and then SIGKILL after 2 s. The timeout timer is cleared when the tool finishes.
+- `aegis tools status` column padding: the State and Version columns were padded after colouring, so the escape codes were counted as width and the columns did not line up.
 - `aegis-rules.json` `custom_scanners` was never read (the parser only knew `scanners`). Both keys are now accepted; `scanners` wins per scanner. This repo's own config is renamed to `scanners`, so its `hardcoded-ip: false` now takes effect.
 - `aegis scan --help` now lists `--scanners` (and every other accepted flag).
 - `aegis tools install --ci` was ignored; it now fails unless the tool ends up installed at its pin.
@@ -63,7 +73,7 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
 
 ### Docs
 - Rewrote README, `docs/README.md`, `docs/ARCHITECTURE.md` and `docs/CRON.md` for the scan-and-report orchestrator vision. Current behaviour is described as it is; 1.0 work (merged schema, de-duplication, OWASP / CWE mapping, zizmor, plugin) is marked planned and not claimed to work.
-- Added `docs/CLI.md` (matches `aegis --help` today, including flags that work but are missing from help), `docs/TOOLS.md` (licences, network use, install, TruffleHog verification), and an optional pre-commit snippet at `docs/examples/pre-commit-trufflehog.yaml` (TruffleHog 3.95.2, `--no-verification --no-update`).
+- Added `docs/CLI.md` (matches `aegis --help` today, including flags that work but are missing from help), `docs/TOOLS.md` (licences, network use, install, TruffleHog verification; Python tools are pinned by version only, with no archive hash), and an optional pre-commit snippet at `docs/examples/pre-commit-trufflehog.yaml` (TruffleHog 3.95.2, `--no-verification --no-update`).
 - `docs/SIEM.md` now describes shipping `report.json`, SARIF and `summary.json`; the `aegis/v1` audit-log section and its shipper configs are removed.
 - Added `docs/SCHEMA.md` (the `aegis/v2` report, finding fields, de-duplication rules). README, `docs/CLI.md` (regenerated from `--help`), `docs/TOOLS.md`, `docs/ARCHITECTURE.md`, `docs/CRON.md`, `docs/SECURITY-HARDENING.md` and `docs/agents/aegis.md` updated for the orchestrator core.
 - `docs/CRON.md` and `deploy/cron/targets.conf.sample` use real scanner names, state the real default (every installed tool and enabled built-in family), and the notify contract no longer claims a wrapper exit `2` reaches the notify command.

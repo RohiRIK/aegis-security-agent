@@ -16,7 +16,7 @@ A core tool that is not installed is reported as **skipped (not installed)** wit
 - **How Aegis runs it today:** `semgrep scan --config=p/security-audit --config=p/secrets --json --metrics=off <dir>`. Only findings with Semgrep severity `ERROR` are kept. CWE and OWASP ids are read from each rule's metadata.
 - **Licence:** The Semgrep engine is LGPL. Registry rules are fetched at runtime under the Semgrep Rules License; Aegis does not vendor rule text.
 - **Network:** Downloads rule packs from the Semgrep registry when those configs are used. `--metrics=off` turns off Semgrep's usage metrics. Your source stays on the machine. Results may be cached under `<cwd>/.aegis/scan-cache` (`0700` / `0600`, TTL 10 minutes).
-- **Install:** Manifest pin **1.158.0**: `pipx install semgrep==1.158.0`, falling back to `uv tool install semgrep==1.158.0`.
+- **Install:** Manifest pin **1.158.0**: `pipx install semgrep==1.158.0`, falling back to `uv tool install semgrep==1.158.0`. Python tools are pinned **by version only**: there is no archive hash to check (unlike Trivy and TruffleHog), so integrity rests on PyPI and your pip configuration.
 - **If missing:** **skipped (not installed)**, with the hint `aegis tools install semgrep`; other scanners still run.
 
 ### Trivy
@@ -52,7 +52,7 @@ If the binary is on `PATH`, `aegis scan` runs it. If not, the scanner is marked 
 
 ## zizmor (installed, not yet scanned)
 
-[zizmor](https://github.com/zizmorcore/zizmor) (MIT) checks GitHub Actions workflows. `aegis tools install` installs it at manifest pin **1.33.1** (`pipx install zizmor==1.33.1`, falling back to `uv tool install zizmor==1.33.1`), and `aegis tools status` reports it. It is **not yet invoked by `aegis scan`**; wiring it in is a later 1.0 slice. Until then, run it standalone (`zizmor .github/workflows`).
+[zizmor](https://github.com/zizmorcore/zizmor) (MIT) checks GitHub Actions workflows. `aegis tools install` installs it at manifest pin **1.33.1** (`pipx install zizmor==1.33.1`, falling back to `uv tool install zizmor==1.33.1`; pinned by version only, like Semgrep), and `aegis tools status` reports it. It is **not yet invoked by `aegis scan`**; wiring it in is a later 1.0 slice. Until then, run it standalone (`zizmor .github/workflows`).
 
 ## Optional pre-commit snippet
 

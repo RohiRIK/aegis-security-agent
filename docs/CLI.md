@@ -38,12 +38,13 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
     --scanners <a,b>             Run only these tools/built-in families
     --scanner-disable <a,b>      Do not run these tools/built-in families
     --scanner-enable-all         Override enabled:false in aegis-rules.json
-    --timeout <seconds>          Per-tool timeout (default: semgrep 120, trivy 60, trufflehog 90)
+    --timeout <seconds>          Per-tool timeout (default: semgrep 120, trivy 60, trufflehog 90; max 86400)
+    --ignore-target-config       Ignore the target's aegis-rules.json and .aegisignore (always ignored for git URLs)
     --verify-secrets             Opt in: let TruffleHog check candidate secrets with their providers (off by default)
     --strict-tools               Exit 3 if any tool timed out or crashed
 
   Output
-    --out, -o <file>             Also write a report; format from extension: .html .md .sarif .json
+    --out, -o <file>             Also write a report (mode 0600); format from extension: .html .md .sarif .json
     --no-catalog                 Skip saving the run to the ~/.aegis catalog
     --json                       Print the aegis/v2 report JSON to stdout
     --help, -h                   Show this help
@@ -62,8 +63,8 @@ Precedence: `--scanner-disable` > `--scanners` > `--scanner-enable-all` > `aegis
 
 ### Timeouts, crashes and missing tools
 
-- Every tool runs in parallel under its own budget: Semgrep 120 s, Trivy 60 s, TruffleHog 90 s, Gitleaks 90 s, njsscan 120 s. `--timeout <seconds>` replaces the budget for every external tool. The built-in families have no timeout.
-- A tool that runs past its budget is killed and reported as `timeout`. A tool that exits with an unexpected code (anything other than 0, or 0/1 for Semgrep and njsscan) is reported as `error` with its exit code and the last lines of its stderr, and its output is not parsed. Both are listed in `degraded` and in the summary line. The scan still exits 0 unless you pass `--strict-tools`.
+- Every tool runs in parallel under its own budget: Semgrep 120 s, Trivy 60 s, TruffleHog 90 s, Gitleaks 90 s, njsscan 120 s. `--timeout <seconds>` replaces the budget for every external tool (values above 86400 are clamped to 86400). The built-in families have no timeout.
+- A tool that runs past its budget is killed and reported as `timeout`. Each tool runs in its own process group: the group gets SIGTERM, and SIGKILL two seconds later if anything is still alive, so helper processes (Semgrep's workers) do not outlive the scan. A tool that exits with an unexpected code (anything other than 0, or 0/1 for Semgrep and njsscan) is reported as `error` with its exit code and the last lines of its stderr, and its output is not parsed. Both are listed in `degraded` and in the summary line. The scan still exits 0 unless you pass `--strict-tools`.
 - A tool that is not installed is `skipped (not installed)` with an install hint (`aegis tools install <name>` for the core tools). It is listed in `skipped`, not `degraded`.
 - Detection: the provisioned pin under `AEGIS_TOOLS_DIR` first (Trivy, TruffleHog), then `PATH`.
 
@@ -73,12 +74,25 @@ TruffleHog always runs with `--no-update`, so it cannot replace its own sha256-p
 
 ### Scan behaviour
 
-- Local path: used in place. The target is `realpath`'d. `aegis-rules.json` at the target root is honoured (see [README](../README.md#rules-configuration-aegis-rulesjson)).
-- Git URL (`http(s)`, `git://`, `ssh://`, or `git@host:path`): refused unless `--allow-untrusted`. Then a shallow clone (`--depth 1`) into a `0700` temp directory, optional `--branch` / `--subpath` (confined to the clone root), size check after clone (default 2048 MB), cleanup in `finally`, plus a sweep of `aegis-clone-*` temp dirs older than 24 hours. The clone's own `aegis-rules.json` is ignored.
+- Local path: used in place. The target is `realpath`'d. `aegis-rules.json` and `.aegisignore` at the target root are honoured unless you pass `--ignore-target-config` (see [Target config trust](#target-config-trust) and the [README](../README.md#rules-configuration-aegis-rulesjson)).
+- Git URL (`http(s)`, `git://`, `ssh://`, or `git@host:path`): refused unless `--allow-untrusted`. Then a shallow clone (`--depth 1`) into a `0700` temp directory, optional `--branch` / `--subpath` (confined to the clone root), size check after clone (default 2048 MB), cleanup in `finally`, plus a sweep of `aegis-clone-*` temp dirs older than 24 hours. The clone's own `aegis-rules.json` and `.aegisignore` are ignored.
 - File paths in findings are made relative to the scan root, then `exclude_paths` is applied and findings are de-duplicated across tools (see [SCHEMA.md](SCHEMA.md#de-duplication)).
 - Catalog (unless `--no-catalog`): `~/.aegis/<repo>/<YYYY-MM-DD>/<HHMMSS>/` containing `report.json`, `report.html`, `report.sarif` and `summary.json`. The date and `HHMMSS` segments are **UTC**. Override the root with `AEGIS_HOME`.
-- `--out <file>` writes one more report; the format comes from the extension (`.md`/`.markdown`, `.sarif`, `.json`, anything else HTML).
+- `--out <file>` writes one more report; the format comes from the extension (`.md`/`.markdown`, `.sarif`, `.json`, anything else HTML). The file is created with mode `0600`, and an existing file is tightened to `0600`, like the catalog. `aegis report --output` does the same.
 - `--json` writes the `aegis/v2` report document ([SCHEMA.md](SCHEMA.md)) to stdout. Without `--json`, a one-line summary plus one line per failed or not-installed tool goes to stderr.
+- When **no** external tool ran (none installed, or none selected), stderr gets a `WARNING: no external scanner ran` line, in both modes: the result is then built-in pattern checks only and is weak evidence of a clean tree.
+
+### Target config trust
+
+A scan target is attacker-controlled input whenever you scan code you did not write, and two files inside it can change what Aegis reports: `aegis-rules.json` (can disable tools and built-in families, pin severities, widen `exclude_paths`) and `.aegisignore` (hides paths from the built-in scanners). `.gitignore` is also read by the built-in walker, as a build-output filter; it is not covered by this switch.
+
+| Target | `aegis-rules.json` | `.aegisignore` |
+|--------|--------------------|----------------|
+| Local path | honoured | honoured |
+| Local path with `--ignore-target-config` | ignored | ignored |
+| Git URL (`--allow-untrusted`) | always ignored | always ignored |
+
+Use `--ignore-target-config` for a local checkout of a repo you do not trust (a PR from a fork, a vendor drop), so the repo cannot silence the scan that judges it. The flags (`--scanners`, `--scanner-disable`) are not affected: they come from you, not from the target.
 
 ### Exit codes
 

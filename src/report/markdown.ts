@@ -3,12 +3,16 @@ import { contextNote } from "../core/path-context.ts";
 import { fixGuidance } from "./fix-guide.ts";
 import type { ScanReport } from "./types.ts";
 
-/** Escapes text for a Markdown table cell: pipes, newlines, backticks and HTML. */
+/**
+ * Escapes text for a Markdown table cell: backslashes, pipes, backticks, link
+ * and image syntax (`[ ] ( ) !`), HTML angle brackets and newlines.
+ */
 export function escapeMdCell(value: string): string {
   return value
     .replace(/\\/g, "\\\\")
     .replace(/\|/g, "\\|")
     .replace(/`/g, "\\`")
+    .replace(/[[\]()!]/g, (c) => `\\${c}`)
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/\r?\n/g, " ");
@@ -29,17 +33,17 @@ export function renderReportMarkdown(report: ScanReport): string {
   const lines: string[] = [];
   lines.push(`# Aegis scan — ${escapeMdCell(report.repo)}`);
   lines.push("");
-  lines.push(`- Target: \`${report.target.replace(/`/g, "")}\``);
+  lines.push(`- Target: \`${report.target.replace(/[`\r\n]/g, "")}\``);
   lines.push(`- Commit: ${escapeMdCell(report.commit)}`);
   lines.push(`- Date (UTC): ${escapeMdCell(report.startedAt ?? report.date)}`);
   if (report.toolVersion) lines.push(`- Aegis: ${escapeMdCell(report.toolVersion)}`);
   const dedupe =
     report.rawFindingCount != null && report.rawFindingCount !== report.findings.length
-      ? ` (${report.rawFindingCount} before de-duplication)`
+      ? ` (${Number(report.rawFindingCount) | 0} before de-duplication)`
       : "";
-  lines.push(`- Findings: ${report.findings.length}${dedupe} — critical ${c.critical}, high ${c.high}, medium ${c.medium}, low ${c.low}, info ${c.info}`);
-  if (report.degraded.length > 0) lines.push(`- **Degraded (timed out or crashed):** ${report.degraded.join(", ")}`);
-  if (report.skipped && report.skipped.length > 0) lines.push(`- Skipped (not installed): ${report.skipped.join(", ")}`);
+  lines.push(`- Findings: ${report.findings.length}${dedupe} — critical ${Number(c.critical) | 0}, high ${Number(c.high) | 0}, medium ${Number(c.medium) | 0}, low ${Number(c.low) | 0}, info ${Number(c.info) | 0}`);
+  if (report.degraded.length > 0) lines.push(`- **Degraded (timed out or crashed):** ${report.degraded.map(escapeMdCell).join(", ")}`);
+  if (report.skipped && report.skipped.length > 0) lines.push(`- Skipped (not installed): ${report.skipped.map(escapeMdCell).join(", ")}`);
   lines.push("");
 
   lines.push("## Findings");
@@ -54,7 +58,7 @@ export function renderReportMarkdown(report: ScanReport): string {
     );
     for (const f of sorted) {
       lines.push(
-        `| ${f.severity}${contextNote(f) ? ` (${contextNote(f)})` : ""} | ${escapeMdCell(f.ruleId)}<br>${escapeMdCell(f.message)} | ${escapeMdCell(location(f))} | ${escapeMdCell((f.tools ?? [f.scanner]).join(", "))} | ${escapeMdCell((f.cwe ?? []).join(", ") || "—")} | ${escapeMdCell(fixGuidance(f))} |`,
+        `| ${escapeMdCell(f.severity)}${contextNote(f) ? ` (${escapeMdCell(contextNote(f)!)})` : ""} | ${escapeMdCell(f.ruleId)}<br>${escapeMdCell(f.message)} | ${escapeMdCell(location(f))} | ${escapeMdCell((f.tools ?? [f.scanner]).join(", "))} | ${escapeMdCell((f.cwe ?? []).join(", ") || "—")} | ${escapeMdCell(fixGuidance(f))} |`,
       );
     }
   }

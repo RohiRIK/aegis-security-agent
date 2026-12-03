@@ -84,7 +84,8 @@ export type ScanDirectoryOptions = {
    * Whether to honour an `aegis-rules.json` found inside the scan target. It is
    * attacker-controlled for a cloned remote repo — a repo could otherwise
    * silence the scanners that judge it — so callers opt in only for local
-   * targets the operator chose.
+   * targets the operator chose. Also gates the target's `.aegisignore`, which
+   * can hide files from the built-in scan the same way (`.gitignore` is always read).
    */
   trustTargetConfig?: boolean;
   /** Per-tool timeout override in ms (`--timeout`); default is each tool's own budget. */
@@ -119,7 +120,7 @@ export function summarizeStderr(stderr: string, max = 300): string {
 export function classifyResult(tool: ExternalTool, result: ScannerResult): { status: string; error?: string } {
   if (result.status === "timeout") {
     const ms = result.durationMs;
-    return { status: "timeout", error: `timed out after ${ms < 1000 ? `${Math.round(ms)}ms` : `${Math.round(ms / 1000)}s`}` };
+    return { status: "timeout", error: `timed out after ${ms < 1000 ? `${Math.round(ms)}ms` : `${Number((ms / 1000).toFixed(1))}s`}` };
   }
   if (result.status === "error") return { status: "error", error: summarizeStderr(result.stderr) || "failed to start" };
   if (result.status === "cached") return { status: "cached" };
@@ -153,7 +154,7 @@ function externalSpecs(opts: { verifySecrets: boolean }): ExternalSpec[] {
       tool: "semgrep",
       detail: `rule packs: ${SEMGREP_CONFIGS.join(", ")} (fetched from the registry at run time) — ERROR-severity results only`,
       run: (dir, timeoutMs) => wrapSemgrep(dir, { timeoutMs }),
-      parse: (stdout, dir) => semgrepToNormalized(parseSemgrepFindings(stdout), dir),
+      parse: (stdout, dir) => semgrepToNormalized(parseSemgrepFindings(stdout), dir, dir),
       warnings: (stdout, dir) => semgrepWarnings(stdout, dir),
     },
     {
@@ -169,7 +170,7 @@ function externalSpecs(opts: { verifySecrets: boolean }): ExternalSpec[] {
         ? "filesystem mode, --no-update; verification ON (--verify-secrets): candidate secrets are checked against their providers — verified hits CRITICAL, others HIGH"
         : "filesystem mode, --no-update --no-verification (secrets are never sent to providers) — hits are HIGH",
       run: (dir, timeoutMs) => wrapTrufflehog(dir, { timeoutMs, verification: opts.verifySecrets }),
-      parse: (stdout) => trufflehogToNormalized(stdout, { verification: opts.verifySecrets }),
+      parse: (stdout, dir) => trufflehogToNormalized(stdout, { verification: opts.verifySecrets, root: dir }),
     },
     {
       // gitleaks output embeds the plaintext secret, so — like TruffleHog — it is
@@ -177,13 +178,13 @@ function externalSpecs(opts: { verifySecrets: boolean }): ExternalSpec[] {
       tool: "gitleaks",
       detail: "optional — directory mode, default gitleaks rule set; never cached (raw output embeds secrets)",
       run: (dir, timeoutMs) => runScannerWithTimeout(gitleaksArgv(dir), timeoutMs ?? SCANNER_BUDGETS.trufflehog),
-      parse: (stdout) => gitleaksToNormalized(stdout),
+      parse: (stdout, dir) => gitleaksToNormalized(stdout, dir),
     },
     {
       tool: "njsscan",
       detail: "optional — Node.js SAST, semantic rules for express/template injection sinks",
       run: (dir, timeoutMs) => runScannerWithTimeout(njsscanArgv(dir), timeoutMs ?? SCANNER_BUDGETS.semgrep),
-      parse: (stdout) => njsscanToNormalized(stdout),
+      parse: (stdout, dir) => njsscanToNormalized(stdout, dir),
     },
   ];
 }
@@ -232,6 +233,7 @@ async function runBuiltins(
   dir: string,
   selection: ScannerSelection,
   config: RulesConfig,
+  trustTargetConfig: boolean,
 ): Promise<{ outcomes: ScannerOutcome[]; filesScanned: number }> {
   const active = enabledBuiltins(selection, config);
   const severityOverrides: Partial<Record<BuiltinScannerName, ReturnType<typeof severityOverride>>> = {};
@@ -249,6 +251,7 @@ async function runBuiltins(
         extraIgnorePatterns: config.exclude_paths,
         severityOverrides,
         entropyOverrides,
+        useTargetIgnoreFile: trustTargetConfig,
       })
     : { findings: [], filesScanned: 0, durationByScanner: {} as Record<string, number>, truncated: false };
 
@@ -311,7 +314,7 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
   const specs = externalSpecs({ verifySecrets: options?.verifySecrets ?? false });
 
   const [builtinResult, ...externals] = await Promise.all([
-    runBuiltins(dir, selection, config),
+    runBuiltins(dir, selection, config, options?.trustTargetConfig ?? false),
     ...specs.map((spec) => runExternal(spec, dir, { selection, config, timeoutMs: options?.timeoutMs, locate })),
   ]);
 

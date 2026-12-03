@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { dedupeFindings, fromAegisFinding, isSameFinding, relativizeFinding, toAegisFinding, toRepoRelative } from "./dedupe.ts";
+import { dedupeFindings, fromAegisFinding, isSameFinding, relativizeFinding, toAegisFinding, toRelativePath } from "./dedupe.ts";
 import type { NormalizedFinding } from "./findings.ts";
 
 function f(partial: Partial<NormalizedFinding> & Pick<NormalizedFinding, "scanner" | "ruleId">): NormalizedFinding {
@@ -162,7 +162,7 @@ describe("aegis/v2 conversion", () => {
   });
 });
 
-describe("toRepoRelative / relativizeFinding — consistent repo-relative paths", () => {
+describe("toRelativePath / relativizeFinding — consistent repo-relative paths", () => {
   test.each([
     ["/repo/src/a.ts", "src/a.ts"],
     ["./src/a.ts", "src/a.ts"],
@@ -171,11 +171,11 @@ describe("toRepoRelative / relativizeFinding — consistent repo-relative paths"
     ["/elsewhere/a.ts", "/elsewhere/a.ts"],
     ["/repository/a.ts", "/repository/a.ts"],
   ])("%s → %s", (input, expected) => {
-    expect(toRepoRelative(input, "/repo")).toBe(expected);
+    expect(toRelativePath(input, "/repo")).toBe(expected);
   });
 
   test("a tool that echoes the root's realpath still gets a repo-relative path", () => {
-    expect(toRepoRelative("/private/tmp/scan/src/a.ts", "/tmp/scan", "/private/tmp/scan")).toBe("src/a.ts");
+    expect(toRelativePath("/private/tmp/scan/src/a.ts", "/tmp/scan", "/private/tmp/scan")).toBe("src/a.ts");
     const out = relativizeFinding(
       f({ scanner: "trufflehog", ruleId: "r", location: { file: "/private/tmp/scan/k.pem", startLine: 1 } }),
       "/tmp/scan",

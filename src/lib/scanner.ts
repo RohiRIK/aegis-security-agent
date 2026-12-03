@@ -42,24 +42,76 @@ export const SCANNER_BUDGETS = {
   trufflehog: 90_000,
 } as const;
 
-export async function runScannerWithTimeout(argv: string[], budgetMs: number): Promise<ScannerResult> {
+/** How long a timed-out tool gets to exit after SIGTERM before its whole group is SIGKILLed. */
+export const KILL_GRACE_MS = 2_000;
+
+function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Stops a tool and everything it spawned. Tools run as the leader of their own
+ * process group (`detached`), so `-pid` reaches grandchildren too (Semgrep
+ * forks workers that a plain `proc.kill()` leaves running). SIGTERM first,
+ * SIGKILL for whatever is still in the group after the grace period.
+ */
+async function killProcessGroup(proc: { pid: number; kill: (signal?: number | NodeJS.Signals) => void }, graceMs: number): Promise<void> {
+  const { pid } = proc;
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    try {
+      proc.kill("SIGTERM");
+    } catch {
+      return;
+    }
+  }
+  const deadline = performance.now() + graceMs;
+  while (groupAlive(pid) && performance.now() < deadline) await Bun.sleep(25);
+  if (groupAlive(pid)) {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      try {
+        proc.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+  }
+}
+
+export async function runScannerWithTimeout(
+  argv: string[],
+  budgetMs: number,
+  options?: { killGraceMs?: number },
+): Promise<ScannerResult> {
   const startedAt = performance.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
   try {
     const proc = Bun.spawn(argv, {
       stdout: "pipe",
       stderr: "pipe",
+      // Own process group, so a timeout can kill grandchildren (see killProcessGroup).
+      detached: true,
     });
 
     const timeout = new Promise<{ status: "timeout" }>((resolve) => {
-      setTimeout(() => resolve({ status: "timeout" }), budgetMs);
+      timer = setTimeout(() => resolve({ status: "timeout" }), budgetMs);
     });
 
     const completion = proc.exited.then((exitCode) => ({ status: "completed" as const, exitCode }));
     const outcome = await Promise.race([completion, timeout]);
+    clearTimeout(timer);
 
     if (outcome.status === "timeout") {
-      proc.kill();
+      await killProcessGroup(proc, options?.killGraceMs ?? KILL_GRACE_MS);
       return {
         status: "timeout",
         exitCode: -1,
@@ -85,6 +137,7 @@ export async function runScannerWithTimeout(argv: string[], budgetMs: number): P
       durationMs,
     };
   } catch (error) {
+    clearTimeout(timer);
     // Binary not found, not executable, or stream read failure — degrade
     // instead of throwing so a missing scanner never aborts the whole scan.
     return {

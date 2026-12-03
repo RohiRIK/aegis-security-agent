@@ -124,7 +124,7 @@ Full command reference: [`docs/CLI.md`](docs/CLI.md). Report schema: [`docs/SCHE
 
 ## Rules configuration (`aegis-rules.json`)
 
-For a **local** target, Aegis reads `aegis-rules.json` at the scan root if present. A cloned git URL is untrusted, so that file is ignored and defaults apply.
+For a **local** target, Aegis reads `aegis-rules.json` at the scan root if present. A cloned git URL is untrusted, so that file (and the clone's `.aegisignore`) is ignored and defaults apply. For a local checkout you don't trust, pass `--ignore-target-config` to do the same.
 
 The parser accepts this shape (unknown keys are ignored):
 

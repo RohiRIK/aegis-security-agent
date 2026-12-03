@@ -7,24 +7,17 @@ import { severityRank, type AegisFinding, type NormalizedFinding } from "./findi
 export const DEDUPE_LINE_WINDOW = 2;
 
 /**
- * Rewrites a finding's file path to be relative to the scan root, with POSIX
- * separators and no `./` or `a/../` segments. Scanners disagree: Semgrep and
- * TruffleHog echo the absolute target, Trivy and the built-ins report
+/**
+ * Rewrites a file path to be relative to the scan root, with POSIX separators
+ * and no `./` or `a/../` segments. Scanners disagree: Semgrep, TruffleHog,
+ * Gitleaks and njsscan echo the absolute target, Trivy and the built-ins report
  * root-relative paths, and on some systems a tool reports the root's realpath
  * (`/private/tmp/...` for `/tmp/...`) — pass it as `realRoot`. A path outside
- * the root is left absolute, so it is never mistaken for a repo file.
+ * the root is left absolute, so it is never mistaken for a repo file. Parsers
+ * call this *before* fingerprinting, so a fingerprint never depends on where
+ * the tree is checked out.
  */
-export function relativizeFinding(finding: NormalizedFinding, root: string, realRoot?: string): NormalizedFinding {
-  const file = finding.location?.file;
-  if (!file) return finding;
-  const rel = toRepoRelative(file, root, realRoot);
-  if (rel === file) return finding;
-  return { ...finding, location: { ...finding.location!, file: rel } };
-}
-
-/** The repo-relative POSIX form of `file` (see `relativizeFinding`). */
-export function toRepoRelative(file: string, root: string, realRoot?: string): string {
-  const posix = file.split(sep).join("/");
+export function toRelativePath(file: string, root: string, realRoot?: string): string {
   if (isAbsolute(file)) {
     for (const base of realRoot && realRoot !== root ? [root, realRoot] : [root]) {
       const rel = relative(base, file);
@@ -32,8 +25,18 @@ export function toRepoRelative(file: string, root: string, realRoot?: string): s
     }
     return file;
   }
+  const posix = file.split(sep).join("/");
   const normalized = posixPath.normalize(posix).replace(/^(?:\.\/)+/, "");
   return normalized === "." ? posix : normalized;
+}
+
+/** Applies {@link toRelativePath} to a finding's location (a no-op when already relative). */
+export function relativizeFinding(finding: NormalizedFinding, root: string, realRoot?: string): NormalizedFinding {
+  const file = finding.location?.file;
+  if (!file) return finding;
+  const rel = toRelativePath(file, root, realRoot);
+  if (rel === file) return finding;
+  return { ...finding, location: { ...finding.location!, file: rel } };
 }
 
 function lineOf(f: NormalizedFinding): number | undefined {
