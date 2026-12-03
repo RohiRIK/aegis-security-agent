@@ -8,7 +8,6 @@ function report(overrides?: Partial<ScanReport>): ScanReport {
     target: "/tmp/demo",
     date: "2026-07-24",
     commit: "abc1234",
-    verdict: "RISKY",
     counts: { critical: 0, high: 1, medium: 0, low: 0, info: 0 },
     findings: [
       {
@@ -34,10 +33,11 @@ describe("escapeHtml", () => {
 });
 
 describe("renderReportHtml", () => {
-  test("includes verdict, repo, finding, counts", () => {
+  test("includes repo, finding, counts and no verdict wording", () => {
     const html = renderReportHtml(report());
     expect(html).toContain("<!doctype html>");
-    expect(html).toContain("RISKY");
+    expect(html).toContain("1 finding<");
+    expect(html).not.toMatch(/verdict|RISKY|BLOCKED|SAFE/i);
     expect(html).toContain("demo");
     expect(html).toContain("semgrep/rule.x");
     expect(html).toContain("src/a.ts:4");

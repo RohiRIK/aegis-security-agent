@@ -1,3 +1,5 @@
+> **Historical document.** It describes features removed when Aegis became a scan-and-report tool (OpenCode plugin, Claude hooks, sandbox/Docker, HITL, `aegis install`, `aegis verdict`, SAFE/RISKY/BLOCKED verdicts, `aegis-policy.json`). Kept for reference until the docs rewrite; do not follow its install or command instructions.
+
 Building a Secure CLI-Based AI Development Agent – Practical Implementation Guide
 To turn your PRD for a super-secure AI coding agent into a real system, this report compiles best practices, evaluates your current security stack, and provides concrete recommendations. Key actions include enforcing a zero-trust policy via hooks, isolating code execution and secrets, integrating automated security scans at every step, and leveraging existing AI tool capabilities where possible. Below is a summary of top recommendations, followed by detailed analysis and comparisons.
 

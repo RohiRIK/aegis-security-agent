@@ -41,12 +41,7 @@ import {
   njsscanArgv,
   njsscanToNormalized,
 } from "../core/external-scanners.ts";
-import {
-  computeVerdict,
-  tallySeverities,
-  VERDICT_EXIT_CODE,
-  SCAN_ERROR_EXIT_CODE,
-} from "../core/verdict.ts";
+import { tallySeverities, SCAN_ERROR_EXIT_CODE } from "../core/severity.ts";
 import { findingsToSarif } from "../sarif/builder.ts";
 import { renderReportHtml } from "../report/html.ts";
 import { writeReportCatalog } from "../report/catalog.ts";
@@ -279,7 +274,7 @@ async function runBuiltins(
 
 /**
  * Optional third-party scanner. Absent binary ⇒ `skipped`, never `degraded`:
- * an optional tool must not silently change a verdict by its absence.
+ * an optional tool's absence is reported, not treated as a failed scan.
  */
 async function runOptionalScanner(
   name: "gitleaks" | "njsscan",
@@ -359,7 +354,6 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
 
   const findings = outcomes.flatMap((o) => o.findings);
   const counts = tallySeverities(findings);
-  const verdict = computeVerdict(counts);
   const degraded = outcomes.filter((o) => o.degraded).map((o) => o.run.name);
 
   return {
@@ -367,7 +361,6 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
     target: dir,
     date: today(),
     commit: await getCommit(dir),
-    verdict,
     counts,
     findings,
     degraded,
@@ -378,7 +371,7 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
 function printSummary(report: ScanReport, catalogPath: string | null): void {
   const { counts } = report;
   process.stderr.write(
-    `[AEGIS] ${report.verdict} — ${report.repo} (${report.commit}) ` +
+    `[AEGIS] Scan complete — ${report.repo} (${report.commit}) ` +
       `C:${counts.critical} H:${counts.high} M:${counts.medium} L:${counts.low} I:${counts.info}` +
       `${report.degraded.length > 0 ? ` | DEGRADED: ${report.degraded.join(",")}` : ""}\n`,
   );
@@ -569,12 +562,11 @@ export async function runScan(flags: ScanFlags): Promise<number> {
     const version = await getPackageVersion();
     const sarif = findingsToSarif(report.findings, version);
     const html = renderReportHtml(report);
-    const verdictJson = {
+    const summary = {
       repo: report.repo,
       target: report.target,
       date: report.date,
       commit: report.commit,
-      verdict: report.verdict,
       findings: report.counts,
       degraded: report.degraded,
     };
@@ -582,8 +574,8 @@ export async function runScan(flags: ScanFlags): Promise<number> {
     let catalogPath: string | null = null;
     if (!flags.noCatalog) {
       catalogPath = await writeReportCatalog(
-        { repo: report.repo, date: report.date, verdict: report.verdict },
-        { html, sarif, verdict: verdictJson },
+        { repo: report.repo, date: report.date },
+        { html, sarif, summary },
       );
     }
 
@@ -592,12 +584,13 @@ export async function runScan(flags: ScanFlags): Promise<number> {
     }
 
     if (flags.json) {
-      process.stdout.write(JSON.stringify({ ...verdictJson, findings: report.findings, counts: report.counts }, null, 2) + "\n");
+      process.stdout.write(JSON.stringify({ ...summary, findings: report.findings, counts: report.counts }, null, 2) + "\n");
     } else {
       printSummary(report, catalogPath);
     }
 
-    return VERDICT_EXIT_CODE[report.verdict];
+    // Aegis reports findings; it never gates. Exit 0 whenever the scan ran.
+    return 0;
   } catch (error) {
     process.stderr.write(`[AEGIS] Scan error: ${error instanceof Error ? error.message : String(error)}\n`);
     return SCAN_ERROR_EXIT_CODE;

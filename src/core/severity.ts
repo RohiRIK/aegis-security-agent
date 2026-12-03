@@ -8,15 +8,11 @@ export type SeverityCounts = {
   info: number;
 };
 
-export type Verdict = "SAFE" | "RISKY" | "BLOCKED";
-
-/** Exit codes for the headless `aegis scan` contract. */
-export const VERDICT_EXIT_CODE: Record<Verdict, number> = {
-  SAFE: 0,
-  RISKY: 1,
-  BLOCKED: 2,
-};
-
+/**
+ * Exit code for `aegis scan` when it could not run (bad target, clone failure,
+ * runtime error). A scan that ran exits 0 regardless of what it found: Aegis
+ * reports findings, it never gates on them.
+ */
 export const SCAN_ERROR_EXIT_CODE = 3;
 
 export function emptyCounts(): SeverityCounts {
@@ -29,16 +25,4 @@ export function tallySeverities(findings: NormalizedFinding[]): SeverityCounts {
     counts[finding.severity satisfies AegisEventSeverity] += 1;
   }
   return counts;
-}
-
-/**
- * Verdict rules (from docs/agents/aegis.md):
- * - Any CRITICAL           → BLOCKED
- * - Any HIGH or MEDIUM     → RISKY
- * - Otherwise (LOW/INFO)   → SAFE
- */
-export function computeVerdict(counts: SeverityCounts): Verdict {
-  if (counts.critical > 0) return "BLOCKED";
-  if (counts.high > 0 || counts.medium > 0) return "RISKY";
-  return "SAFE";
 }

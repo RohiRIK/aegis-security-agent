@@ -12,12 +12,6 @@ export function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-const VERDICT_COLOR: Record<ScanReport["verdict"], string> = {
-  SAFE: "#1a7f37",
-  RISKY: "#bf8700",
-  BLOCKED: "#cf222e",
-};
-
 const SEVERITY_ORDER: AegisEventSeverity[] = ["critical", "high", "medium", "low", "info"];
 
 /** RGB triplets so the same hue works as a solid fill and as a translucent cell. */
@@ -246,7 +240,6 @@ function renderFooter(report: ScanReport): string {
  * report stays interactive without JavaScript.
  */
 export function renderReportHtml(report: ScanReport): string {
-  const color = VERDICT_COLOR[report.verdict];
   const c = report.counts;
   const degraded =
     report.degraded.length > 0
@@ -282,7 +275,7 @@ export function renderReportHtml(report: ScanReport): string {
   body { font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 2rem; background: var(--bg); color: var(--text); }
   .wrap { max-width: 1100px; margin: 0 auto; }
   header { display: flex; align-items: center; gap: 1rem; margin-bottom: 1.5rem; }
-  .verdict { font-weight: 700; font-size: 1.5rem; padding: .25rem .9rem; border-radius: 8px; color: #fff; background: ${color}; }
+  .total { font-weight: 700; font-size: 1.5rem; padding: .25rem .9rem; border-radius: 8px; background: var(--chip); color: var(--text); white-space: nowrap; }
   h1 { font-size: 1.25rem; margin: 0; }
   h2 { font-size: .95rem; margin: 1.5rem 0 .5rem; }
   .meta { color: var(--muted); font-size: .85rem; }
@@ -334,7 +327,7 @@ export function renderReportHtml(report: ScanReport): string {
 <body>
 <div class="wrap">
   <header>
-    <span class="verdict">${escapeHtml(report.verdict)}</span>
+    <span class="total">${report.findings.length} ${report.findings.length === 1 ? "finding" : "findings"}</span>
     <div>
       <h1>${escapeHtml(report.repo)}</h1>
       <div class="meta">${escapeHtml(report.target)} · ${escapeHtml(report.date)} · ${escapeHtml(report.commit)}</div>

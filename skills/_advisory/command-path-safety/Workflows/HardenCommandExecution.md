@@ -20,7 +20,7 @@ Use when code builds shell commands, launches subprocesses, or passes untrusted 
 - [ ] Dynamic shell construction paths are removed or tightly constrained.
 - [ ] Cross-language command execution patterns are consistently hardened.
 
-## Escalate To @aegis When
+## Run an Aegis scan when
 
 - You need exploitability assessment for an existing injection path.
 - The flow executes downloaded or attacker-supplied programs.

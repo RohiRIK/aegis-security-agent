@@ -1,9 +1,17 @@
 ---
-name: command-path-safety
-description: "USE WHEN hardening command execution, path handling, or installer boundaries."
+status: advisory
+holding: true
 ---
 
-# Command Path Safety
+# Command & path safety (advisory)
+
+> **Advisory reference, not an active skill.** This content was moved out of
+> `docs/skills/CommandPathSafety/` when Aegis dropped command gating and became a
+> scan-and-report tool. Nothing here blocks, denies or gates a command: it is
+> hardening guidance only. It is parked here so the knowledge-skills slice can fold
+> it into the CWE-78 (OS command injection) and CWE-22 (path traversal) playbooks.
+
+## Overview
 
 Treat commands and paths as structured, validated inputs.
 
@@ -27,5 +35,5 @@ Treat commands and paths as structured, validated inputs.
 
 ## Not This Skill
 
-- Not for exploit scanning, malware analysis, or final security verdicts.
-- Hand off to @aegis for deep audits, exploitability assessment, or repo-wide review.
+- Not for exploit scanning or malware analysis.
+- Use an Aegis scan report for repo-wide findings and exploitability review.

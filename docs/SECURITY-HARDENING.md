@@ -1,3 +1,5 @@
+> **Partly historical.** Mentions of verdicts, hooks and the OpenCode plugin refer to features removed when Aegis became a scan-and-report tool. The scan-path hardening controls described here still apply. A docs rewrite follows.
+
 # Security Hardening — `feat/dual-purpose-pivot`
 
 Audit of the dual-purpose scanner (`aegis scan`, cloud git-URL targeting, HTML/SARIF

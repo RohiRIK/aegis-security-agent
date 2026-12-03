@@ -6,7 +6,6 @@
 # Secrets
 .env
 .env.*
-!.env.schema
 *.pem
 *.key
 *_rsa
@@ -27,11 +26,7 @@ binaries/
 # Workspace / editor config
 .claude/
 .sisyphus/
-.opencode/
 .cursor/
-
-# Graphify knowledge graph output
-graphify-out/
 
 # Python artifacts (not a Python project — keep clean)
 __pycache__/

@@ -53,7 +53,7 @@ crontab -e
 - `AEGIS_HOME`: Override the default `~/.aegis` directory (default: `$HOME/.aegis`)
 - `AEGIS_BIN`: Command used to invoke Aegis (default: `bun $HOME/projects/aegis-security-agent/dist/cli/index.js`). Override with a globally installed `aegis` or a different runner, e.g. `AEGIS_BIN=aegis`.
 - `AEGIS_NOTIFY_CMD`: Optional command to call after each scan run. Receives two arguments:
-  - Exit code of the scan job (0=SAFE, 1=RISKY, 2=BLOCKED, 3=ERROR)
+  - Highest exit code across the scan jobs (0 = every scan ran, 3 = at least one scan could not run). Findings never change the exit code.
   - Number of targets scanned
 
 Example notification script (Telegram via Hermes cron-independent):
@@ -62,17 +62,16 @@ Example notification script (Telegram via Hermes cron-independent):
 EXIT_CODE=$1
 TARGET_COUNT=$2
 
-STATUS_MAP=(SAFE RISKY BLOCKED ERROR)
-STATUS=${STATUS_MAP[$EXIT_CODE]:-UNKNOWN}
-
-# Only notify on issues or errors
+# Only notify when a scan could not run
 if [[ $EXIT_CODE -ne 0 ]]; then
     hermes send-message \
         --to gabriel \
-        --message "🚨 Aegis scan alert: $STATUS on $TARGET_COUNT target(s)" \
+        --message "🚨 Aegis scan error (exit $EXIT_CODE) on $TARGET_COUNT target(s)" \
         --priority high
 fi
 ```
+
+To alert on findings, read the latest `summary.json` under `$AEGIS_HOME/<repo>/<date>/<run>/`.
 
 Make it executable: `chmod +x ~/.aegis/notify-aegis.sh`
 
@@ -159,11 +158,11 @@ or set `exclude_paths` for the built-in file walk (see [README](../README.md#rul
 ### Output Format
 Every run writes a self-contained catalog per target — no format flag needed.
 The wrapper invokes `aegis scan --target <path>`, which produces all three
-artifacts under `$AEGIS_HOME/<repo>/<date>/<verdict>/`:
+artifacts under `$AEGIS_HOME/<repo>/<date>/<HHMMSS>/`:
 
 - `report.html` — self-contained HTML report (inline CSS, no external assets)
 - `report.sarif` — SARIF 2.1.0 for CI / code-scanning ingestion
-- `verdict.json` — machine-readable verdict + finding counts
+- `summary.json` — machine-readable summary with severity counts
 
 Files are written `0600` and every catalog directory `0700` (owner-only), since
 reports may contain vulnerability detail. Pass `--no-catalog` to suppress the

@@ -242,21 +242,12 @@ export function _resetAutoUpdateCache(): void {
 }
 
 /**
- * Reads the auto-update flag from the policy file. Extracted as an exported,
- * overridable seam so tests can stub the policy read instead of depending on
- * the real `aegis-policy.json` (which may set `tools.auto_update:false`).
- * Default-on when the file is missing/unparseable.
+ * Reads the auto-update flag. Extracted as an exported, overridable seam so
+ * tests can stub it. Opt-in: set `AEGIS_TOOLS_AUTO_UPDATE=1` (the shipped
+ * default has always been off).
  */
 export function _readAutoUpdatePolicy(): boolean {
-  try {
-    const policyPath = join(resolve(import.meta.dirname, "../../.."), "aegis-policy.json");
-    const policy = JSON.parse(readFileSync(policyPath, "utf-8")) as {
-      tools?: { auto_update?: boolean };
-    };
-    return policy.tools?.auto_update !== false;
-  } catch {
-    return true;
-  }
+  return process.env.AEGIS_TOOLS_AUTO_UPDATE === "1";
 }
 
 let autoUpdateOverride: boolean | undefined;

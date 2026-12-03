@@ -4,7 +4,7 @@
 
 # Aegis Security Agent
 
-Offline-first security scanner for AI coding agents and cron automation. Runs Semgrep, Trivy, TruffleHog, plus **built-in multi-language regex scanners** (Python, JS/TS, Shell, PowerShell) and optional external scanners (Gitleaks, njsscan) against local repos or cloned git URLs. Produces self-contained HTML reports with severity heatmaps, scanner cards, and fix guidance, plus SARIF and JSON output. Catalogs results under `~/.aegis`. No server, no daemon, no Docker required.
+Offline-first security scanner for AI coding agents and cron automation. It reports findings; it never blocks, gates or approves anything. Runs Semgrep, Trivy, TruffleHog, plus **built-in multi-language regex scanners** (Python, JS/TS, Shell, PowerShell) and optional external scanners (Gitleaks, njsscan) against local repos or cloned git URLs. Produces self-contained HTML reports with severity heatmaps, scanner cards, and fix guidance, plus SARIF and JSON output. Catalogs results under `~/.aegis`. No server, no daemon, no container runtime required.
 
 [![npm version](https://img.shields.io/npm/v/aegis-security-agent.svg)](https://www.npmjs.com/package/aegis-security-agent)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -21,7 +21,7 @@ Aegis operates in two distinct modes:
 | **AI-integrated scan** | `aegis scan` + Hermes Skill | Gabriel (or any AI agent) shells out to `aegis scan` for on-demand security audits |
 | **Standalone cron** | `deploy/cron/aegis-scan.sh` + OS crontab | Scheduled headless scans independent of Hermes or any AI agent |
 
-The core is identical: `aegis scan` runs Semgrep, Trivy, TruffleHog, built-in multi-language regex scanners, and optional Gitleaks/njsscan against a target, returns a SAFE / RISKY / BLOCKED verdict, and catalogs the report.
+The core is identical: `aegis scan` runs Semgrep, Trivy, TruffleHog, built-in multi-language regex scanners, and optional Gitleaks/njsscan against a target, reports the findings with severity counts, and catalogs the report. It exits 0 whenever the scan ran.
 
 ---
 
@@ -39,16 +39,16 @@ bun run build
 ~/.bun/bin/bun dist/cli/index.js scan --target ~/projects/my-app
 
 # Sample output:
-# [AEGIS] SAFE — my-app (a3f2c1d) C:0 H:0 M:0 L:0 I:0
-# [AEGIS] Report cataloged at ~/.aegis/my-app/2026-07-24/SAFE
+# [AEGIS] Scan complete — my-app (a3f2c1d) C:0 H:0 M:0 L:0 I:0
+# [AEGIS] Report cataloged at ~/.aegis/my-app/2026-07-24/142530
 ```
 
 The catalog contains:
 - `report.html` (self-contained, browser-ready, XSS-escaped)
 - `report.sarif` (machine-readable)
-- `verdict.json` (structured summary)
+- `summary.json` (repo, commit, severity counts, degraded scanners)
 
-**Exit codes:** `0 = SAFE`, `1 = RISKY`, `2 = BLOCKED`, `3 = ERROR` — usable in shell pipelines and CI gates.
+**Exit codes:** `0` = the scan ran (whatever it found), `3` = the scan could not run (bad target, clone failure, runtime error), `1` = unknown command. Aegis does not gate on findings; to fail a pipeline on severity, read `summary.json` or the SARIF yourself.
 
 ### Scanning a Git URL (untrusted repos)
 
@@ -117,11 +117,11 @@ flowchart TD
 
     C1 & C2 & C3 & D1 & D2 & D3 & D4 & D5 & E1 & E2 --> F
 
-    F[Unified Verdict: SAFE\\|RISKY\\|BLOCKED]
-    F --> G[Catalog: ~/.aegis/<Repo>/<YYYY-MM-DD>/<VERDICT>/]
+    F[Merged findings + severity counts]
+    F --> G[Catalog: ~/.aegis/<Repo>/<YYYY-MM-DD>/<HHMMSS>/]
     G --> H[report.html: heatmap, scanner cards, fix guide, dark mode]
     G --> I[report.sarif]
-    G --> J[verdict.json]
+    G --> J[summary.json]
 
     style A fill:#f9f,stroke:#333,stroke-width:2px
     style F fill#bbf,stroke:#333,stroke-width:2px
@@ -142,19 +142,11 @@ Run `aegis --help` for the full command list:
     aegis <command> [flags]
 
   Commands
-    install  Install Aegis config into the current project
-    status   Show installation status
+    scan     Scan a directory or git URL → HTML/SARIF reports (findings only, never blocks)
     tools    Install, check, or remove scanner binaries
-    scan     Headless deep scan of a directory → HTML/SARIF/verdict
-    verdict  Read or append verdict audit log entries
-    report   Generate security reports from audit data
+    report   Generate a SARIF report from an audit log
+    status   Show scanner tool status
     help     Show this help
-
-  Install Flags
-    --opencode     Install for OpenCode (default)
-    --claude       Install for Claude Code
-    --force        Overwrite existing files
-    --skip-docker  Skip Docker availability check
 ```
 
 Run `aegis scan --help` for scan-specific options:
@@ -169,9 +161,9 @@ Run `aegis scan --help` for scan-specific options:
     --subpath <dir>              Limit scan to a subdirectory within the target
     --allow-untrusted            Allow scanning untrusted git URLs (shallow clone to tmp)
     --max-repo-size-mb <N>       Max size for cloned repos in MB (default: 2048)
-    --out, -o <file>             Write report HTML to file (default: stdout)
+    --out, -o <file>             Write the HTML report to this file
     --no-catalog                 Skip saving report to catalog
-    --json                       Output verdict as JSON
+    --json                       Print the findings summary as JSON
     --scanners <X,Y>             Run ONLY these scanners (comma-separated names)
     --scanner-disable <X,Y>      Disable specific scanners (comma-separated names)
     --scanner-enable-all         Enable all scanners, overriding aegis-rules.json
@@ -248,7 +240,7 @@ See the [`docs/`](docs/) directory for detailed documentation:
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) – System architecture
 - [`docs/SIEM.md`](docs/SIEM.md) – SIEM integration guide
 
-> **Note:** Some documents in `docs/` are archival or superseded by the dual-purpose pivot. See the index for details.
+> **Note:** Some documents in `docs/` are archival and describe features that were removed. They carry a banner saying so; a full docs rewrite follows.
 
 ---
 
@@ -259,7 +251,6 @@ Aegis aims for actionable error messages. Common scan errors:
 - `DEGRADED: <scanner>` – One or more scanners missing; results may be incomplete.
 - `ERROR: Failed to clone repository` – Check URL, network, or `--allow-untrusted` flag.
 - `ERROR: Target path does not exist` – Verify `--target` path.
-- `ERROR: Verdict JSON malformed` – Report catalog corruption; consider clearing `~/.aegis`.
 
 ---
 

@@ -7,7 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### ⚠ BREAKING
+Aegis is now a scan-and-report tool. It reports findings and never blocks, gates or approves anything.
+
+- **Verdicts and gating removed.** There is no SAFE / RISKY / BLOCKED verdict any more. `aegis scan` exits `0` whenever the scan ran, whatever it found, and `3` only when it could not run (bad target, clone failure, runtime error). The old exit codes `1` (RISKY) and `2` (BLOCKED) are gone, so CI jobs that gated on them must read `summary.json` or the SARIF instead. Reports show severity counts and the findings, with no verdict wording.
+- **`aegis verdict` command and the verdict audit log removed** (`src/lib/verdict-log.ts`, `src/core/verdict.ts`).
+- **Catalog layout changed.** Reports are written to `~/.aegis/<repo>/<YYYY-MM-DD>/<HHMMSS>/` (was `.../<verdict>/`), and `verdict.json` is now `summary.json` (no `verdict` field; `findings` still holds the severity counts).
+- **`aegis install` and its flags removed** (`--opencode`, `--claude`, `--force`, `--skip-docker`), along with the `docker info` check.
+- **OpenCode plugin removed**: `src/opencode/`, `opencode.json`, `.opencode/`, the `@opencode-ai/plugin` dependency, and the `main` / `exports` entries of `package.json` that only served it. The `aegis` bin is unchanged. The package no longer has runtime dependencies.
+- **Claude Code hooks removed**: `src/hooks/`, `src/lib/hooks-template.ts` and the `dist/hooks` build step. The command router, the policy file (`aegis-policy.json`, `./policy-schema` export, `src/types/policy.ts`) and the command-gating helpers in `src/core/security.ts` (high-risk pattern matching, install-command parsing, sensitive-file and env stripping, single-package Trivy and Semgrep gates) are gone with them.
+- **Docker sandbox, HITL / `approve_deploy`, varlock (`.env.schema`) and Graphify removed.** The TruffleHog pre-commit pin in `.pre-commit-config.yaml` is removed; the docs rewrite will document an optional snippet.
+- Tool auto-update, previously read from `aegis-policy.json` (shipped as `false`), is now opt-in through `AEGIS_TOOLS_AUTO_UPDATE=1`.
+
 ### Changed
+- `docs/agents/aegis.md` and `docs/agents/AGENTS-security-section.md` rewritten as report-only; the AgentTrustBoundaries and SecretSafeHandling skills no longer hand off for verdicts.
+- `CLAUDE.md` directives drop the varlock, PostToolUse-hook and Docker sandbox sections.
+- The `command-path-safety` skill is no longer shipped as an active skill. Its content moved, unchanged apart from blocking and verdict language, to `skills/_advisory/command-path-safety/` (advisory reference) so the knowledge-skills slice can fold it into the CWE-78 / CWE-22 playbooks.
+- Historical docs (architecture, SPEC, research, OpenCode port and similar) carry a banner saying they describe removed features; a full docs rewrite is the next slice.
+- CI now runs on pull requests to any base branch, so stacked PRs are checked.
+- `src/smoke-test.ts` drops checks for the removed sandbox, router, pre-commit and `.env.schema` features.
 - CI and the Release Please workflow pin Bun 1.4.5 instead of `latest`. `package.json` now declares `engines.bun` as `>=1.4.5`.
 - `dist/` is no longer committed (it was already listed in `.gitignore`). CI runs `bun run build`, and `prepublishOnly` still builds before npm publish. The `aegis` bin and `package.json` `main`/`exports`/`files` entries continue to point at `dist/` after that build.
 - npm publish lives only in `.github/workflows/release-please.yml`, and only when a GitHub release was actually created (`release_created == 'true'`). This fixes the Release Please check failure on main: v4's `releases_created` output can be true when only the release PR is updated, so ordinary pushes (including the MIT license merge) attempted `npm publish` of 0.3.0 and failed with E404.

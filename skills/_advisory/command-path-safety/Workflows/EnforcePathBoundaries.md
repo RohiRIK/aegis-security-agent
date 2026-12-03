@@ -20,7 +20,7 @@ Use when code writes files, extracts archives, installs assets, or accepts filen
 - [ ] Installer operations act only on explicit managed targets.
 - [ ] Cross-language path handling follows the same boundary rules.
 
-## Escalate To @aegis When
+## Run an Aegis scan when
 
 - You suspect an active path traversal exploit or malicious archive.
 - The boundary crosses user directories, system paths, or deployment artifacts.

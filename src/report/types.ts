@@ -1,5 +1,5 @@
 import type { NormalizedFinding } from "../events/types.ts";
-import type { SeverityCounts, Verdict } from "../core/verdict.ts";
+import type { SeverityCounts } from "../core/severity.ts";
 
 export type ScannerRun = {
   name: string;
@@ -18,7 +18,6 @@ export type ScanReport = {
   target: string;
   date: string;
   commit: string;
-  verdict: Verdict;
   counts: SeverityCounts;
   findings: NormalizedFinding[];
   degraded: string[];

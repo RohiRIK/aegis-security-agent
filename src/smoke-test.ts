@@ -48,23 +48,8 @@ async function runTestIfAvailable(name: string, toolName: string, check: () => P
   }
 }
 
-async function shellSucceeds(command: string): Promise<boolean> {
-  return (await runShellCapture(command)).exitCode === 0;
-}
-
 async function main(): Promise<number> {
   writeStdout("=== Security Smoke Test ===\n\n");
-
-  await runTestIfAvailable("T-003: TruffleHog pre-commit hook installed", "trufflehog", async () => {
-    const hookPath = join(ROOT, ".git", "hooks", "pre-commit");
-    if (!(await fileExists(hookPath))) return false;
-    return (await runShellCapture(`grep -q "pre-commit" ${JSON.stringify(hookPath)}`)).exitCode === 0;
-  });
-
-  await runTest("T-004: Sandbox cannot read host sentinel", async () => {
-    const command = `echo 'SENTINEL' > /tmp/aegis-canary && result=$(docker exec aegis-sandbox cat /tmp/aegis-canary 2>&1 || true); echo "$result" | grep -qv 'SENTINEL'`;
-    return await shellSucceeds(command);
-  });
 
   await runTestIfAvailable("T-005: Semgrep detects shell-injection vulnerability", "semgrep", async () => {
     const tmpFile = join(ROOT, ".aegis", `smoke-semgrep-${crypto.randomUUID()}.py`);
@@ -97,20 +82,6 @@ async function main(): Promise<number> {
     }
   });
 
-  await runTest("T-008: .env.schema has @sensitive annotations", async () => {
-    return (await Bun.file(join(ROOT, ".env.schema")).text()).includes("@sensitive");
-  });
-
-  await runTest("T-009: MCP config uses stdio only", async () => {
-    const mcpConfig = await Bun.file(join(ROOT, ".claude", "mcp.json")).json();
-    if (typeof mcpConfig !== "object" || mcpConfig === null || !("mcpServers" in mcpConfig)) {
-      return false;
-    }
-
-    const servers = (mcpConfig as { mcpServers: Record<string, { type?: string }> }).mcpServers;
-    return Object.values(servers).every((server) => server.type === "stdio");
-  });
-
   await runTest("T-010: aegis shred removes lean-ctx.db", async () => {
     const dbPath = join(ROOT, ".aegis", "lean-ctx.db");
     await ensureDir(join(ROOT, ".aegis"));
@@ -120,19 +91,6 @@ async function main(): Promise<number> {
       stderr: "ignore",
     });
     return exitCode === 0 && !(await fileExists(dbPath));
-  });
-
-  await runTest("T-011: routeCommand routes git to host", async () => {
-    const { routeCommand } = await import("./core/router.ts");
-    const policy = { routing: { host_passthrough: ["^git\\b"], sandbox_required: ["^node\\b"] } };
-    return routeCommand("git status", policy) === "host" && routeCommand("node index.js", policy) === "sandbox";
-  });
-
-  await runTest("T-012: detectDockerState returns valid state", async () => {
-    const { detectDockerState } = await import("./sandbox/detect.ts");
-    const state = await detectDockerState();
-    const validStates = ["running", "binary_missing", "daemon_unavailable", "container_absent", "container_stopped", "start_failure"];
-    return validStates.includes(state);
   });
 
   writeStdout(`\nResults: ${passCount} passed, ${failCount} failed\n`);

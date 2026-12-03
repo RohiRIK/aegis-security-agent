@@ -11,7 +11,6 @@
  * Source of truth: package.json → version field
  *
  * Checked locations:
- *   - .opencode/package.json  → aegis-security-agent dependency version
  *   - README.md               → "The current version is X.Y.Z"
  *   - docs/ARCHITECTURE.md    → "> Version X.Y.Z" header line
  */
@@ -27,14 +26,6 @@ interface VersionCheck {
 }
 
 const checks: VersionCheck[] = [
-  {
-    file: ".opencode/package.json",
-    description: "aegis-security-agent dependency",
-    extract: (content) => {
-      const pkg = JSON.parse(content) as { dependencies?: Record<string, string> };
-      return pkg.dependencies?.["aegis-security-agent"] ?? null;
-    },
-  },
   {
     file: "README.md",
     description: '"current version" statement',

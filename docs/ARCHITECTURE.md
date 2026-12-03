@@ -1,3 +1,5 @@
+> **Historical document.** It describes features removed when Aegis became a scan-and-report tool (OpenCode plugin, Claude hooks, sandbox/Docker, HITL, `aegis install`, `aegis verdict`, SAFE/RISKY/BLOCKED verdicts, `aegis-policy.json`). Kept for reference until the docs rewrite; do not follow its install or command instructions.
+
 # Aegis Security Agent — Architecture Reference
 
 > Version 0.3.0 · Last updated 2026-05-09

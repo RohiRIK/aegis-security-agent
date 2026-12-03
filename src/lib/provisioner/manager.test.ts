@@ -52,8 +52,8 @@ async function createExecutable(filePath: string, contents = "#!/bin/sh\nexit 0\
 
 beforeEach(async () => {
   _resetAutoUpdateCache();
-  // Hermetic: force auto-update ON so tests never depend on the real
-  // aegis-policy.json (which may set tools.auto_update:false).
+  // Hermetic: force auto-update ON so tests never depend on the
+  // AEGIS_TOOLS_AUTO_UPDATE environment variable.
   manager._setAutoUpdateOverride(true);
   process.env.AEGIS_TOOLS_DIR = await mkdtemp(join(tmpdir(), "aegis-provisioner-"));
 });

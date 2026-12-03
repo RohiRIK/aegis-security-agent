@@ -20,7 +20,7 @@ Use when designing code, docs, tests, or automation that must access credentials
 - [ ] Logs, docs, and tests show interface shape without value disclosure.
 - [ ] Leak surfaces are identified and reduced.
 
-## Escalate To @aegis When
+## Run an Aegis scan when
 
 - You suspect a real credential has already been exposed.
 - You need repo-wide secret detection or incident-oriented review.

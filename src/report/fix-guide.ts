@@ -107,7 +107,7 @@ export function buildRecommendations(report: ScanReport): Recommendation[] {
     if (report.degraded.includes(run.name)) {
       recommendations.push({
         scanner: run.name,
-        text: `Ran degraded (${run.status}) — treat this scan as incomplete and re-run before trusting the verdict.`,
+        text: `Ran degraded (${run.status}) — treat this scan as incomplete and re-run before relying on these results.`,
       });
       continue;
     }

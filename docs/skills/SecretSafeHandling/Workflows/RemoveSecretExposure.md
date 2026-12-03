@@ -20,7 +20,7 @@ Use when code, docs, logs, tests, or examples contain a secret or secret-like va
 - [ ] Follow-up notes avoid reintroducing the secret.
 - [ ] Future examples use safe placeholders or secret interfaces.
 
-## Escalate To @aegis When
+## Run an Aegis scan when
 
 - The exposure may involve a real cloud credential, token, or private key.
 - You need forensic guidance, scan coverage, or incident severity judgment.

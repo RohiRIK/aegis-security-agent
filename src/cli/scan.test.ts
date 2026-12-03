@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { mkdir, rm, symlink } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
   isGitUrl,
@@ -10,7 +10,7 @@ import {
   runScan,
   DEFAULT_MAX_REPO_SIZE_MB,
 } from "./scan.ts";
-import { SCAN_ERROR_EXIT_CODE } from "../core/verdict.ts";
+import { SCAN_ERROR_EXIT_CODE } from "../core/severity.ts";
 
 describe("parseScanFlags", () => {
   test("defaults to current dir, catalog on", () => {
@@ -42,6 +42,35 @@ describe("runScan error path", () => {
     const code = await runScan({ target: missing, noCatalog: true, json: false, allowUntrusted: false, maxRepoSizeMb: 2048 });
     expect(code).toBe(SCAN_ERROR_EXIT_CODE);
   });
+});
+
+describe("runScan never gates", () => {
+  test("a scan that finds issues still exits 0 and writes reports without a verdict", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aegis-ungated-"));
+    const home = await mkdtemp(join(tmpdir(), "aegis-ungated-home-"));
+    const prevHome = process.env.AEGIS_HOME;
+    process.env.AEGIS_HOME = home;
+    try {
+      // Assembled at runtime so this test file itself holds no secret-shaped literal.
+      const key = "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END " + "RSA PRIVATE KEY-----\n";
+      await Bun.write(join(root, "server.pem.txt"), key);
+      const code = await runScan({ target: root, noCatalog: false, json: false, allowUntrusted: false, maxRepoSizeMb: 2048 });
+      expect(code).toBe(0);
+
+      const [repoDir] = await readdir(home);
+      const [dateDir] = await readdir(join(home, repoDir!));
+      const [runDir] = await readdir(join(home, repoDir!, dateDir!));
+      const files = await readdir(join(home, repoDir!, dateDir!, runDir!));
+      expect(files.sort()).toEqual(["report.html", "report.sarif", "summary.json"]);
+      const summary = await Bun.file(join(home, repoDir!, dateDir!, runDir!, "summary.json")).json();
+      expect("verdict" in summary).toBe(false);
+      expect(summary.findings.critical + summary.findings.high).toBeGreaterThan(0);
+    } finally {
+      if (prevHome === undefined) delete process.env.AEGIS_HOME; else process.env.AEGIS_HOME = prevHome;
+      await rm(root, { recursive: true, force: true }).catch(() => {});
+      await rm(home, { recursive: true, force: true }).catch(() => {});
+    }
+  }, 120_000);
 });
 
 describe("cloud git-URL targeting", () => {
