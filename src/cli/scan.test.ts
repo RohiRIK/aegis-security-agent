@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { mkdir, mkdtemp, readdir, rm, symlink } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
   isGitUrl,
@@ -10,7 +10,11 @@ import {
   runScan,
   DEFAULT_MAX_REPO_SIZE_MB,
   outFormat,
+  MAX_TIMEOUT_SEC,
+  noExternalScannerWarning,
+  writePrivateFile,
 } from "./scan.ts";
+import type { ScanReport } from "../report/types.ts";
 import { SCAN_ERROR_EXIT_CODE, USAGE_EXIT_CODE } from "../core/severity.ts";
 
 describe("parseScanFlags", () => {
@@ -197,5 +201,63 @@ describe("orchestrator flags", () => {
     expect(outFormat("r.sarif")).toBe("sarif");
     expect(outFormat("r.json")).toBe("json");
     expect(outFormat("report")).toBe("html");
+  });
+});
+
+describe("review hardening", () => {
+  test("--timeout is clamped so a huge value cannot overflow the timer", () => {
+    expect(parseScanFlags(["--timeout", "99999999999"]).timeoutSec).toBe(MAX_TIMEOUT_SEC);
+    expect(parseScanFlags(["--timeout", "30"]).timeoutSec).toBe(30);
+  });
+
+  test("--ignore-target-config parses and defaults off", () => {
+    expect(parseScanFlags([]).ignoreTargetConfig).toBe(false);
+    expect(parseScanFlags(["--ignore-target-config"]).ignoreTargetConfig).toBe(true);
+    expect(parseScanFlags(["--ignore-target-config"]).usageErrors).toEqual([]);
+  });
+
+  test("writePrivateFile writes 0600, including over an existing wider file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "aegis-priv-"));
+    try {
+      const path = join(dir, "r.md");
+      await writeFile(path, "old", { mode: 0o644 });
+      await chmod(path, 0o644);
+      await writePrivateFile(path, "new");
+      expect((await stat(path)).mode & 0o777).toBe(0o600);
+      expect(await Bun.file(path).text()).toBe("new");
+      const fresh = join(dir, "fresh.json");
+      await writePrivateFile(fresh, "{}");
+      expect((await stat(fresh)).mode & 0o777).toBe(0o600);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  function reportWith(statuses: Record<string, "ok" | "skipped-missing" | "skipped-disabled">): ScanReport {
+    return {
+      repo: "r", target: "/r", date: "2026-12-04", commit: "c",
+      counts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
+      findings: [], degraded: [],
+      scanners: Object.entries(statuses).map(([name, st]) => ({
+        name, version: "1", durationMs: 1,
+        status: st === "ok" ? "ok" : "skipped",
+        ...(st === "skipped-missing" ? { installHint: "aegis tools install " + name } : {}),
+      })),
+    };
+  }
+
+  test("warns when no external scanner ran: none installed", () => {
+    const w = noExternalScannerWarning(reportWith({ semgrep: "skipped-missing", trivy: "skipped-missing", "weak-crypto": "ok" }));
+    expect(w).toContain("no external scanner ran");
+    expect(w).toContain("aegis tools install");
+  });
+
+  test("warns when no external scanner ran: none selected", () => {
+    const w = noExternalScannerWarning(reportWith({ semgrep: "skipped-disabled", trivy: "skipped-disabled", "weak-crypto": "ok" }));
+    expect(w).toContain("none were selected");
+  });
+
+  test("no warning when at least one external tool ran", () => {
+    expect(noExternalScannerWarning(reportWith({ semgrep: "ok", trivy: "skipped-missing" }))).toBeNull();
   });
 });

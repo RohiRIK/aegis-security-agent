@@ -1,11 +1,11 @@
 import { extname, join, resolve } from "node:path";
-import { chmod, mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
 import { runCommandCapture } from "../lib/base.ts";
 import { emptySelection, type ScannerSelection } from "../core/rules-config.ts";
-import { ALL_SCAN_TOOLS, scanDirectory } from "../core/orchestrator.ts";
+import { ALL_SCAN_TOOLS, EXTERNAL_TOOLS, scanDirectory } from "../core/orchestrator.ts";
 import { SCAN_ERROR_EXIT_CODE, USAGE_EXIT_CODE } from "../core/severity.ts";
 import { findingsToSarif } from "../sarif/builder.ts";
 import { renderReportHtml } from "../report/html.ts";
@@ -32,9 +32,18 @@ export type ScanFlags = {
   strictTools?: boolean;
   /** Opt in to TruffleHog live verification (`--verify-secrets`). */
   verifySecrets?: boolean;
+  /** Ignore the target's own `aegis-rules.json` and `.aegisignore` (`--ignore-target-config`). */
+  ignoreTargetConfig?: boolean;
   /** Problems found while parsing; `runScan` exits 2 when any are present. */
   usageErrors?: string[];
 };
+
+/**
+ * Upper bound for `--timeout` (24 h). A larger value is clamped: timer delays
+ * above 2^31-1 ms overflow and fire immediately, which would kill every tool
+ * at once instead of never.
+ */
+export const MAX_TIMEOUT_SEC = 86_400;
 
 /** Default cap on cloned repo size (MB) to bound disk/scan time. */
 export const DEFAULT_MAX_REPO_SIZE_MB = 2048;
@@ -51,6 +60,7 @@ export function parseScanFlags(args: string[]): ScanFlags {
   let timeoutSec: number | undefined;
   let strictTools = false;
   let verifySecrets = false;
+  let ignoreTargetConfig = false;
   const usageErrors: string[] = [];
   const selection = emptySelection();
 
@@ -100,7 +110,7 @@ export function parseScanFlags(args: string[]): ScanFlags {
     } else if (arg === "--timeout") {
       const next = needValue();
       const parsed = next !== undefined ? Number(next) : NaN;
-      if (Number.isFinite(parsed) && parsed > 0) timeoutSec = parsed;
+      if (Number.isFinite(parsed) && parsed > 0) timeoutSec = Math.min(parsed, MAX_TIMEOUT_SEC);
       else if (next !== undefined) usageErrors.push(`--timeout must be a positive number of seconds, got "${next}"`);
     } else if (arg === "--scanners") {
       const next = needValue();
@@ -114,6 +124,8 @@ export function parseScanFlags(args: string[]): ScanFlags {
       strictTools = true;
     } else if (arg === "--verify-secrets") {
       verifySecrets = true;
+    } else if (arg === "--ignore-target-config") {
+      ignoreTargetConfig = true;
     } else if (arg === "--no-catalog") {
       noCatalog = true;
     } else if (arg === "--json") {
@@ -140,6 +152,7 @@ export function parseScanFlags(args: string[]): ScanFlags {
     ...(timeoutSec !== undefined ? { timeoutSec } : {}),
     strictTools,
     verifySecrets,
+    ignoreTargetConfig,
     usageErrors,
   };
 }
@@ -166,6 +179,36 @@ export function outFormat(path: string): "html" | "md" | "sarif" | "json" {
     default:
       return "html";
   }
+}
+
+/**
+ * Writes a report file readable only by the current user. Reports describe
+ * where a repo's weaknesses are, and the catalog already uses 0600; `--out`
+ * must not be looser. `chmod` also tightens a file that already existed.
+ */
+export async function writePrivateFile(path: string, body: string): Promise<void> {
+  await writeFile(path, body, { mode: 0o600 });
+  await chmod(path, 0o600);
+}
+
+/**
+ * Warning for a scan where no external tool ran (none installed, or none
+ * selected): the result is then built-in pattern checks only, which is much
+ * thinner than a full scan and easy to mistake for a clean one.
+ */
+export function noExternalScannerWarning(report: ScanReport): string | null {
+  const external = report.scanners.filter((s) => (EXTERNAL_TOOLS as readonly string[]).includes(s.name));
+  if (external.some((s) => s.status === "ok" || s.status === "cached" || s.status === "timeout" || s.status === "error")) {
+    return null;
+  }
+  const notInstalled = external.filter((s) => s.installHint).map((s) => s.name);
+  const why =
+    notInstalled.length === external.length
+      ? "none are installed (run `aegis tools install`)"
+      : notInstalled.length === 0
+        ? "none were selected (see --scanners / --scanner-disable / aegis-rules.json)"
+        : "the rest were not selected";
+  return `WARNING: no external scanner ran — ${why}. Only the built-in pattern checks were applied, so the absence of findings is weak evidence.`;
 }
 
 function printSummary(report: ScanReport, catalogPath: string | null): void {
@@ -376,8 +419,10 @@ export async function runScan(flags: ScanFlags): Promise<number> {
       selection: flags.selection,
       // A remote clone's own rules file is attacker-controlled; only a local
       // target the operator pointed at is trusted to configure the scan.
-      trustTargetConfig: resolved.tempCloneDir === null,
-      ...(flags.timeoutSec !== undefined ? { timeoutMs: Math.round(flags.timeoutSec * 1000) } : {}),
+      // `--ignore-target-config` opts a local target out as well. This gates
+      // both `aegis-rules.json` and `.aegisignore`.
+      trustTargetConfig: resolved.tempCloneDir === null && !flags.ignoreTargetConfig,
+      ...(flags.timeoutSec !== undefined ? { timeoutMs: Math.max(1, Math.round(flags.timeoutSec * 1000)) } : {}),
       verifySecrets: flags.verifySecrets ?? false,
     });
     // Prefer the git-derived repo identity (org/repo or repo name) for the catalog.
@@ -417,13 +462,16 @@ export async function runScan(flags: ScanFlags): Promise<number> {
         : format === "sarif" ? JSON.stringify(sarif, null, 2) + "\n"
         : format === "md" ? renderReportMarkdown(report)
         : html;
-      await Bun.write(resolve(flags.out), body);
+      await writePrivateFile(resolve(flags.out), body);
     }
 
+    const warning = noExternalScannerWarning(report);
     if (flags.json) {
       process.stdout.write(JSON.stringify(doc, null, 2) + "\n");
+      if (warning) process.stderr.write(`[AEGIS] ${warning}\n`);
     } else {
       printSummary(report, catalogPath);
+      if (warning) process.stderr.write(`[AEGIS] ${warning}\n`);
     }
 
     // Aegis reports findings; it never gates. Exit 0 whenever the scan ran,

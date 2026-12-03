@@ -51,6 +51,11 @@ describe("findingsToSarif", () => {
     expect(sarif.runs[0]?.results[0]?.locations?.[0]?.physicalLocation.region).toBeUndefined();
   });
 
+  test("also emits partialFingerprints (what GitHub code scanning matches on)", () => {
+    const r = findingsToSarif([semgrep[0]!], "1.0.0").runs[0]!.results[0]!;
+    expect(r.partialFingerprints?.["aegis/v2"]).toBe(r.fingerprints?.["aegis/v2"]);
+  });
+
   test("uses the aegis/v2 fingerprint key", () => {
     const sarif = findingsToSarif(semgrep, "0.3.0");
     expect(sarif.runs[0]?.results[0]?.fingerprints?.["aegis/v2"]).toBe("abc123def456");

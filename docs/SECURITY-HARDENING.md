@@ -26,8 +26,10 @@ Scanners and `git clone` are started with `Bun.spawn` and an argv array, not a s
 ## Reports and permissions
 
 - Catalog directories are `0700` from the leaf up through `AEGIS_HOME`, because the repo name and date are in the path.
-- Report files are `0600`.
-- Every interpolated value in the HTML report is passed through `escapeHtml`.
+- Report files are `0600`, including `aegis scan --out` and `aegis report --output` files (an existing file is tightened too).
+- Every interpolated value in the HTML report is passed through `escapeHtml`, and every Markdown table cell through `escapeMdCell` (backslash, pipe, backtick, `[ ] ( ) !`, `< >`, newlines).
+- `aegis report` treats `report.json` as untrusted input: `parseReportDocument` rebuilds every field with its declared type (counts become non-negative integers, severity must be one of the five levels, lists are string arrays) before anything is rendered.
+- A tool that exceeds its timeout is killed with its whole process group (SIGTERM, then SIGKILL after 2 s), so helper processes do not keep running after the scan reports `timeout`.
 
 ## Degraded scanners
 
@@ -35,4 +37,4 @@ A Semgrep, Trivy, TruffleHog, Gitleaks or njsscan run that times out or exits wi
 
 ## Untrusted config
 
-`aegis-rules.json` is honoured only for a local target the operator pointed at. A cloned remote's file cannot disable scanners (external tools included) or widen `exclude_paths`.
+`aegis-rules.json` and `.aegisignore` are honoured only for a local target the operator pointed at. A cloned remote's files cannot disable scanners (external tools included), widen `exclude_paths` or hide paths from the built-in scan. For a local checkout you do not trust, `aegis scan --ignore-target-config` applies the same rule. See [CLI.md](CLI.md#target-config-trust).

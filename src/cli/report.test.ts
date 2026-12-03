@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -188,6 +188,7 @@ describe("aegis report <run>", () => {
     const dest = join(home, "out.md");
     expect(await runReport(parseReportFlags(["latest", "-o", dest]))).toBe(0);
     expect(await Bun.file(dest).text()).toContain("# Aegis scan");
+    expect((await stat(dest)).mode & 0o777).toBe(0o600);
   });
 
   test("exit 1 for an unknown run, 2 for a usage error", async () => {

@@ -13,6 +13,8 @@ export type SarifResult = {
   message: { text: string };
   locations?: SarifLocation[];
   fingerprints?: Record<string, string>;
+  /** What GitHub code scanning uses to match an alert between uploads. */
+  partialFingerprints?: Record<string, string>;
   properties?: Record<string, unknown>;
 };
 

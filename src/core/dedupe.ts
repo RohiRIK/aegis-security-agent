@@ -7,17 +7,23 @@ import { severityRank, type AegisFinding, type NormalizedFinding } from "./findi
 export const DEDUPE_LINE_WINDOW = 2;
 
 /**
- * Rewrites a finding's file path to be relative to the scan root (POSIX
- * separators). Scanners disagree: Semgrep and TruffleHog echo the absolute
- * target, Trivy and the built-ins report root-relative paths. Paths outside
- * the root are left as they are.
+ * Rewrites a file path to be relative to the scan root (POSIX separators).
+ * Scanners disagree: Semgrep, TruffleHog, Gitleaks and njsscan echo the
+ * absolute target, Trivy and the built-ins report root-relative paths. Paths
+ * outside the root are left as they are. Parsers call this *before*
+ * fingerprinting, so a fingerprint never depends on where the tree is checked out.
  */
+export function toRelativePath(file: string, root: string): string {
+  let rel = isAbsolute(file) ? relative(root, file) : file;
+  if (rel.startsWith("..") || isAbsolute(rel)) rel = file;
+  return rel.split(sep).join("/").replace(/^\.\//, "");
+}
+
+/** Applies {@link toRelativePath} to a finding's location (a no-op when already relative). */
 export function relativizeFinding(finding: NormalizedFinding, root: string): NormalizedFinding {
   const file = finding.location?.file;
   if (!file) return finding;
-  let rel = isAbsolute(file) ? relative(root, file) : file;
-  if (rel.startsWith("..") || isAbsolute(rel)) rel = file;
-  rel = rel.split(sep).join("/").replace(/^\.\//, "");
+  const rel = toRelativePath(file, root);
   if (rel === file) return finding;
   return { ...finding, location: { ...finding.location!, file: rel } };
 }

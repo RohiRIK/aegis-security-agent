@@ -52,12 +52,13 @@ export function parseToolsFlags(args: string[]): ToolsFlags {
   return { tool, all, ci, help, usageErrors };
 }
 
-function stateColor(info: ToolInfo): string {
+function stateColor(info: ToolInfo, width = 0): string {
+  const text = info.state.padEnd(width);
   switch (info.state) {
-    case "installed": return c.green(info.state);
-    case "system": return c.cyan(info.state);
-    case "outdated": return c.yellow(info.state);
-    default: return c.dim(info.state);
+    case "installed": return c.green(text);
+    case "system": return c.cyan(text);
+    case "outdated": return c.yellow(text);
+    default: return c.dim(text);
   }
 }
 
@@ -101,13 +102,15 @@ export async function runToolsStatus(_flags: ToolsFlags): Promise<number> {
   const tools = await manager.listTools();
 
   printHeader();
-  println(`  ${c.bold("Tool")}${"".padEnd(14)}${c.bold("State")}${"".padEnd(10)}${c.bold("Version")}${"".padEnd(6)}${c.bold("Path")}`);
+  println(`  ${c.bold("Tool".padEnd(18))}${c.bold("State".padEnd(18))}${c.bold("Version".padEnd(14))}${c.bold("Path")}`);
   println(c.dim("  " + "─".repeat(72)));
 
   for (const info of tools) {
     const name = info.name.padEnd(18);
-    const state = stateColor(info).padEnd(18);
-    const version = (info.version || c.dim("—")).padEnd(14);
+    // Pad the plain text, then colour it: ANSI escapes count towards padEnd's
+    // width, which left the State and Version columns short and misaligned.
+    const state = stateColor(info, 18);
+    const version = info.version ? info.version.padEnd(14) : c.dim("—".padEnd(14));
     const path = info.path ? c.dim(info.path) : c.dim("—");
     println(`  ${name}${state}${version}${path}`);
   }

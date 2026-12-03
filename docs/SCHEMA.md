@@ -50,7 +50,7 @@ No field ever holds a plaintext secret. Secret scanners hash the matched value (
 | `cwe` | string[] | `CWE-<n>` ids from the tool's own metadata (Semgrep rule metadata, Trivy advisories, njsscan), `CWE-798` for secret hits. Empty when the tool gives none. A mapping table for the built-in rules lands in a later slice |
 | `owasp` | string[] | OWASP labels as the tool reported them (Semgrep metadata today). Normalisation to OWASP 2021 lands in a later slice |
 | `fix` | string? | Remediation text from the tool or rule, when there is one |
-| `fingerprint` | string | 12 hex chars, stable for the same tool, rule and location |
+| `fingerprint` | string | 12 hex chars: a hash of the tool, rule id and **repo-relative** path and line (Trivy: package, installed version and lockfile). It does not depend on where the tree is checked out, and TruffleHog's `verified` flag is not part of it, so `--verify-secrets` does not change it. Stable across runs for the same tool, rule and location |
 | `tools` | string[] | Every tool that reported this finding, sorted |
 | `package` | string? | `name@installedVersion` for dependency findings |
 
@@ -70,4 +70,4 @@ Small companion file in each run directory: `schema`, `repo`, `target`, `date`, 
 
 ## SARIF
 
-`report.sarif` (and `aegis report <run> --format sarif`) is SARIF 2.1.0 with one result per de-duplicated finding. Each result has `fingerprints["aegis/v2"]` and `properties.tools`, plus `properties.cwe`, `properties.owasp` and `properties.package` when set. Each rule carries its CWE ids as `properties.tags`.
+`report.sarif` (and `aegis report <run> --format sarif`) is SARIF 2.1.0 with one result per de-duplicated finding. Each result has `fingerprints["aegis/v2"]` and `partialFingerprints["aegis/v2"]` (both the finding's fingerprint; GitHub code scanning matches alerts between uploads by `partialFingerprints`) and `properties.tools`, plus `properties.cwe`, `properties.owasp` and `properties.package` when set. Each rule carries its CWE ids as `properties.tags`.

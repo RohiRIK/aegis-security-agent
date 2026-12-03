@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
 
+import { writePrivateFile } from "./scan.ts";
 import { parseReportDocument, reportFromDocument } from "../report/document.ts";
 import { renderReportHtml } from "../report/html.ts";
 import { renderReportMarkdown } from "../report/markdown.ts";
@@ -112,7 +113,7 @@ export async function runReport(flags: ReportFlags): Promise<number> {
 
   if (flags.output) {
     const outPath = resolve(flags.output);
-    await Bun.write(outPath, output);
+    await writePrivateFile(outPath, output);
     process.stderr.write(`[AEGIS] ${flags.format} report written to ${outPath}\n`);
   } else {
     process.stdout.write(output);

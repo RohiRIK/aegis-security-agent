@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 
+import { toRelativePath } from "./dedupe.ts";
 import type { Severity, NormalizedFinding } from "./findings.ts";
 
 /**
@@ -37,7 +38,7 @@ const GITLEAKS_CRITICAL = /(?:private-key|aws-secret|gcp-|slack-|stripe|github-p
  * Parses `gitleaks ... --report-format json` output.
  * NEVER copies the `Secret`/`Match` fields — only rule identity and location.
  */
-export function gitleaksToNormalized(stdout: string): NormalizedFinding[] {
+export function gitleaksToNormalized(stdout: string, root?: string): NormalizedFinding[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout);
@@ -50,7 +51,7 @@ export function gitleaksToNormalized(stdout: string): NormalizedFinding[] {
   for (const raw of parsed as GitleaksResult[]) {
     if (!raw || typeof raw !== "object") continue;
     const rule = typeof raw.RuleID === "string" && raw.RuleID.length > 0 ? raw.RuleID : "unknown";
-    const file = typeof raw.File === "string" ? raw.File : "";
+    const file = typeof raw.File === "string" ? (root ? toRelativePath(raw.File, root) : raw.File) : "";
     const line = typeof raw.StartLine === "number" ? raw.StartLine : undefined;
     const ruleId = `gitleaks/${rule}`;
     const severity: Severity = GITLEAKS_CRITICAL.test(rule) ? "critical" : "high";
@@ -117,7 +118,7 @@ function firstMatchLine(value: unknown): number | undefined {
  * Parses `njsscan --json` output. njsscan groups by rule id under a
  * `nodejs`/`templates` section, each holding the files it fired on.
  */
-export function njsscanToNormalized(stdout: string): NormalizedFinding[] {
+export function njsscanToNormalized(stdout: string, root?: string): NormalizedFinding[] {
   let parsed: Record<string, unknown>;
   try {
     const raw: unknown = JSON.parse(stdout);
@@ -140,7 +141,7 @@ export function njsscanToNormalized(stdout: string): NormalizedFinding[] {
       const ruleId = `njsscan/${rule}`;
 
       for (const file of body.files ?? []) {
-        const path = typeof file?.file_path === "string" ? file.file_path : "";
+        const path = typeof file?.file_path === "string" ? (root ? toRelativePath(file.file_path, root) : file.file_path) : "";
         const line = firstMatchLine(file?.match_lines);
         findings.push({
           scanner: "njsscan",

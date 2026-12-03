@@ -5,6 +5,8 @@ import { join } from "node:path";
 
 import * as manager from "../lib/provisioner/manager.ts";
 import { scannerRunner } from "../lib/scanner.ts";
+import { gitleaksToNormalized, njsscanToNormalized } from "./external-scanners.ts";
+import { parseSemgrepFindings, semgrepToNormalized, trufflehogToNormalized } from "./security.ts";
 import { classifyResult, scanDirectory, summarizeStderr, type ToolLocator } from "./orchestrator.ts";
 import { emptySelection } from "./rules-config.ts";
 
@@ -145,5 +147,112 @@ describe("scanDirectory", () => {
       run.mockRestore();
       ensure.mockRestore();
     }
+  });
+});
+
+describe("fingerprints do not depend on where the tree is checked out", () => {
+  async function scanTrufflehogFrom(dir: string, verified: boolean) {
+    const ensure = spyOn(manager, "ensureLatest").mockResolvedValue(undefined);
+    const run = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue({
+      status: "ok",
+      exitCode: 0,
+      stdout: JSON.stringify({
+        DetectorName: "AWS",
+        Verified: verified,
+        Raw: "AKIAXXXXXXXXXXXXXXXX",
+        SourceMetadata: { Data: { Filesystem: { file: join(dir, "src", "k.js"), line: 4 } } },
+      }),
+      stderr: "",
+      degraded: false,
+      durationMs: 1,
+    });
+    try {
+      const report = await scanDirectory(dir, { locate: onlyTrufflehog, selection: { ...emptySelection(), only: ["trufflehog"] } });
+      return report.findings.find((f) => f.scanner === "trufflehog")!;
+    } finally {
+      run.mockRestore();
+      ensure.mockRestore();
+    }
+  }
+
+  test("the same tree scanned from two different paths yields equal fingerprints (TruffleHog, through scanDirectory)", async () => {
+    const a = await tempRepo();
+    const b = await tempRepo();
+    const fa = await scanTrufflehogFrom(a, false);
+    const fb = await scanTrufflehogFrom(b, false);
+    expect(fa.location?.file).toBe("src/k.js");
+    expect(fa.fingerprint).toBeDefined();
+    expect(fa.fingerprint).toBe(fb.fingerprint);
+  });
+
+  test("TruffleHog's verified flag is not part of the fingerprint", async () => {
+    const dir = await tempRepo();
+    const off = await scanTrufflehogFrom(dir, false);
+    const on = await scanTrufflehogFrom(dir, true);
+    expect(on.severity).toBe("critical");
+    expect(off.severity).toBe("high");
+    expect(on.fingerprint).toBe(off.fingerprint);
+  });
+
+  test("Semgrep, Gitleaks and njsscan parsers fingerprint the repo-relative path", () => {
+    const semgrepOut = (root: string) =>
+      JSON.stringify({ results: [{ check_id: "r.x", path: `${root}/src/a.js`, extra: { severity: "ERROR", message: "m" }, start: { line: 9 } }] });
+    const gitleaksOut = (root: string) => JSON.stringify([{ RuleID: "generic", File: `${root}/src/a.js`, StartLine: 9, Secret: "s3cr3t" }]);
+    const njsOut = (root: string) =>
+      JSON.stringify({ nodejs: { rule_x: { metadata: { severity: "ERROR" }, files: [{ file_path: `${root}/src/a.js`, match_lines: [9, 9] }] } } });
+
+    const roots = ["/tmp/checkout-one", "/var/work/other/place"];
+    const semgrep = roots.map((r) => semgrepToNormalized(parseSemgrepFindings(semgrepOut(r)), r, r)[0]!);
+    const gitleaks = roots.map((r) => gitleaksToNormalized(gitleaksOut(r), r)[0]!);
+    const njs = roots.map((r) => njsscanToNormalized(njsOut(r), r)[0]!);
+    for (const [x, y] of [semgrep, gitleaks, njs] as const) {
+      expect(x!.location?.file).toBe("src/a.js");
+      expect(x!.fingerprint).toBe(y!.fingerprint);
+    }
+    // A different path really is a different fingerprint.
+    const other = semgrepToNormalized(parseSemgrepFindings(semgrepOut("/tmp/checkout-one").replace("a.js", "b.js")), "/tmp/checkout-one", "/tmp/checkout-one")[0]!;
+    expect(other.fingerprint).not.toBe(semgrep[0]!.fingerprint);
+  });
+
+  test("trufflehogToNormalized without a root keeps the path as given", () => {
+    const line = JSON.stringify({ DetectorName: "AWS", Raw: "x", SourceMetadata: { Data: { Filesystem: { file: "/abs/k.js", line: 1 } } } });
+    expect(trufflehogToNormalized(line)[0]!.location?.file).toBe("/abs/k.js");
+  });
+});
+
+describe("target config trust", () => {
+  test(".aegisignore is read only when the target config is trusted", async () => {
+    const files = {
+      "secrets.js": 'const key = "AKIAIOSFODNN7ABCDEFG";\n',
+      ".aegisignore": "secrets.js\n",
+    };
+    const trustedDir = await tempRepo(files);
+    const trusted = await scanDirectory(trustedDir, { locate: nothingInstalled, trustTargetConfig: true });
+    const untrustedDir = await tempRepo(files);
+    const untrusted = await scanDirectory(untrustedDir, { locate: nothingInstalled, trustTargetConfig: false });
+    expect(trusted.findings.some((f) => f.location?.file === "secrets.js")).toBe(false);
+    expect(untrusted.findings.some((f) => f.location?.file === "secrets.js")).toBe(true);
+  });
+
+  test("a target aegis-rules.json cannot disable scanners unless trusted", async () => {
+    const files = {
+      "secrets.js": 'const key = "AKIAIOSFODNN7ABCDEFG";\n',
+      "aegis-rules.json": JSON.stringify({ scanners: { "gitleaks-replacement": { enabled: false } } }),
+    };
+    const dir = await tempRepo(files);
+    const ignored = await scanDirectory(dir, { locate: nothingInstalled, trustTargetConfig: false });
+    expect(ignored.findings.some((f) => f.scanner === "gitleaks-replacement")).toBe(true);
+    const honoured = await scanDirectory(dir, { locate: nothingInstalled, trustTargetConfig: true });
+    expect(honoured.findings.some((f) => f.scanner === "gitleaks-replacement")).toBe(false);
+  });
+
+  test("built-in secret matches carry a secretHash, so different credentials on nearby lines are not merged", async () => {
+    const dir = await tempRepo({
+      "a.js": 'const a = "AKIAIOSFODNN7ABCDEFG";\nconst b = "AKIAJKLMNOPQRSTUVWXY";\n',
+    });
+    const report = await scanDirectory(dir, { locate: nothingInstalled });
+    const aws = report.findings.filter((f) => f.ruleId === "gitleaks-replacement/aws-access-key-id");
+    expect(aws).toHaveLength(2);
+    expect(JSON.stringify(report.findings)).not.toContain("AKIAIOSFODNN7ABCDEFG");
   });
 });

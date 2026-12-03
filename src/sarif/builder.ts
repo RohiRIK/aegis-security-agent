@@ -50,6 +50,9 @@ function findingToResult(finding: NormalizedFinding): SarifResult {
 
   if (finding.fingerprint) {
     result.fingerprints = { "aegis/v2": finding.fingerprint };
+    // GitHub code scanning tracks an alert across uploads by partialFingerprints;
+    // without them it falls back to its own line hash, which breaks when lines move.
+    result.partialFingerprints = { "aegis/v2": finding.fingerprint };
   }
 
   const properties: Record<string, unknown> = {};
