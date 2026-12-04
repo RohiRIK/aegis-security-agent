@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Async Stop hook: when the user turned on "Background scan after each turn"
 # (userConfig scan_on_stop) and the project changed since the last scan, run
-# `aegis scan --summary` and hand Claude a one-paragraph summary on its next
+# `aegis scan --diff --summary` and hand Claude a one-paragraph summary on its next
 # turn. It runs with "async": true, so it cannot block or delay anything, and it
 # always exits 0: a missing CLI, a failed scan or a finding is never an error here.
+# `--diff` keeps it cheap: only files changed versus the default branch (plus
+# uncommitted and untracked ones) are scanned, and Trivy runs only when a
+# lockfile or manifest changed. Outside git Aegis falls back to a full scan.
 set -u
 
 cat >/dev/null # hook input on stdin is not needed
@@ -40,7 +43,7 @@ if ! mkdir "$lock" 2>/dev/null; then
 fi
 trap 'rm -rf "$lock"' EXIT
 
-summary="$("${CLAUDE_PLUGIN_ROOT:-$(dirname "$0")/..}/scripts/aegis" scan "$project" --summary 2>/dev/null)" || exit 0
+summary="$("${CLAUDE_PLUGIN_ROOT:-$(dirname "$0")/..}/scripts/aegis" scan "$project" --diff --summary 2>/dev/null)" || exit 0
 printf '%s' "$fp" >"$state"
 
 # Turn the summary into the hook's JSON reply. Bun or Node, whichever exists.
@@ -51,8 +54,12 @@ process.stdin.on("data", (d) => (s += d)).on("end", () => {
   try { x = JSON.parse(s); } catch { return; }
   const f = x.findings || {};
   const worst = (f.critical || 0) + (f.high || 0);
+  const cov = x.coverage || {};
+  const scope = cov.mode === "diff"
+    ? `changes vs ${cov.baseRef} (${cov.changedFiles || 0} files)`
+    : "whole tree";
   const parts = [
-    `Aegis background scan of ${x.repo} (${x.commit}), report only: ${x.total} findings ` +
+    `Aegis background scan of ${x.repo} (${x.commit}, ${scope}), report only: ${x.total} findings ` +
       `(critical ${f.critical || 0}, high ${f.high || 0}, medium ${f.medium || 0}, low ${f.low || 0}, info ${f.info || 0}).`,
   ];
   if ((x.degraded || []).length) parts.push(`Timed out or crashed: ${x.degraded.join(", ")}.`);

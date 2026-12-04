@@ -55,6 +55,12 @@ export type BuiltinScanOptions = {
    * scan.
    */
   useTargetIgnoreFile?: boolean;
+  /**
+   * Scan only these paths (relative to the root, `/`-separated), e.g. the files
+   * `aegis scan --diff` found changed. Every other filter still applies, and
+   * directories that hold none of them are not walked.
+   */
+  onlyFiles?: string[];
 };
 
 const DEFAULTS = {
@@ -461,6 +467,12 @@ export type BuiltinScanOutcome = {
   filesScanned: number;
   /** Files and directories hidden by ignore rules (`exclude_paths`, `.aegisignore`, `.gitignore`). */
   ignoredByRules: number;
+  /** Files left out for their size (over `maxFileBytes`). */
+  skippedOversized: number;
+  /** Files left out as binary: a binary/media/archive extension, or a NUL byte in the content. */
+  skippedBinary: number;
+  /** Files left out as generated or unfollowable: lockfiles, minified bundles, symlinks. */
+  skippedOther: number;
   truncated: boolean;
   /** Rules that hit the per-file match cap, with the matches left out. */
   capped: CappedMatches[];
@@ -469,13 +481,33 @@ export type BuiltinScanOutcome = {
   durationByScanner: Record<BuiltinScannerName, number>;
 };
 
+type Collected = { files: string[]; ignored: number; oversized: number; binary: number; other: number };
+
+/** The listed files and every directory that leads to one, for a walk limited to them. */
+function onlySet(paths: string[]): { files: Set<string>; dirs: Set<string> } {
+  const files = new Set<string>();
+  const dirs = new Set<string>();
+  for (const raw of paths) {
+    const path = raw.split(sep).join("/").replace(/^\.\//, "");
+    if (path.length === 0) continue;
+    files.add(path);
+    for (let i = path.indexOf("/"); i !== -1; i = path.indexOf("/", i + 1)) dirs.add(path.slice(0, i));
+  }
+  return { files, dirs };
+}
+
 async function collectFiles(
   root: string,
   ignore: IgnoreSource[],
   maxFileBytes: number,
-): Promise<{ files: string[]; ignored: number }> {
+  onlyFiles?: string[],
+): Promise<Collected> {
   const files: string[] = [];
   let ignored = 0;
+  let oversized = 0;
+  let binary = 0;
+  let other = 0;
+  const only = onlyFiles ? onlySet(onlyFiles) : undefined;
   const queue: string[] = [root];
 
   while (queue.length > 0) {
@@ -491,6 +523,8 @@ async function collectFiles(
       const full = join(dir, entry.name);
       const rel = relative(root, full).split(sep).join("/");
       if (rel.length === 0) continue;
+      // A limited walk (diff mode) counts only what it was asked about.
+      if (only && !(entry.isDirectory() ? only.dirs.has(rel) : only.files.has(rel))) continue;
       if (ignore.some((source) => hides(source, rel, entry.isDirectory()))) {
         ignored++;
         continue;
@@ -499,7 +533,10 @@ async function collectFiles(
       // Symlinks are never followed: they can leave the target root entirely
       // and can form cycles. isDirectory() is false for links, so an explicit
       // check is required.
-      if (entry.isSymbolicLink()) continue;
+      if (entry.isSymbolicLink()) {
+        other++;
+        continue;
+      }
 
       if (entry.isDirectory()) {
         if (SKIP_DIRS.has(entry.name)) continue;
@@ -507,12 +544,20 @@ async function collectFiles(
         continue;
       }
       if (!entry.isFile()) continue;
-      if (SKIP_FILENAMES.has(entry.name)) continue;
-      if (SKIP_EXTENSIONS.has(extensionOf(entry.name))) continue;
-      if (isMinified(entry.name)) continue;
+      if (SKIP_FILENAMES.has(entry.name) || isMinified(entry.name)) {
+        other++;
+        continue;
+      }
+      if (SKIP_EXTENSIONS.has(extensionOf(entry.name))) {
+        binary++;
+        continue;
+      }
 
       try {
-        if ((await stat(full)).size > maxFileBytes) continue;
+        if ((await stat(full)).size > maxFileBytes) {
+          oversized++;
+          continue;
+        }
       } catch {
         continue;
       }
@@ -520,7 +565,7 @@ async function collectFiles(
     }
   }
 
-  return { files: files.sort(), ignored };
+  return { files: files.sort(), ignored, oversized, binary, other };
 }
 
 /**
@@ -533,7 +578,8 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
   const maxFindings = options?.maxFindings ?? DEFAULTS.maxFindings;
 
   const ignore = await readIgnoreSources(root, options?.extraIgnorePatterns, options?.useTargetIgnoreFile ?? true);
-  const { files, ignored } = await collectFiles(root, ignore, maxFileBytes);
+  const { files, ignored, oversized, binary, other } = await collectFiles(root, ignore, maxFileBytes, options?.onlyFiles);
+  let binaryByContent = 0;
 
   const findings: NormalizedFinding[] = [];
   const timings: ScannerTimings = new Map();
@@ -557,7 +603,10 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
       continue;
     }
     // NUL byte ⇒ binary despite a text-looking extension.
-    if (content.includes("\u0000")) continue;
+    if (content.includes("\u0000")) {
+      binaryByContent++;
+      continue;
+    }
 
     filesScanned++;
     findings.push(...scanContent(rel, content, options, timings, capped));
@@ -567,6 +616,9 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
     findings: findings.slice(0, maxFindings),
     filesScanned,
     ignoredByRules: ignored,
+    skippedOversized: oversized,
+    skippedBinary: binary + binaryByContent,
+    skippedOther: other,
     truncated: truncated || findings.length > maxFindings,
     capped,
     durationMs: performance.now() - startedAt,

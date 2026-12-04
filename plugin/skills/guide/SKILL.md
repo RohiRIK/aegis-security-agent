@@ -146,7 +146,10 @@ The full reference is `docs/CLI.md` in the Aegis repository.
 The plugin can scan the project in the background each time Claude finishes a
 turn in which the project changed. It is off by default; the user turns on
 "Background scan after each turn" for the aegis plugin in `/config` (or with
-`/plugin`). The result arrives on your next turn as a short system message.
+`/plugin`). It runs in diff mode (`aegis scan --diff`): only the files changed
+versus the default branch, plus uncommitted and untracked files, so it says
+nothing about unchanged code. The result arrives on your next turn as a short
+system message.
 Mention new critical or high findings to the user. It never blocks anything,
 and nothing waits for it.
 

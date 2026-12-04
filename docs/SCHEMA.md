@@ -24,6 +24,26 @@ No field ever holds a plaintext secret. Secret scanners hash the matched value (
 | `skipped` | string[] | Tools skipped because they are not installed |
 | `tools` | object[] | One entry per tool and built-in family, see below |
 | `findings` | object[] | De-duplicated findings, see below |
+| `coverage` | object? | What was and was not examined, see below. Additive: absent in reports written before it existed, and readers must not require it |
+
+### `coverage`
+
+The coverage statement, also rendered as the **Coverage** section of the HTML and Markdown reports and copied into `summary.json`.
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `mode` | string | `full` (the whole target) or `diff` (only files changed versus `baseRef`, see [CLI](CLI.md#diff-mode---diff)) |
+| `baseRef` | string? | Diff mode: the ref compared with, as given (`--diff=<ref>`) or detected (`origin/main`) |
+| `mergeBase` | string? | Diff mode: full sha of the commit compared with (merge-base of `HEAD` and `baseRef`) |
+| `changedFiles` | number? | Diff mode: changed, added and untracked files under the target (deleted files not counted) |
+| `fallbackReason` | string? | Set when `--diff` was given but a diff was impossible (not a git work tree, no commits, no default branch, git URL target); `mode` is then `full` |
+| `commitSha` | string? | Full `HEAD` sha; absent outside git |
+| `dirty` | boolean? | `true` when the work tree had uncommitted or untracked changes, so the scanned files are not exactly `commitSha`; absent outside git |
+| `filesScanned` | number | Files the built-in walker read (same as the top-level `filesScanned`) |
+| `excluded` | object | Files the built-in walker left out: `ignoreRules` (paths hidden by `exclude_paths`, `.aegisignore` or `.gitignore`; a hidden directory counts once), `oversized` (over 2 MiB), `binary` (binary extension or NUL byte), `other` (lockfiles, minified bundles, symlinks). Vendored and build directories (`node_modules`, `dist`, …) are not walked and not counted. In diff mode only changed files are counted |
+| `toolsRun` | string[] | Tools and built-in families whose status is not `skipped` (a `timeout` or `error` ran but is listed in `degraded`) |
+| `toolsSkipped` | object[] | `{ name, reason }` for every skipped tool: `not installed (<hint>)`, `disabled by …`, or a `diff mode: …` reason |
+| `aegisVersion` | string? | Aegis version that produced the run |
 
 ### `tools[]`
 
@@ -102,6 +122,7 @@ Small companion file in each run directory, for cron jobs and dashboards that sh
 | `skipped` | Tools not installed |
 | `disabled` | Tools turned off by `--scanners` / `--scanner-disable` / `aegis-rules.json` |
 | `warnings` | Tools that ran but reported problems of their own (`tools[].warning`) |
+| `coverage` | The document's `coverage` object, when present |
 
 ## SARIF
 

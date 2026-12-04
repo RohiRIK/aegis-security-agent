@@ -176,7 +176,7 @@ An optional wrapper, `deploy/cron/aegis-scan.sh`, runs `aegis scan --target` for
 | `/aegis:scan [path\|git-url] [flags]` | Runs `aegis scan … --summary`, then reads the critical and high findings and summarizes them |
 | `/aegis:report [run] [flags]` | Summarizes a catalogued scan (default `latest`) without re-running anything |
 | `aegis:guide` skill | How and when to use Aegis: flags, reading reports, triage, CI. Claude loads it when security scanning comes up; `/aegis:guide` shows it |
-| Background scan (off by default) | An `async` `Stop` hook. Turn on "Background scan after each turn" for the plugin in `/config`. When the project changed since the last scan (git `HEAD` + `git status`), it runs `aegis scan --summary` in the background and gives Claude the counts on its next turn. It always exits 0 and never waits |
+| Background scan (off by default) | An `async` `Stop` hook. Turn on "Background scan after each turn" for the plugin in `/config`. When the project changed since the last scan (git `HEAD` + `git status`), it runs `aegis scan --diff --summary` in the background (only files changed versus the default branch, plus uncommitted and untracked ones; a full scan outside git) and gives Claude the counts on its next turn. It always exits 0 and never waits |
 
 The plugin runs the CLI through `plugin/scripts/aegis`, which uses the first of: `$AEGIS_BIN` (a command line, as in the cron wrapper), `aegis` on `PATH` if it answers `--version`, `$AEGIS_SOURCE` (a checkout of this repo, run with Bun), or the marketplace clone Claude Code keeps under `~/.claude/plugins/marketplaces/`. The checkout options need Bun on `PATH`. Install the scanners once with `aegis tools install`, or the plugin's scans run the built-in rules only and say so.
 

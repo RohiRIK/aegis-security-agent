@@ -4,9 +4,10 @@ import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 
 import { emptySelection, type ScannerSelection } from "../core/rules-config.ts";
+import { DIFF_SKIP_PREFIX } from "../core/diff-scan.ts";
 import { ALL_SCAN_TOOLS, EXTERNAL_TOOLS, scanDirectory } from "../core/orchestrator.ts";
 import { SCAN_ERROR_EXIT_CODE, USAGE_EXIT_CODE } from "../core/severity.ts";
-import { runGit } from "../lib/git.ts";
+import { isSafeRef, runGit } from "../lib/git.ts";
 import { installScanSignalHandlers, interruptedExitCode, onScanInterrupt, runTrackedCommandCapture } from "../lib/scanner.ts";
 import { findingsToSarif } from "../sarif/builder.ts";
 import { renderReportHtml } from "../report/html.ts";
@@ -38,6 +39,12 @@ export type ScanFlags = {
   ignoreTargetConfig?: boolean;
   /** Print the summary (counts, tool status, catalog path) as JSON on stdout (`--summary`). */
   summary?: boolean;
+  /**
+   * Diff mode (`--diff` / `--diff=<ref>`): scan only files changed versus a
+   * base ref. `base` is undefined for the default (merge-base with the
+   * default branch).
+   */
+  diff?: { base?: string };
   /** Problems found while parsing; `runScan` exits 2 when any are present. */
   usageErrors?: string[];
 };
@@ -53,7 +60,13 @@ export const MAX_TIMEOUT_SEC = 86_400;
 export const DEFAULT_MAX_REPO_SIZE_MB = 2048;
 
 export function parseScanFlags(rawArgs: string[]): ScanFlags {
-  const args = expandEqualsFlags(rawArgs);
+  // `--diff` takes its base only as `--diff=<ref>`: a separate word after a bare
+  // `--diff` is the target (`aegis scan --diff ./app`), as for any positional.
+  // The `=` form is rewritten to an internal flag before `--x=y` is split.
+  const args = expandEqualsFlags(
+    rawArgs.flatMap((arg) => (arg.startsWith("--diff=") ? [DIFF_BASE_FLAG, arg.slice("--diff=".length)] : [arg])),
+  );
+  let diff: { base?: string } | undefined;
   let target: string | undefined;
   let out: string | undefined;
   let noCatalog = false;
@@ -132,6 +145,12 @@ export function parseScanFlags(rawArgs: string[]): ScanFlags {
       verifySecrets = true;
     } else if (arg === "--ignore-target-config") {
       ignoreTargetConfig = true;
+    } else if (arg === "--diff") {
+      diff = diff ?? {};
+    } else if (arg === DIFF_BASE_FLAG) {
+      const next = needValue();
+      if (next !== undefined && isSafeRef(next)) diff = { base: next };
+      else if (next !== undefined) usageErrors.push(`--diff=<ref> needs a git ref that does not start with "-", got "${next}"`);
     } else if (arg === "--no-catalog") {
       noCatalog = true;
     } else if (arg === "--json") {
@@ -164,9 +183,13 @@ export function parseScanFlags(rawArgs: string[]): ScanFlags {
     strictTools,
     verifySecrets,
     ignoreTargetConfig,
+    ...(diff ? { diff } : {}),
     usageErrors,
   };
 }
+
+/** Internal spelling of `--diff=<ref>` while flags are parsed; never typed by a user. */
+const DIFF_BASE_FLAG = "\0diff-base";
 
 export async function getPackageVersion(): Promise<string> {
   try {
@@ -213,9 +236,12 @@ export function noExternalScannerWarning(report: ScanReport): string | null {
     return null;
   }
   const notInstalled = external.filter((s) => s.installHint).map((s) => s.name);
+  const diffSkipped = external.some((s) => s.status === "skipped" && s.detail?.startsWith(DIFF_SKIP_PREFIX));
   const why =
     notInstalled.length === external.length
       ? "none are installed (run `aegis tools install`)"
+      : diffSkipped
+        ? "diff mode had nothing for them to scan (see the report's Coverage section)"
       : notInstalled.length === 0
         ? "none were selected (see --scanners / --scanner-disable / aegis-rules.json)"
         : "the rest were not selected";
@@ -448,6 +474,12 @@ export async function runScan(flags: ScanFlags): Promise<number> {
       );
     }
 
+    // A remote target is a depth-1 clone: there is no history to diff against.
+    const diff = flags.diff && resolved.tempCloneDir !== null ? undefined : flags.diff;
+    if (flags.diff && !diff) {
+      process.stderr.write("[AEGIS] WARNING: --diff ignored for a git URL (shallow clone, no history); scanning the whole tree.\n");
+    }
+
     const report = await scanDirectory(dir, {
       selection: flags.selection,
       // A remote clone's own rules file is attacker-controlled; only a local
@@ -457,7 +489,16 @@ export async function runScan(flags: ScanFlags): Promise<number> {
       trustTargetConfig: resolved.tempCloneDir === null && !flags.ignoreTargetConfig,
       ...(flags.timeoutSec !== undefined ? { timeoutMs: Math.max(1, Math.round(flags.timeoutSec * 1000)) } : {}),
       verifySecrets: flags.verifySecrets ?? false,
+      ...(diff ? { diff } : {}),
     });
+    const cov = report.coverage;
+    if (cov?.mode === "diff") {
+      process.stderr.write(
+        `[AEGIS] Diff mode: ${cov.changedFiles ?? 0} changed file(s) versus ${cov.baseRef} (merge-base ${cov.mergeBase?.slice(0, 12)}); unchanged files were not scanned.\n`,
+      );
+    } else if (cov?.fallbackReason) {
+      process.stderr.write(`[AEGIS] WARNING: --diff not possible (${cov.fallbackReason}); scanning the whole tree instead.\n`);
+    }
     // Prefer the git-derived repo identity (org/repo or repo name) for the catalog.
     if (resolved.repoName) {
       report.repo = resolved.repoName;
