@@ -3,6 +3,11 @@
 # Runtime state (never commit)
 .aegis/
 
+# Scan output from testing Aegis on other projects (never commit)
+aegis-report*
+*.sarif
+scan-results/
+
 # Secrets
 .env
 .env.*
