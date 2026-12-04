@@ -34,6 +34,7 @@ import {
 } from "./external-scanners.ts";
 import type { NormalizedFinding } from "./findings.ts";
 import { applyPathContext } from "./path-context.ts";
+import { withOwaspFromCwe } from "./cwe-owasp.ts";
 import { BUILTIN_SCANNERS, rulesForScanner, type BuiltinScannerName } from "./patterns.ts";
 import {
   defaultRulesConfig,
@@ -484,7 +485,7 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
     ...o,
     findings: o.findings
       .filter((f) => !isExcluded(f.location?.file))
-      .map((f) => applyPathContext(relativizeFinding(f, dir, realDir))),
+      .map((f) => withOwaspFromCwe(applyPathContext(relativizeFinding(f, dir, realDir)))),
   }));
 
   const raw = outcomes.flatMap((o) => o.findings);
