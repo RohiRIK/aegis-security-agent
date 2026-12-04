@@ -17,7 +17,7 @@ bun run build
 
 ## Docs stay in sync
 
-Every pull request that changes user-facing behaviour must update the relevant docs and `CHANGELOG.md` in the same PR. Reviewers treat doc accuracy as part of a CLEAR review: do not describe removed features as current, and do not describe planned 1.0 work (CWE → OWASP table for external tools, zizmor-in-scan, plugin) as if it already ships.
+Every pull request that changes user-facing behaviour must update the relevant docs and `CHANGELOG.md` in the same PR. Reviewers treat doc accuracy as part of a CLEAR review: do not describe removed features as current, and do not describe planned 1.0 work (CWE → OWASP table for external tools, zizmor-in-scan) as if it already ships.
 
 In particular, a change under `src/cli/**` must also touch at least one of `README.md`, `docs/`, or `CHANGELOG.md`. CI job `docs-sync` enforces that, using a merge-base diff against the PR base (or the previous commit on a push to `main`). To skip the job for a mechanical CLI change that truly has no doc impact, add the `docs-skip` label to the pull request. Do not use that label to land a user-visible CLI change without docs.
 
