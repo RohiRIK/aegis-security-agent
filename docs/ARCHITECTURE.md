@@ -2,7 +2,7 @@
 
 Aegis is a scan-and-report orchestrator CLI (`aegis-security-agent`). It shells out to external scanners, runs built-in regex families in-process, de-duplicates their findings, and writes one canonical `aegis/v2` JSON report plus HTML / Markdown / SARIF renderings. It does not run a server, and it never blocks, gates or approves work.
 
-This document describes the tree as it is today (package version 0.3.0, unpublished). Remaining 1.0 work (OWASP / CWE mapping tables, zizmor in `aegis scan`, `explain` / `rules update`, plugin) is noted only as planned. The report schema is in [SCHEMA.md](SCHEMA.md). Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
+This document describes the tree as it is today (package version 0.3.0, unpublished). Remaining 1.0 work (OWASP / CWE mapping tables, zizmor in `aegis scan`, `explain` / `rules update`) is noted only as planned. The Claude Code plugin is in `plugin/` (see the README). The report schema is in [SCHEMA.md](SCHEMA.md). Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
 
 ---
 

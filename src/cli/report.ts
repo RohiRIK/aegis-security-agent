@@ -7,6 +7,8 @@ import { renderReportMarkdown } from "../report/markdown.ts";
 import { resolveCatalogRun } from "../report/catalog.ts";
 import { findingsToSarif } from "../sarif/builder.ts";
 import { USAGE_EXIT_CODE } from "../core/severity.ts";
+import { SEVERITY_ORDER, severityRank, type Severity } from "../core/findings.ts";
+import { expandEqualsFlags } from "./args.ts";
 
 export const REPORT_FORMATS = ["html", "md", "sarif", "json"] as const;
 export type ReportFormat = (typeof REPORT_FORMATS)[number];
@@ -15,13 +17,17 @@ export type ReportFlags = {
   run?: string;
   format: ReportFormat;
   output?: string;
+  /** List only findings at this severity or worse (`--min-severity`). */
+  minSeverity?: Severity;
+  /** List at most this many findings, worst first (`--limit`). */
+  limit?: number;
   help: boolean;
   usageErrors: string[];
 };
 
 export const REPORT_HELP_TEXT = [
   "  Usage",
-  "    aegis report <run> [--format html|md|sarif|json] [--output <file>]",
+  "    aegis report <run> [--format html|md|sarif|json] [--output <file>] [--min-severity <sev>] [--limit <n>]",
   "",
   "  <run>",
   "    latest                    Newest catalogued scan",
@@ -32,17 +38,21 @@ export const REPORT_HELP_TEXT = [
   "  Options",
   "    --format, -f <fmt>        html | md | sarif | json (default: md)",
   "    --output, -o <file>       Write to a file instead of stdout",
+  "    --min-severity <sev>      List only critical | high | medium | low | info and worse",
+  "    --limit <n>               List at most n findings, worst first",
+  "                              (counts in the header always cover the whole scan)",
   "    --help, -h                Show this help",
 ].join("\n");
 
-export function parseReportFlags(args: string[]): ReportFlags {
+export function parseReportFlags(rawArgs: string[]): ReportFlags {
+  const args = expandEqualsFlags(rawArgs);
   const flags: ReportFlags = { format: "md", help: false, usageErrors: [] };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === "--help" || arg === "-h") {
       flags.help = true;
-    } else if (arg === "--format" || arg === "-f" || arg.startsWith("--format=")) {
-      const value = arg.startsWith("--format=") ? arg.slice("--format=".length) : args[++i];
+    } else if (arg === "--format" || arg === "-f") {
+      const value = args[++i];
       if (value === undefined) flags.usageErrors.push(`${arg} needs a value`);
       else if ((REPORT_FORMATS as readonly string[]).includes(value)) flags.format = value as ReportFormat;
       else flags.usageErrors.push(`Unsupported format: ${value} (use ${REPORT_FORMATS.join(" | ")})`);
@@ -50,6 +60,17 @@ export function parseReportFlags(args: string[]): ReportFlags {
       const value = args[++i];
       if (value === undefined) flags.usageErrors.push(`${arg} needs a value`);
       else flags.output = value;
+    } else if (arg === "--min-severity") {
+      const value = args[++i];
+      if (value === undefined) flags.usageErrors.push(`${arg} needs a value`);
+      else if ((SEVERITY_ORDER as readonly string[]).includes(value)) flags.minSeverity = value as Severity;
+      else flags.usageErrors.push(`Unknown severity: ${value} (use ${SEVERITY_ORDER.join(" | ")})`);
+    } else if (arg === "--limit") {
+      const value = args[++i];
+      const n = value !== undefined && /^\d+$/.test(value) ? Number.parseInt(value, 10) : NaN;
+      if (value === undefined) flags.usageErrors.push(`${arg} needs a value`);
+      else if (Number.isSafeInteger(n) && n > 0) flags.limit = n;
+      else flags.usageErrors.push(`--limit must be a positive integer, got "${value}"`);
     } else if (arg.startsWith("-")) {
       flags.usageErrors.push(`Unknown flag: ${arg}`);
     } else if (flags.run === undefined) {
@@ -92,6 +113,21 @@ export async function runReport(flags: ReportFlags): Promise<number> {
   try {
     const doc = parseReportDocument(await file.text());
     const report = reportFromDocument(doc);
+    const totalFindings = report.findings.length;
+    if (flags.minSeverity !== undefined || flags.limit !== undefined) {
+      // Counts keep describing the whole scan; only the listed findings change.
+      const keep = (s: Severity) => flags.minSeverity === undefined || severityRank(s) <= severityRank(flags.minSeverity);
+      const order = report.findings
+        .map((f, i) => ({ f, d: doc.findings[i]!, i }))
+        .filter(({ f }) => keep(f.severity))
+        .sort((a, b) => severityRank(a.f.severity) - severityRank(b.f.severity) || a.i - b.i)
+        .slice(0, flags.limit ?? Number.MAX_SAFE_INTEGER);
+      report.findings = order.map(({ f }) => f);
+      doc.findings = order.map(({ d }) => d);
+    }
+    const listing = report.findings.length !== totalFindings
+      ? { shown: report.findings.length, total: totalFindings, ...(flags.minSeverity ? { minSeverity: flags.minSeverity } : {}) }
+      : undefined;
     switch (flags.format) {
       case "json":
         output = JSON.stringify(doc, null, 2) + "\n";
@@ -106,7 +142,7 @@ export async function runReport(flags: ReportFlags): Promise<number> {
         output = renderReportHtml(report);
         break;
       case "md":
-        output = renderReportMarkdown(report);
+        output = renderReportMarkdown(report, listing ? { listing } : {});
         break;
     }
   } catch (error) {

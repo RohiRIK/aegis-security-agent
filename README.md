@@ -8,7 +8,7 @@ Aegis is a scan-and-report orchestrator. It runs security CLI tools together, co
 
 It coordinates **Semgrep**, **Trivy** and **TruffleHog**, five built-in regex scanner families, and **Gitleaks** or **njsscan** if they are already on your `PATH`. Tools run in parallel, each under its own timeout. Findings are normalized into one `aegis/v2` schema (with CWE ids where the tool supplies them), de-duplicated across tools, and cataloged under `~/.aegis`. There is no server, no daemon and no container runtime.
 
-**Still planned for 1.0.0** (later slices, not in this tree yet): OWASP / CWE mapping tables, zizmor wired into `aegis scan` (it is already installable with `aegis tools install`), `aegis explain` and `aegis rules update`, and a slim Claude Code plugin (skills + a scan command). Do not treat those as available today.
+**Still planned for 1.0.0** (later slices, not in this tree yet): OWASP / CWE mapping tables, zizmor wired into `aegis scan` (it is already installable with `aegis tools install`), `aegis explain` and `aegis rules update`. Do not treat those as available today. The [Claude Code plugin](#claude-code-plugin) is in the tree.
 
 The package version in this repository is **0.3.0**, which has not been published. npm latest is **0.2.1** (published 2026-05-09) and **does not include `aegis scan`**. Install from source until 1.0.0 is on npm.
 
@@ -97,12 +97,13 @@ A successful run writes, unless you pass `--no-catalog`:
   summary.json     # repo, commit, severity counts, totals, per-tool counts and status, degraded/skipped/disabled tools
 ```
 
-The `<YYYY-MM-DD>` and `<HHMMSS>` path segments are **UTC** (`Date.toISOString()`), not the local timezone. Override the catalog root with `AEGIS_HOME`. Directories are `0700` and files `0600`. `--out <file>` also writes a report where you choose (format from the extension: `.html`, `.md`, `.sarif`, `.json`). `--json` prints the `aegis/v2` report on stdout.
+The `<YYYY-MM-DD>` and `<HHMMSS>` path segments are **UTC** (`Date.toISOString()`), not the local timezone. Override the catalog root with `AEGIS_HOME`. Directories are `0700` and files `0600`. `--out <file>` also writes a report where you choose (format from the extension: `.html`, `.md`, `.sarif`, `.json`). `--json` prints the `aegis/v2` report on stdout; `--summary` prints only the short summary (counts, tool status, `catalogPath`), which is what agents and CI scripts usually want.
 
 Re-render any catalogued run later:
 
 ```bash
 aegis report latest                    # Markdown to stdout
+aegis report latest --min-severity high --limit 20   # just the worst findings
 aegis report my-app --format html -o my-app.html
 aegis report my-app/2026-12-03/223802 --format sarif
 ```
@@ -161,6 +162,28 @@ An optional wrapper, `deploy/cron/aegis-scan.sh`, runs `aegis scan --target` for
 
 ---
 
+## Claude Code plugin
+
+`plugin/` is a Claude Code plugin, listed in this repo's `.claude-plugin/marketplace.json` (marketplace `aegis-security`). It is **report-only**: it adds commands and a skill, and an optional background scan that cannot block a tool call, an edit or a commit.
+
+```text
+/plugin marketplace add RohiRIK/aegis-security-agent
+/plugin install aegis@aegis-security
+```
+
+| Part | What it does |
+|------|--------------|
+| `/aegis:scan [path\|git-url] [flags]` | Runs `aegis scan … --summary`, then reads the critical and high findings and summarizes them |
+| `/aegis:report [run] [flags]` | Summarizes a catalogued scan (default `latest`) without re-running anything |
+| `aegis:guide` skill | How and when to use Aegis: flags, reading reports, triage, CI. Claude loads it when security scanning comes up; `/aegis:guide` shows it |
+| Background scan (off by default) | An `async` `Stop` hook. Turn on "Background scan after each turn" for the plugin in `/config`. When the project changed since the last scan (git `HEAD` + `git status`), it runs `aegis scan --summary` in the background and gives Claude the counts on its next turn. It always exits 0 and never waits |
+
+The plugin runs the CLI through `plugin/scripts/aegis`, which uses the first of: `$AEGIS_BIN` (a command line, as in the cron wrapper), `aegis` on `PATH` if it answers `--version`, `$AEGIS_SOURCE` (a checkout of this repo, run with Bun), or the marketplace clone Claude Code keeps under `~/.claude/plugins/marketplaces/`. The checkout options need Bun on `PATH`. Install the scanners once with `aegis tools install`, or the plugin's scans run the built-in rules only and say so.
+
+Try a local copy without installing: `claude --plugin-dir ./plugin`.
+
+---
+
 ## Planned for 1.0.0
 
 These are approved direction, not current behaviour:
@@ -168,7 +191,7 @@ These are approved direction, not current behaviour:
 - OWASP / CWE mapping tables (CWE ids from built-in rules, CWE → OWASP 2021), used by the report and by `aegis explain <CWE|OWASP|rule>`
 - zizmor run by `aegis scan` as a core GitHub Actions scanner; broader Semgrep packs and Trivy misconfig, in later slices
 - `aegis rules update`
-- A slim Claude Code plugin (skills + a scan command) listed only in this repo's `marketplace.json`. After that slice, install will look like `/plugin marketplace add RohiRIK/aegis-security-agent` then `/plugin install aegis@<marketplace-name>`. Those commands do not work today; there is no `.claude-plugin/` in the tree. Cursor skill loading may work later; slash-command parity is untested.
+- Cursor skill loading for the plugin's skills (untested)
 
 ---
 
@@ -176,6 +199,7 @@ These are approved direction, not current behaviour:
 
 - [`docs/README.md`](docs/README.md) — index
 - [`docs/CLI.md`](docs/CLI.md) — command reference, matching the CLI as it is today
+- [`plugin/skills/guide/SKILL.md`](plugin/skills/guide/SKILL.md) — the plugin's usage guide (also readable on its own)
 - [`docs/SCHEMA.md`](docs/SCHEMA.md) — the `aegis/v2` report and finding schema
 - [`docs/TOOLS.md`](docs/TOOLS.md) — scanners, licences, network use, install, optional pre-commit snippet
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — package layout, provisioner, catalog, release pipeline

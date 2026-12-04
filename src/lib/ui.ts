@@ -1,23 +1,40 @@
 const ESC = "\x1b[";
 const RESET = "\x1b[0m";
 
+/**
+ * Whether to emit ANSI colour codes. Follows the common conventions:
+ * `NO_COLOR` (any non-empty value) turns colour off, `FORCE_COLOR` (anything
+ * but `0` or empty) turns it on, and otherwise colour is used only when stdout
+ * is a terminal. Agents, CI logs and pipes then get plain text.
+ * Evaluated on every call so tests (and callers) can change the environment.
+ */
+export function colorEnabled(): boolean {
+  const noColor = process.env.NO_COLOR;
+  if (noColor !== undefined && noColor !== "") return false;
+  const force = process.env.FORCE_COLOR;
+  if (force !== undefined && force !== "" && force !== "0") return true;
+  return process.stdout.isTTY === true;
+}
+
+const paint = (open: string) => (s: string) => (colorEnabled() ? `${open}${s}${RESET}` : s);
+
 export const c = {
-  bold: (s: string) => `\x1b[1m${s}${RESET}`,
-  dim: (s: string) => `\x1b[2m${s}${RESET}`,
-  green: (s: string) => `${ESC}32m${s}${RESET}`,
-  red: (s: string) => `${ESC}31m${s}${RESET}`,
-  yellow: (s: string) => `${ESC}33m${s}${RESET}`,
-  cyan: (s: string) => `${ESC}36m${s}${RESET}`,
-  white: (s: string) => `${ESC}97m${s}${RESET}`,
-  gray: (s: string) => `${ESC}90m${s}${RESET}`,
-  bgRed: (s: string) => `${ESC}41m${s}${RESET}`,
+  bold: paint("\x1b[1m"),
+  dim: paint("\x1b[2m"),
+  green: paint(`${ESC}32m`),
+  red: paint(`${ESC}31m`),
+  yellow: paint(`${ESC}33m`),
+  cyan: paint(`${ESC}36m`),
+  white: paint(`${ESC}97m`),
+  gray: paint(`${ESC}90m`),
+  bgRed: paint(`${ESC}41m`),
 };
 
 export const icon = {
-  pass: c.green("✓"),
-  fail: c.red("✗"),
-  warn: c.yellow("⚠"),
-  info: c.cyan("›"),
+  get pass() { return c.green("✓"); },
+  get fail() { return c.red("✗"); },
+  get warn() { return c.yellow("⚠"); },
+  get info() { return c.cyan("›"); },
   shield: "🛡",
   lock: "🔒",
   fire: "🔥",

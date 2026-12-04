@@ -27,8 +27,13 @@ function duration(ms: number): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`;
 }
 
+export type MarkdownOptions = {
+  /** Set when the findings were filtered (`aegis report --min-severity / --limit`). */
+  listing?: { shown: number; total: number; minSeverity?: string };
+};
+
 /** Plain Markdown report (GitHub-flavoured tables). Same data as the HTML report. */
-export function renderReportMarkdown(report: ScanReport): string {
+export function renderReportMarkdown(report: ScanReport, options: MarkdownOptions = {}): string {
   const c = report.counts;
   const lines: string[] = [];
   lines.push(`# Aegis scan — ${escapeMdCell(report.repo)}`);
@@ -38,16 +43,21 @@ export function renderReportMarkdown(report: ScanReport): string {
   lines.push(`- Date (UTC): ${escapeMdCell(report.startedAt ?? report.date)}`);
   if (report.toolVersion) lines.push(`- Aegis: ${escapeMdCell(report.toolVersion)}`);
   const dedupe =
-    report.rawFindingCount != null && report.rawFindingCount !== report.findings.length
+    report.rawFindingCount != null && report.rawFindingCount !== (options.listing?.total ?? report.findings.length)
       ? ` (${Number(report.rawFindingCount) | 0} before de-duplication)`
       : "";
-  lines.push(`- Findings: ${report.findings.length}${dedupe} — critical ${Number(c.critical) | 0}, high ${Number(c.high) | 0}, medium ${Number(c.medium) | 0}, low ${Number(c.low) | 0}, info ${Number(c.info) | 0}`);
+  lines.push(`- Findings: ${options.listing?.total ?? report.findings.length}${dedupe} — critical ${Number(c.critical) | 0}, high ${Number(c.high) | 0}, medium ${Number(c.medium) | 0}, low ${Number(c.low) | 0}, info ${Number(c.info) | 0}`);
   if (report.degraded.length > 0) lines.push(`- **Degraded (timed out or crashed):** ${report.degraded.map(escapeMdCell).join(", ")}`);
   if (report.skipped && report.skipped.length > 0) lines.push(`- Skipped (not installed): ${report.skipped.map(escapeMdCell).join(", ")}`);
   lines.push("");
 
   lines.push("## Findings");
   lines.push("");
+  if (options.listing) {
+    const { shown, total, minSeverity } = options.listing;
+    lines.push(`_Showing ${shown} of ${total} findings${minSeverity ? `, ${escapeMdCell(minSeverity)} and worse` : ""}, worst first._`);
+    lines.push("");
+  }
   if (report.findings.length === 0) {
     lines.push("No findings.");
   } else {

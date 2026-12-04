@@ -1,0 +1,21 @@
+{
+  "name": "aegis",
+  "displayName": "Aegis Security",
+  "description": "Run Aegis security scans from Claude Code and read the reports. Report-only: it never blocks a tool call, an edit or a commit.",
+  "author": {
+    "name": "RohiRIK",
+    "url": "https://github.com/RohiRIK"
+  },
+  "homepage": "https://github.com/RohiRIK/aegis-security-agent#claude-code-plugin",
+  "repository": "https://github.com/RohiRIK/aegis-security-agent",
+  "license": "MIT",
+  "keywords": ["security", "sast", "secrets", "sca", "scanner", "report-only"],
+  "userConfig": {
+    "scan_on_stop": {
+      "type": "boolean",
+      "title": "Background scan after each turn",
+      "description": "When Claude finishes a turn and the project changed since the last scan, run aegis scan in the background and tell Claude the counts on the next turn. Never blocks. Off by default.",
+      "default": false
+    }
+  }
+}
