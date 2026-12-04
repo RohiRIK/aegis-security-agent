@@ -121,6 +121,16 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
   - `looksLikeIdentifier` runs the secret-like path-segment check before the lower-case absolute-path shortcut, so `/tmp/<hex32>`, `/var/cache/<hex32>` and `/nix/store/<hex32>` are no longer hidden. No prior target had such a value.
   - False positives removed: `literal-traversal-path` on Sass `@use '../../..'` and dynamic `import('../../..')` (16); `weak-hash-md5-broad` on Terraform `filemd5()` (4); `weak-hash-sha1-broad` on `createHmac('sha1', …)`; `js-eval-on-runtime-value` on `new Function('a', 'return import(a)')` (all string literals); `shell-recursive-force-remove-root` on `rm -rf /var/lib/apt/lists/*`; `high-entropy-string-assignment` on Ethereum addresses, IPFS CIDv0 hashes, Google OAuth client ids, `--max_old_space_size=4096`, `ELBSecurityPolicy-TLS13-1-2-2021-06` and a word-and-timestamp image file name (22).
   - The round-4 long-filename test now uses a value with a 16+ character word run (`…-CommandLineTools-…`), so it exercises `wordShare`.
+- Round 5 review:
+  - `literal-traversal-path` no longer drops a whole line that mentions `import(` or `require(`. The skip is a lookbehind on the opening quote, so `import('../../../x')` is still excluded and `require("fs").readFileSync("../../../../etc/passwd")` reports.
+  - `js-eval-on-runtime-value` treats only a plain string or a backtick literal with no `$` as constant, so `new Function(\`return \${userInput}\`)` and `eval(\`\${x}\`)` report.
+  - The Semgrep cache key is derived from `SEMGREP_CONFIGS` (`SEMGREP_SCAN_FLAGS`) and includes `p/javascript`.
+  - `nosql-where-injection` matches a mixed-quote concatenation (`$where: "this.name == '" + name`).
+  - The apt/apk `rm -rf` skip requires the prefix to end at `*` or the end of the argument, so `rm -rf /var/lib/apt/lists/../../..` still reports.
+  - `express-serve-index` ignores a `function serveIndex(` definition.
+  - `archive-entry-path-join` no longer treats `const x = entry.path` as zip-slip (`entry.path` is also a fast-glob / readdirp / klaw field). `entry.fileName`, `entry.entryName` and `zipEntry.path` stay. There is no file-level content filter, so Juice Shop's `const fileName = entry.path` is a documented miss.
+  - `weak-cipher-des` accepts Java `"DES/…"` only as `DES/(ecb|cbc|cfb|ofb|ctr|gcm|pcbc)/…`, so `"des/utils/index"` does not match.
+  - New `hardcoded-hex-private-key`: a `privateKey` / `private_key` assignment of 64 hex digits, optionally `0x`-prefixed (high). A 40-hex Ethereum address does not match.
 - Paths in every output are repo-relative and normalised (`./` and `a/../` segments removed), including when a tool reports the scan root's realpath (macOS `/private/tmp` for `/tmp`). The scan root itself is `.`. A path outside the root is left absolute (intentionally), so it is never mistaken for a repo file — a relative path that would normalise to `../…` is rewritten as an absolute path. A `..hidden` directory name is not treated as an escape.
 - `aegis-rules.json` `custom_scanners` was never read (the parser only knew `scanners`). Both keys are now accepted; `scanners` wins per scanner. This repo's own config is renamed to `scanners`, so its `hardcoded-ip: false` now takes effect.
 - `aegis scan --help` now lists `--scanners` (and every other accepted flag).

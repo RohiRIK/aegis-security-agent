@@ -409,12 +409,16 @@ export type WrapOptions = {
 export const SEMGREP_CONFIGS = ["p/security-audit", "p/secrets", "p/javascript"] as const;
 
 /** Pure argv for the Semgrep scan. `--metrics=off` stops Semgrep's usage telemetry. */
+const SEMGREP_SCAN_FLAGS = [...SEMGREP_CONFIGS.map((c) => `--config=${c}`), "--json", "--metrics=off"] as const;
+
 export function semgrepArgv(bin: string, filePath: string): string[] {
-  return [bin, "scan", ...SEMGREP_CONFIGS.map((c) => `--config=${c}`), "--json", "--metrics=off", filePath];
+  return [bin, "scan", ...SEMGREP_SCAN_FLAGS, filePath];
 }
 
 export async function wrapSemgrep(filePath: string, options?: WrapOptions): Promise<ScannerResult> {
-  const config = "--config=p/security-audit|--config=p/secrets|--json|--metrics=off";
+  // Derived from SEMGREP_CONFIGS via SEMGREP_SCAN_FLAGS so a pack cannot drift
+  // out of the cache key (p/javascript was previously missing).
+  const config = SEMGREP_SCAN_FLAGS.join("|");
   const { key, cached } = await readScannerCache("semgrep", config, [filePath]);
 
   if (cached) {

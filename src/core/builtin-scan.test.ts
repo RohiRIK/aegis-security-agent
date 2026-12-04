@@ -1148,6 +1148,10 @@ describe("scanContent — round-5 recall and noise (intentionally vulnerable web
     expect(rules("src/market.ts", 'French: ["le", "les", "des", "pour", "vous", "nous", "avec"],')).not.toContain(DES);
   });
 
+  test('a path that happens to start with des/ is not a Java cipher', () => {
+    expect(rules("src/a.ts", 'import x from "des/utils/index"')).not.toContain(DES);
+  });
+
   test.each([`/tmp/${HEX}`, `/var/cache/${HEX}`, `/nix/store/${HEX}`])(
     "a lower-case absolute path with a hex segment is secret-like: %s",
     (value) => {
@@ -1164,6 +1168,7 @@ describe("scanContent — round-5 recall and noise (intentionally vulnerable web
   test.each([
     ["models.reviews.find({ $where: 'this.product == ' + id })", "custom-patterns/nosql-where-injection"],
     ["orders.find({ $where: `this.orderId === '${id}'` })", "custom-patterns/nosql-where-injection"],
+    ['db.find({ $where: "this.name == \'" + name + "\'" })', "custom-patterns/nosql-where-injection"],
     ["this.html = this.sanitizer.bypassSecurityTrustHtml(queryParam)", "custom-patterns/angular-bypass-security-trust"],
     ["this.url = this.sanitizer.bypassSecurityTrustResourceUrl(`/api/${id}`)", "custom-patterns/angular-bypass-security-trust"],
     ["app.use('/ftp', serveIndex('ftp', { icons: true }))", "custom-patterns/express-serve-index"],
@@ -1181,7 +1186,9 @@ describe("scanContent — round-5 recall and noise (intentionally vulnerable web
     ["this.html = this.sanitizer.bypassSecurityTrustHtml('<b>static</b>')", "custom-patterns/angular-bypass-security-trust"],
     ["const sig = crypto.createHmac('sha256', process.env.HMAC_KEY)", "gitleaks-replacement/hardcoded-hmac-key"],
     ["const sig = crypto.createHmac('sha256', key)", "gitleaks-replacement/hardcoded-hmac-key"],
-  ])("does not report a constant or loaded value: %s", (line, rule) => {
+    ["function serveIndex(root, options) { return (req, res, next) => next() }", "custom-patterns/express-serve-index"],
+    ["export function serveIndex(root) {}", "custom-patterns/express-serve-index"],
+  ])("does not report a constant, loaded value or definition: %s", (line, rule) => {
     expect(rules("src/app.ts", line)).not.toContain(rule);
   });
 
@@ -1189,14 +1196,26 @@ describe("scanContent — round-5 recall and noise (intentionally vulnerable web
     ["@use '../../../../styles/theme' as *;", "src/app/x/y/z.component.scss"],
     ["void import('../../../hacking-instructor').then(m => m.start())", "src/app/a/b/c.ts"],
     ["@forward '../../../mixins';", "src/app/a.scss"],
+    ["const x = require('../../../legacy/mod')", "src/app.ts"],
   ])("a module import is not a traversal path: %s", (line, path) => {
     expect(rules(path, line)).not.toContain("path-traversal/literal-traversal-path");
   });
 
-  test("an archive entry name copied into a variable is the zip-slip source", () => {
+  test.each([
+    "require('fs').readFileSync(path.join(__dirname,'../../../secrets.json'))",
+    'require("fs").readFileSync("../../../../etc/passwd")',
+    'fs.readFileSync(path.join(root, "../../../../secret.txt")); // require(x)',
+    'await import(userPath + "../../../../etc/passwd")',
+  ])("a traversal later on a line that mentions import/require still reports: %s", (line) => {
+    expect(rules("src/a.ts", line)).toContain("path-traversal/literal-traversal-path");
+  });
+
+  test("an archive entry name copied into a variable is the zip-slip source, except bare entry.path", () => {
     const Z = "path-traversal/archive-entry-path-join";
-    expect(rules("routes/upload.ts", "    const fileName = entry.path")).toContain(Z);
     expect(rules("routes/upload.ts", "const name = zipEntry.entryName")).toContain(Z);
+    expect(rules("routes/upload.ts", "const n = entry.fileName")).toContain(Z);
+    expect(rules("routes/upload.ts", "const p = zipEntry.path")).toContain(Z);
+    expect(rules("routes/upload.ts", "const fileName = entry.path")).not.toContain(Z);
     expect(rules("routes/upload.ts", "const p = entry.size")).not.toContain(Z);
   });
 
@@ -1226,16 +1245,25 @@ describe("scanContent — round-5 recall and noise (intentionally vulnerable web
     expect(rules("lib/x.ts", "const f = new Function('a', body)")).toContain("custom-patterns/js-eval-on-runtime-value");
   });
 
+  test("a template literal with interpolation is a runtime value for eval and new Function", () => {
+    const EV = "custom-patterns/js-eval-on-runtime-value";
+    expect(rules("lib/x.ts", "const f = new Function(`return ${userInput}`)")).toContain(EV);
+    expect(rules("lib/x.ts", "eval(`${x}`)")).toContain(EV);
+    expect(rules("lib/x.ts", "eval(`static code`)")).not.toContain(EV);
+  });
+
   test("apt / apk cache cleanup is not a root-reaching rm -rf; other literal paths still are", () => {
     const RM = "custom-patterns/shell-recursive-force-remove-root";
     expect(rules("Dockerfile", "  && rm -rf /var/lib/apt/lists/*")).not.toContain(RM);
     expect(rules("Dockerfile", "RUN rm -rf /var/cache/apk/*")).not.toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/../../..")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/cache/apt/../../etc")).toContain(RM);
     expect(rules("scripts/clean.sh", "rm -rf /var/lib/app")).toContain(RM);
     expect(rules("scripts/clean.sh", "rm -rf /")).toContain(RM);
   });
 
   test.each([
-    'const nftAddress = "0x41427790c94E7a592B17ad694eD9c06A02bb9C39"',
+    'const nftAddress = "0x0123456789abcdef0123456789abcdef01234567"',
     'fixedMetadataHash = "QmRad1vxT3soFMNx9j3bBmkABb4C86anY1ayZmSgBPpBKr"',
     'clientId: "123456789012-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com"',
     'NODE_OPTIONS: "--max_old_space_size=4096"',
@@ -1243,6 +1271,16 @@ describe("scanContent — round-5 recall and noise (intentionally vulnerable web
     'image: "building-something-literally-bottom-up-1721152342603.jpg"',
   ])("a public or name-shaped value is not a secret: %s", (line) => {
     expect(rules("src/config.ts", line)).not.toContain(ENTROPY);
+  });
+
+  test("a named 64-hex private key assignment reports", () => {
+    const RULE = "gitleaks-replacement/hardcoded-hex-private-key";
+    const k = "c4f8d21e9a70b365c4f8d21e9a70b365c4f8d21e9a70b365c4f8d21e9a70b365";
+    expect(rules("src/keys.ts", `privateKey = "0x${k}"`)).toContain(RULE);
+    expect(rules("src/keys.ts", `private_key: "${k}"`)).toContain(RULE);
+    expect(rules("src/keys.ts", `const publicKey = "0x${k}"`)).not.toContain(RULE);
+    expect(rules("src/keys.ts", `privateKey = process.env.PRIVATE_KEY`)).not.toContain(RULE);
+    expect(rules("src/keys.ts", `privateKey = "0x0123456789abcdef0123456789abcdef01234567"`)).not.toContain(RULE);
   });
 
   test("a 64-hex private key is not an address, and a flag with a long value is not a flag name", () => {

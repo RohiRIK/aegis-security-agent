@@ -79,7 +79,7 @@ Until then, do not use `npm i -g aegis-security-agent` or `bunx aegis-security-a
 | **Semgrep** | SAST with registry packs `p/security-audit`, `p/secrets` and `p/javascript` (fetched at run time, never vendored), `--metrics=off`. Only `ERROR`-severity results are kept. CWE / OWASP ids come from the rule metadata. | **skipped** with an install hint |
 | **Trivy** | `trivy fs --scanners vuln --severity HIGH,CRITICAL` (lockfile CVEs; misconfig is not enabled). CWE ids from the advisory. | skipped |
 | **TruffleHog** | `trufflehog filesystem --json --no-update --no-verification`. **Verification is off by default**: candidate secrets are never sent to their providers, and every hit is HIGH. `--verify-secrets` opts in (verified hits become CRITICAL). `--no-update` is always passed so the binary cannot replace its own pin. | skipped |
-| **Built-in families** (always available) | 95 regex rules in five families: `custom-patterns` (35), `gitleaks-replacement` (32), `path-traversal` (11), `hardcoded-ip` (2), `weak-crypto` (15). Matched secret values are not written into findings, reports or logs. | n/a |
+| **Built-in families** (always available) | 96 regex rules in five families: `custom-patterns` (35), `gitleaks-replacement` (33), `path-traversal` (11), `hardcoded-ip` (2), `weak-crypto` (15). Matched secret values are not written into findings, reports or logs. | n/a |
 | **Gitleaks**, **njsscan** (optional) | Run only if the binary is on `PATH`. Not installed by `aegis tools`. | skipped |
 | **zizmor** | Installed by `aegis tools install`, **not yet run by `aegis scan`** (planned for a later 1.0 slice). | n/a |
 

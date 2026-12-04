@@ -37,7 +37,7 @@ afterEach(async () => {
 
 describe("computeCacheKey", () => {
   test("returns deterministic SHA-256 hash from scanner name + version + config + scope", () => {
-    expect(computeCacheKey("semgrep", "1", "p/security-audit,p/secrets", "scope-123")).toBe("a5bd21bd2ad4fa4c");
+    expect(computeCacheKey("semgrep", "1", "p/security-audit,p/secrets,p/javascript", "scope-123")).toBe("c51480fcd372651b");
   });
 
   test("with different inputs produces different hashes", () => {

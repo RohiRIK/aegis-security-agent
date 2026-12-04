@@ -739,6 +739,17 @@ const SECRET_RULES: PatternRule[] = [
   },
   {
     scanner: "gitleaks-replacement",
+    id: "hardcoded-hex-private-key",
+    title: "Hard-coded 64-hex private key",
+    severity: "high",
+    // A 256-bit key written next to `privateKey` / `private_key`. The name plus
+    // the exact length keep this off public hex identifiers; a 40-hex Ethereum
+    // address does not match.
+    regex: /\b(?:private_?key|privateKey)\s*[:=]\s*["'`]((?:0x)?[0-9a-fA-F]{64})["'`]/g,
+    fix: "Load the key from a secret store and rotate it; a 256-bit key in source is a private key.",
+  },
+  {
+    scanner: "gitleaks-replacement",
     id: "generic-password-assignment",
     title: "Literal password assignment",
     severity: "medium",
@@ -813,12 +824,15 @@ const PATH_TRAVERSAL_RULES: PatternRule[] = [
     id: "literal-traversal-path",
     title: "Literal ../../.. traversal in a path string",
     severity: "medium",
-    regex: /["'`][^"'`\n]*(?:\.\.[\\/]){3,}[^"'`\n]*["'`]/g,
+    // A lookbehind, not a line exclude, skips only a literal that is the direct
+    // argument of `import(` / `require(` (`import('../../../x')`). A traversal
+    // later on the same line (`require("fs").readFileSync("../../../../etc/passwd")`,
+    // `await import(userPath + "../../../../etc/passwd")`) still reports.
+    regex: /(?<!\b(?:import|require)\s*\(\s*)["'`][^"'`\n]*(?:\.\.[\\/]){3,}[^"'`\n]*["'`]/g,
     fix: "Deep relative paths break when the working directory moves. Anchor to a module-relative or configured root.",
-    // Module imports are resolved by the bundler, not opened as files:
-    // `import … from`, `require(`, dynamic `import(`, Sass `@use` / `@forward` / `@import`.
+    // `import x from '../../../x'`, Sass `@use` / `@forward` / `@import`, dyld rpaths.
     lineExcludes:
-      /(?:^\s*(?:\/\/|#|\*))|(?:import|require|from)\s|\b(?:import|require)\s*\(|@(?:use|forward|import)\s|@(?:executable_path|loader_path|rpath)\//,
+      /(?:^\s*(?:\/\/|#|\*))|(?:import|require|from)\s|@(?:use|forward|import)\s|@(?:executable_path|loader_path|rpath)\//,
   },
   {
     scanner: "path-traversal",
@@ -826,9 +840,10 @@ const PATH_TRAVERSAL_RULES: PatternRule[] = [
     title: "Archive entry name joined onto a path (zip-slip)",
     severity: "medium",
     regex:
-      /\b(?:path\.join|path\.resolve|os\.path\.join)\s*\([^)]{0,120}\b(?:entry|zipEntry|zip_entry|member|tarinfo|archiveEntry)\b|\b(?:const|let|var)\s+\w+\s*=\s*(?:entry|zipEntry|archiveEntry)\.(?:path|fileName|entryName)\b/g,
-    // Also the entry name copied into a variable (`const fileName = entry.path`,
-    // unzipper / yauzl / adm-zip), which is how the join usually happens a line later.
+      /\b(?:path\.join|path\.resolve|os\.path\.join)\s*\([^)]{0,120}\b(?:entry|zipEntry|zip_entry|member|tarinfo|archiveEntry)\b|\b(?:const|let|var)\s+\w+\s*=\s*(?:(?:zipEntry|archiveEntry)\.(?:path|fileName|entryName)|entry\.(?:fileName|entryName))\b/g,
+    // `entry.path` is also a generic iterator field (fast-glob, readdirp, klaw),
+    // so it is not a zip-slip source on its own. There is no file-level content
+    // filter; `zipEntry.path` / `entry.fileName` / `entry.entryName` stay.
     fix: "Archive entries can contain `../`. Resolve each entry and skip any that escapes the extraction root.",
   },
   {
@@ -966,7 +981,7 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     // `"DESede"`, Python `DES.new(` / `DES3.new(` / `from Crypto.Cipher import DES`,
     // Go `des.NewCipher(` / `des.NewTripleDESCipher(` / `"crypto/des"`.
     regex:
-      /(?:["'`](?:des3(?:-[a-z0-9-]+)?|des-[a-z0-9-]+|desede(?:\/[\w]+)*|des\/[\w]+(?:\/[\w]+)*|crypto\/des)["'`]|\bDES3?\.new\s*\(|\bdes\.New(?:TripleDES)?Cipher\s*\(|\bfrom\s+Crypto(?:dome)?\.Cipher\s+import\s+(?:[\w, ]*?\b)?DES3?\b|\btriple.?des\b|(?:(?<=^.*\b(?:cipher|crypto|algorithm|encrypt|decrypt|key|mode|getInstance|SecretKeyFactory|SecretKeySpec|createCipheriv|createDecipheriv|createCipher|createDecipher)\b.*)|(?=["'`]des["'`].*\b(?:cipher|crypto|algorithm|encrypt|decrypt|key|mode|getInstance|SecretKeyFactory|SecretKeySpec|createCipheriv|createDecipheriv|createCipher|createDecipher)\b))["'`]des["'`])/gi,
+      /(?:["'`](?:des3(?:-[a-z0-9-]+)?|des-[a-z0-9-]+|desede(?:\/(?:ecb|cbc|cfb|ofb|ctr|gcm|pcbc)\/\w+)?|des\/(?:ecb|cbc|cfb|ofb|ctr|gcm|pcbc)\/\w+|crypto\/des)["'`]|\bDES3?\.new\s*\(|\bdes\.New(?:TripleDES)?Cipher\s*\(|\bfrom\s+Crypto(?:dome)?\.Cipher\s+import\s+(?:[\w, ]*?\b)?DES3?\b|\btriple.?des\b|(?:(?<=^.*\b(?:cipher|crypto|algorithm|encrypt|decrypt|key|mode|getInstance|SecretKeyFactory|SecretKeySpec|createCipheriv|createDecipheriv|createCipher|createDecipher)\b.*)|(?=["'`]des["'`].*\b(?:cipher|crypto|algorithm|encrypt|decrypt|key|mode|getInstance|SecretKeyFactory|SecretKeySpec|createCipheriv|createDecipheriv|createCipher|createDecipher)\b))["'`]des["'`])/gi,
     fix: "DES and 3DES are retired (64-bit blocks, Sweet32). Use AES-256-GCM.",
   },
   {
@@ -1211,7 +1226,7 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     severity: "high",
     // `$where` runs JavaScript on the server; concatenating or interpolating
     // input into it is NoSQL (and JS) injection.
-    regex: /\$where["']?\s*:\s*(?:["'][^"'\n]*["']\s*\+|`[^`\n]*\$\{)/g,
+    regex: /\$where["']?\s*:\s*(?:"[^"\n]*"\s*\+|'[^'\n]*'\s*\+|`[^`\n]*\$\{)/g,
     fix: "Drop $where; express the filter with query operators ($eq, $in) on typed values.",
   },
   {
@@ -1220,7 +1235,8 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     title: "Directory listing (serve-index)",
     severity: "low",
     languages: ["javascript"],
-    regex: /\bserveIndex\s*\(/g,
+    // A definition (`function serveIndex(`) is not a directory listing.
+    regex: /(?<!\bfunction\s+)\bserveIndex\s*\(/g,
     fix: "Directory listings expose every file in the folder. Serve known files only, or restrict the route.",
   },
   {
@@ -1252,7 +1268,11 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     languages: ["javascript"],
     // Skips a constant-string argument (already-known code) and empty parens,
     // which is how both appear in documentation and in rule titles.
-    regex: /\beval\s*\((?!\s*\)|\s*["'`][^"'`]*["'`]\s*\))|\bnew\s+Function\s*\((?!\s*\)|(?:\s*["'`][^"'`]*["'`]\s*,?)+\s*\))/g,
+    // A template literal with `${…}` is not a constant (`eval(\`\${x}\`)`,
+    // `new Function(\`return \${userInput}\`)`). Plain strings and backtick
+    // literals with no `$` still count as constant.
+    regex:
+      /\beval\s*\((?!\s*\)|\s*(?:"[^"\n]*"|'[^'\n]*'|`[^`$\n]*`)\s*\))|\bnew\s+Function\s*\((?!\s*\)|(?:\s*(?:"[^"\n]*"|'[^'\n]*'|`[^`$\n]*`)\s*,?)+\s*\))/g,
     fix: "eval and new Function compile whatever string reaches them. Use a dispatch object or JSON.parse for data.",
   },
   {
@@ -1384,7 +1404,7 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     // errors and removes nothing — so it is not flagged, and neither is
     // `"$var/sub"` (that reaches `/sub`, not the root).
     regex:
-      /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/(?!var\/lib\/apt\/lists\/|var\/cache\/(?:apt|apk|yum|dnf)\/)|\$\{?\w+|"\$\{?\w+\}?(?:\/"?\*?|"\/\*?|\/\*"|\/\$\{?\w+\}?")(?=[\s;&|)]|$))/g,
+      /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/(?!var\/lib\/apt\/lists\/(?:\*|["']?(?:\s|;|&|\||$))|var\/cache\/(?:apt|apk|yum|dnf)\/(?:\*|["']?(?:\s|;|&|\||$)))|\$\{?\w+|"\$\{?\w+\}?(?:\/"?\*?|"\/\*?|\/\*"|\/\$\{?\w+\}?")(?=[\s;&|)]|$))/g,
     classify: (flags) => (isRecursiveForce(flags) ? "high" : null),
     skipCommentLines: true,
     fix: "Quote the variable and guard it: `[ -n \"$dir\" ] && [ -d \"$dir\" ] || exit 1`. An empty variable in `$dir/` or `$dir/*` turns this into `rm -rf /`.",
