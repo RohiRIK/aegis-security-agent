@@ -4,9 +4,10 @@ import { toRelativePath } from "./dedupe.ts";
 import type { Severity, NormalizedFinding } from "./findings.ts";
 
 /**
- * Adapters for optional third-party scanners. Neither binary ships with Aegis:
- * when one is absent the scan records it as `skipped` rather than `degraded`,
- * so an optional tool's absence never changes the findings or the exit code.
+ * Adapters for third-party scanners whose output is not parsed in
+ * `security.ts`: the optional Gitleaks and njsscan (not shipped with Aegis; when
+ * one is absent the scan records it as `skipped` rather than `degraded`), and
+ * zizmor (provisioned by `aegis tools install`).
  */
 
 export type OptionalScannerName = "gitleaks" | "njsscan";
@@ -161,6 +162,152 @@ export function njsscanToNormalized(stdout: string, root?: string): NormalizedFi
     }
   }
   return findings;
+}
+
+// ---------------------------------------------------------------------------
+// zizmor
+// ---------------------------------------------------------------------------
+
+type ZizmorPoint = { row?: number; column?: number };
+
+type ZizmorLocation = {
+  symbolic?: {
+    key?: { Local?: { verbatim_path?: string } };
+    annotation?: string;
+    kind?: string;
+  };
+  concrete?: {
+    location?: { start_point?: ZizmorPoint; end_point?: ZizmorPoint };
+    // `feature` (the quoted workflow text) is deliberately absent: it can hold
+    // a hard-coded credential and is never copied into a finding.
+  };
+};
+
+type ZizmorFinding = {
+  ident?: string;
+  desc?: string;
+  url?: string;
+  determinations?: { confidence?: string; severity?: string };
+  locations?: ZizmorLocation[];
+  ignored?: boolean;
+  fixes?: { title?: string }[];
+};
+
+/**
+ * CWE ids for zizmor audits where one clearly applies. Audits not listed carry
+ * no CWE (the built-in mapping table is a later slice); they still de-duplicate
+ * against other tools by rule id.
+ */
+export const ZIZMOR_CWE: Record<string, string[]> = {
+  "template-injection": ["CWE-94"],
+  "hardcoded-container-credentials": ["CWE-798"],
+  "unpinned-uses": ["CWE-829"],
+  "unpinned-images": ["CWE-829"],
+  "excessive-permissions": ["CWE-250"],
+  "artipacked": ["CWE-522"],
+};
+
+function mapZizmorSeverity(severity: string | undefined): Severity {
+  switch ((severity ?? "").toLowerCase()) {
+    case "high":
+      return "high";
+    case "medium":
+      return "medium";
+    case "low":
+      return "low";
+    case "informational":
+      return "info";
+    default:
+      return "low";
+  }
+}
+
+function primaryLocation(locations: ZizmorLocation[] | undefined): ZizmorLocation | undefined {
+  if (!Array.isArray(locations)) return undefined;
+  return locations.find((l) => l?.symbolic?.kind === "Primary") ?? locations[0];
+}
+
+/**
+ * Parses `zizmor --format json-v1` output into findings. zizmor rows are
+ * 0-based; Aegis lines are 1-based. Findings zizmor marks `ignored` are
+ * dropped (only possible for a trusted target, since untrusted targets run
+ * with `--no-ignores`).
+ */
+export function zizmorToNormalized(stdout: string, root?: string): NormalizedFinding[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+
+  const findings: NormalizedFinding[] = [];
+  for (const raw of parsed as ZizmorFinding[]) {
+    if (!raw || typeof raw !== "object" || raw.ignored === true) continue;
+    const ident = typeof raw.ident === "string" && raw.ident.length > 0 ? raw.ident : "unknown";
+    const ruleId = `zizmor/${ident}`;
+    const loc = primaryLocation(raw.locations);
+    const given = loc?.symbolic?.key?.Local?.verbatim_path;
+    const file = typeof given === "string" ? (root ? toRelativePath(given, root) : given) : "";
+    const start = loc?.concrete?.location?.start_point;
+    const end = loc?.concrete?.location?.end_point;
+    const startLine = typeof start?.row === "number" ? start.row + 1 : undefined;
+    // An end point at column 0 sits at the start of the next line, which the span does not include.
+    const endLine = typeof end?.row === "number" ? (end.column === 0 ? end.row : end.row + 1) : undefined;
+    const column = typeof start?.column === "number" ? start.column : 0;
+
+    const desc = typeof raw.desc === "string" && raw.desc.length > 0 ? raw.desc : `zizmor audit: ${ident}`;
+    const annotation = typeof loc?.symbolic?.annotation === "string" ? loc.symbolic.annotation : "";
+    const confidence = (raw.determinations?.confidence ?? "").toLowerCase();
+    const message = [desc, annotation ? `: ${annotation}` : "", confidence ? ` (confidence: ${confidence})` : ""].join("");
+
+    const url = typeof raw.url === "string" && /^https:\/\//.test(raw.url) ? raw.url : undefined;
+    const fixTitle = raw.fixes?.find((f) => typeof f?.title === "string" && f.title.length > 0)?.title;
+    const fix = [
+      fixTitle ? `${fixTitle.charAt(0).toUpperCase()}${fixTitle.slice(1)}.` : "",
+      url ? `See ${url}` : "",
+    ].filter(Boolean).join(" ");
+
+    findings.push({
+      scanner: "zizmor",
+      ruleId,
+      message,
+      severity: mapZizmorSeverity(raw.determinations?.severity),
+      ...(file
+        ? {
+            location: {
+              file,
+              ...(startLine != null ? { startLine } : {}),
+              ...(endLine != null && startLine != null && endLine > startLine ? { endLine } : {}),
+            },
+          }
+        : {}),
+      fingerprint: fingerprint(["zizmor", ruleId, file, String(startLine ?? 0), String(column)]),
+      ...(ZIZMOR_CWE[ident] ? { cwe: ZIZMOR_CWE[ident] } : {}),
+      ...(fix ? { fix } : {}),
+    });
+  }
+  return findings;
+}
+
+/**
+ * zizmor exits 3 with "no inputs collected" when the target holds no workflow,
+ * action or Dependabot file it can parse. That is a clean result for most
+ * repos, not a crash.
+ */
+export function zizmorFoundNoInputs(exitCode: number, stderr: string): boolean {
+  return exitCode === 3 && /no inputs collected/i.test(stderr);
+}
+
+/**
+ * zizmor skips a workflow it cannot parse with only a WARN log line, so a
+ * broken file would otherwise look like a clean one. Counted per occurrence.
+ */
+export function zizmorWarnings(stderr: string): string | undefined {
+  const unparsed = (stderr.match(/failed to parse input/gi) ?? []).length;
+  if (unparsed === 0) return undefined;
+  return `${unparsed} workflow/action file(s) could not be parsed and were not audited (run zizmor directly to see which)`;
 }
 
 // ---------------------------------------------------------------------------

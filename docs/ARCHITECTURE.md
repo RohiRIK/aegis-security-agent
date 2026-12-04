@@ -2,7 +2,7 @@
 
 Aegis is a scan-and-report orchestrator CLI (`aegis-security-agent`). It shells out to external scanners, runs built-in regex families in-process, de-duplicates their findings, and writes one canonical `aegis/v2` JSON report plus HTML / Markdown / SARIF renderings. It does not run a server, and it never blocks, gates or approves work.
 
-This document describes the tree as it is today (package version 0.3.0, unpublished). Remaining 1.0 work (OWASP / CWE mapping tables, zizmor in `aegis scan`, `explain` / `rules update`) is noted only as planned. The Claude Code plugin is in `plugin/` (see the README). The report schema is in [SCHEMA.md](SCHEMA.md). Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
+This document describes the tree as it is today (package version 0.3.0, unpublished). Remaining 1.0 work (OWASP / CWE mapping tables, `explain` / `rules update`) is noted only as planned. The Claude Code plugin is in `plugin/` (see the README). The report schema is in [SCHEMA.md](SCHEMA.md). Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
 
 ---
 
@@ -42,7 +42,7 @@ Source, tests, `.github/`, and most of `docs/` are not published. There are no r
 
 ## 2. Scan pipeline
 
-`aegis scan` parses flags (any usage error → exit 2 before anything runs), resolves the target, then `scanDirectory()` (`src/core/orchestrator.ts`) runs the selected external tools (Semgrep, Trivy, TruffleHog, optional Gitleaks / njsscan) and the enabled built-in families **in parallel** (`Promise.all`), each external tool under its own timeout (`--timeout` overrides).
+`aegis scan` parses flags (any usage error → exit 2 before anything runs), resolves the target, then `scanDirectory()` (`src/core/orchestrator.ts`) runs the selected external tools (Semgrep, Trivy, TruffleHog, zizmor, optional Gitleaks / njsscan) and the enabled built-in families **in parallel** (`Promise.all`), each external tool under its own timeout (`--timeout` overrides).
 
 - Selection (`--scanners`, `--scanner-disable`, `--scanner-enable-all`, `aegis-rules.json` `enabled`) applies to every tool and family. Disabled → `skipped`.
 - Detection: provisioned pin first, then `PATH` (`Bun.which`). Not installed → `skipped` with an install hint, not degraded.
@@ -83,7 +83,7 @@ Versions and (for binaries) sha256-pinned URLs live in `scanners-manifest.json`.
 
 `aegis tools status` lists state (`installed`, `system`, `outdated`, `not_installed`) and path. `aegis tools remove <tool>` deletes a provisioned tree. Auto-update before a scan is opt-in: exactly `AEGIS_TOOLS_AUTO_UPDATE=1` (tested); it also installs at the pin.
 
-Gitleaks and njsscan are optional and not provisioned. zizmor is provisioned but not yet run by `aegis scan`.
+Gitleaks and njsscan are optional and not provisioned.
 
 ---
 

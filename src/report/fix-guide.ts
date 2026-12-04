@@ -56,6 +56,8 @@ export function fixGuidance(finding: NormalizedFinding): string {
         : "Upgrade the affected dependency to a patched release.";
     case "njsscan":
       return "Apply the framework-recommended mitigation for this rule.";
+    case "zizmor":
+      return "Follow the zizmor audit's guidance for this workflow (https://docs.zizmor.sh/audits/).";
     case "semgrep": {
       for (const [pattern, guidance] of SEMGREP_GUIDANCE) {
         if (pattern.test(finding.ruleId)) return guidance;
@@ -82,6 +84,7 @@ const NO_FINDING_ADVICE: Record<string, string> = {
   trufflehog: "No verified secrets. Verification needs network access; a fully offline run can only report unverified pattern hits.",
   gitleaks: "No gitleaks hits.",
   njsscan: "No njsscan findings.",
+  zizmor: "No GitHub Actions findings. Pin third-party actions to a commit SHA and give each job an explicit `permissions:` block to keep it that way.",
   "gitleaks-replacement": "No regex secret hits. Keep `.env*` and key material out of the working tree.",
   "custom-patterns": "No language-specific sink patterns matched.",
   "path-traversal": "No traversal patterns. Keep filesystem paths derived from input anchored to a fixed root.",

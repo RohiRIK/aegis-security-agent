@@ -1,6 +1,6 @@
 ---
 name: guide
-description: How to use Aegis, a report-only security scanner (Semgrep, Trivy, TruffleHog and built-in secret, crypto and path rules), from Claude Code. Use when the user asks to scan code for vulnerabilities, leaked secrets or vulnerable dependencies, to check a repo or PR before merging, to read or summarize an Aegis report, or to set up Aegis scanning in CI or on a schedule.
+description: How to use Aegis, a report-only security scanner (Semgrep, Trivy, TruffleHog, zizmor for GitHub Actions, and built-in secret, crypto and path rules), from Claude Code. Use when the user asks to scan code for vulnerabilities, leaked secrets or vulnerable dependencies, to check a repo or PR before merging, to read or summarize an Aegis report, or to set up Aegis scanning in CI or on a schedule.
 argument-hint: "[topic]"
 ---
 
