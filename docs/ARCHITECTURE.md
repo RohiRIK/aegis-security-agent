@@ -137,7 +137,7 @@ Rules that match on shape rather than a vendor prefix carry noise filters, kept 
 
 ## 12. npm Publish Pipeline
 
-There is a single release path: `.github/workflows/release-please.yml`. There is no tag-triggered `release.yml` and no manual tag push.
+All publishing lives in `.github/workflows/release-please.yml`. There is no tag-triggered `release.yml`. The workflow has one automatic path (a merged Release PR) and one manual fallback (the `publish-tag` job, below).
 
 ### Release Please (`release-please.yml`)
 
@@ -148,6 +148,10 @@ Runs on every push to `main` (Bun 1.4.5 is pinned for every job step):
 3. **Only when the action's `release_created` output equals the string `'true'`** do the remaining steps run: checkout → setup Bun 1.4.5 → `bun install --frozen-lockfile` → version sync check → `bun test` → `bun run build` → `npm publish --access public` (using `NPM_TOKEN` from GitHub Secrets; skipped if that version is already on npm).
 
 Every publish step is guarded with `if: ${{ steps.release.outputs.release_created == 'true' }}`. A bare `if: ${{ steps.release.outputs.… }}` is not safe, because action outputs are strings and the string `"false"` is truthy.
+
+### Manual fallback (`publish-tag`)
+
+If the automatic publish fails after the release and tag exist (for example an expired `NPM_TOKEN`), re-running that run does not help: Release Please reports `release_created` only once. Instead, run the workflow from the Actions tab (**Run workflow**) with the tag, such as `aegis-security-agent-v1.0.0`. The `publish-tag` job checks the tag name, checks out that tag with read-only permissions, confirms it matches `package.json`, then runs the same version sync, tests, build and publish-if-missing steps.
 
 `bun run build` compiles `src/cli/index.ts` → `dist/cli/index.js` (ESM, Bun target) and emits TypeScript declarations via `tsc --emitDeclarationOnly`. `dist/` is not committed; `prepack` and `prepublishOnly` both build it.
 
