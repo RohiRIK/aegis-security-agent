@@ -273,6 +273,7 @@ describe("enabledBuiltins", () => {
       "path-traversal",
       "hardcoded-ip",
       "weak-crypto",
+      "network-exposure",
     ]);
   });
 
@@ -285,6 +286,7 @@ describe("enabledBuiltins", () => {
       "gitleaks-replacement",
       "custom-patterns",
       "weak-crypto",
+      "network-exposure",
     ]);
   });
 
@@ -309,6 +311,7 @@ describe("enabledBuiltins", () => {
       "path-traversal",
       "hardcoded-ip",
       "weak-crypto",
+      "network-exposure",
     ]);
   });
 
@@ -325,6 +328,7 @@ describe("enabledBuiltins", () => {
       "gitleaks-replacement",
       "path-traversal",
       "hardcoded-ip",
+      "network-exposure",
     ]);
   });
 
@@ -337,6 +341,7 @@ describe("enabledBuiltins", () => {
         "path-traversal": { enabled: false },
         "hardcoded-ip": { enabled: false },
         "weak-crypto": { enabled: false },
+        "network-exposure": { enabled: false },
       },
     };
     expect(enabledBuiltins(selection({}), cfg)).toEqual([]);
