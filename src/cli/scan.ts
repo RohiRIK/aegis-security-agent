@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 
 import { emptySelection, type ScannerSelection } from "../core/rules-config.ts";
 import { DIFF_SKIP_PREFIX } from "../core/diff-scan.ts";
+import { findLegacyInstallFiles, legacyInstallNotice } from "../core/legacy-install.ts";
 import { ALL_SCAN_TOOLS, EXTERNAL_TOOLS, scanDirectory } from "../core/orchestrator.ts";
 import { SCAN_ERROR_EXIT_CODE, USAGE_EXIT_CODE } from "../core/severity.ts";
 import { isSafeRef, runGit } from "../lib/git.ts";
@@ -544,6 +545,12 @@ export async function runScan(flags: ScanFlags): Promise<number> {
     } else {
       printSummary(report, catalogPath);
       if (warning) process.stderr.write(`[AEGIS] ${warning}\n`);
+    }
+    // A local project upgraded from 0.x may still carry files `aegis install`
+    // wrote. Point them out once; never touch them.
+    if (resolved.tempCloneDir === null) {
+      const legacy = legacyInstallNotice(await findLegacyInstallFiles(dir));
+      if (legacy) process.stderr.write(`[AEGIS] ${legacy}\n`);
     }
 
     // Aegis reports findings; it never gates. Exit 0 whenever the scan ran,

@@ -1,6 +1,6 @@
 # CLI reference
 
-This matches the CLI in this tree (package version 0.3.0, unpublished). Help text below is the literal output of `aegis --help`, `aegis scan --help`, `aegis report --help` and `aegis tools --help`, with the banner and ANSI colours omitted.
+This matches the CLI in this tree (version 1.0.0). Help text below is the literal output of `aegis --help`, `aegis scan --help`, `aegis report --help` and `aegis tools --help`, with the banner and ANSI colours omitted.
 
 The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/index.js`, so either run `bun src/cli/index.ts …` from a clone or build first and use `bun bin/aegis.ts …` / a global `aegis` after 1.0.0.
 
