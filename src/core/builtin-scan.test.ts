@@ -14,7 +14,7 @@ import {
   scanContent,
   scanPath,
 } from "./builtin-scan.ts";
-import { BUILTIN_SCANNERS, isCommentLine, isRecursiveForce, looksLikeIdentifier, scriptsObjectLines } from "./patterns.ts";
+import { BUILTIN_SCANNERS, isCommentLine, isPublicValue, isRecursiveForce, looksLikeIdentifier, PATH_RULES, PATTERN_RULES, scriptsObjectLines } from "./patterns.ts";
 
 /**
  * Fixture credentials. These are syntactically valid *shapes* that no provider
@@ -1094,6 +1094,14 @@ describe("scanContent — round-4 rule noise (job search)", () => {
     expect(looksLikeIdentifier("~/Library/Application Support/App/store.sqlite")).toBe(true);
   });
 
+  test("a long file name with a 16+ character word run is a path: wordShare keeps it a name", () => {
+    // `CommandLineTools` is a 16-character run, so this value reaches the
+    // wordShare check (the 70-character name below has only short runs).
+    const value = "output/lib/InterDisplay-CommandLineTools-Framework-Bridge-Support-Library.dylib";
+    expect(looksLikeIdentifier(value)).toBe(true);
+    expect(rules("src/build.ts", `lib: "${value}"`)).not.toContain(ENTROPY);
+  });
+
   test("a long file name is a path, not a secret: entropy is a function of length", () => {
     // Synthetic: a generated document path with a 70-character final segment.
     const value = "output/applications/2026-12/company-role/Generated-Document-Compiled-Final-Version-Two-Pages-Exact.pdf";
@@ -1106,5 +1114,304 @@ describe("scanContent — round-4 rule noise (job search)", () => {
   test("short hex that is not 16+ digits stays a name; a run of words is never secret-like", () => {
     expect(looksLikeIdentifier("src/components/Button-ab12cd/index.ts")).toBe(true);
     expect(looksLikeIdentifier("/Library/Developer/CommandLineTools/usr/lib/libTestingMacros.dylib")).toBe(true);
+  });
+});
+
+describe("scanContent — round-5 recall and noise (intentionally vulnerable web app)", () => {
+  const rules = (path: string, content: string) => scanContent(path, content).map((f) => f.ruleId);
+  const DES = "weak-crypto/weak-cipher-des";
+  const ENTROPY = "gitleaks-replacement/high-entropy-string-assignment";
+  const HEX = "9f86d081884c7d659a2feaa0c55ad015";
+
+  test.each([
+    'createCipheriv("des", k, iv)',
+    'const c = createCipheriv("des", k, iv)',
+    'createDecipheriv("des", k, iv)',
+    'const c = createDecipheriv("des", k, iv)',
+    'createCipher("des", pass)',
+    'const c = createCipher("des", pass)',
+    'createDecipher("des", pass)',
+    'const c = createDecipher("des", pass)',
+    'Cipher c = Cipher.getInstance("DES/CBC/PKCS5Padding");',
+    'Cipher c = Cipher.getInstance("DESede");',
+    'block, err := des.NewCipher(k)',
+    'block, err := des.NewTripleDESCipher(k)',
+    'import "crypto/des"',
+    'c = DES3.new(k, DES3.MODE_CBC, iv)',
+    'from Crypto.Cipher import DES',
+    'from Cryptodome.Cipher import AES, DES3',
+  ])("DES in Node, Java, Go and Python reports: %s", (line) => {
+    expect(rules("src/enc.ts", line)).toContain(DES);
+  });
+
+  test("the French stop-word list is still not DES", () => {
+    expect(rules("src/market.ts", 'French: ["le", "les", "des", "pour", "vous", "nous", "avec"],')).not.toContain(DES);
+  });
+
+  test('a path that happens to start with des/ is not a Java cipher', () => {
+    expect(rules("src/a.ts", 'import x from "des/utils/index"')).not.toContain(DES);
+  });
+
+  test.each([`/tmp/${HEX}`, `/var/cache/${HEX}`, `/nix/store/${HEX}`])(
+    "a lower-case absolute path with a hex segment is secret-like: %s",
+    (value) => {
+      expect(looksLikeIdentifier(value)).toBe(false);
+      expect(rules("src/a.ts", `secret = "${value}";`)).toContain(ENTROPY);
+    },
+  );
+
+  test("lower-case absolute paths made of names are still identifiers", () => {
+    expect(looksLikeIdentifier("/api/auth/callback/provider")).toBe(true);
+    expect(looksLikeIdentifier("/var/lib/postgresql/data/pgdata")).toBe(true);
+  });
+
+  test.each([
+    ["models.reviews.find({ $where: 'this.product == ' + id })", "custom-patterns/nosql-where-injection"],
+    ["orders.find({ $where: `this.orderId === '${id}'` })", "custom-patterns/nosql-where-injection"],
+    ['db.find({ $where: "this.name == \'" + name + "\'" })', "custom-patterns/nosql-where-injection"],
+    ["this.html = this.sanitizer.bypassSecurityTrustHtml(queryParam)", "custom-patterns/angular-bypass-security-trust"],
+    ["this.url = this.sanitizer.bypassSecurityTrustResourceUrl(`/api/${id}`)", "custom-patterns/angular-bypass-security-trust"],
+    ["app.use('/ftp', serveIndex('ftp', { icons: true }))", "custom-patterns/express-serve-index"],
+    ["const option = libxml2.ParseOption.XML_PARSE_NOENT | libxml2.ParseOption.XML_PARSE_DTDLOAD", "custom-patterns/xml-external-entities-enabled"],
+    ["libxml.parseXml(data, { noent: true })", "custom-patterns/xml-external-entities-enabled"],
+    ["parser = etree.XMLParser(resolve_entities=True)", "custom-patterns/xml-external-entities-enabled"],
+    ["const sig = crypto.createHmac('sha256', 'q8Vz3kLw9XrT2mPa').update(d).digest('hex')", "gitleaks-replacement/hardcoded-hmac-key"],
+    ["sig = hmac.new(b'q8Vz3kLw9XrT2mPa', msg, hashlib.sha256)", "gitleaks-replacement/hardcoded-hmac-key"],
+  ])("reports %s", (line, rule) => {
+    expect(rules("src/app.ts", line)).toContain(rule);
+  });
+
+  test.each([
+    ["models.reviews.find({ $where: 'this.product == 1' })", "custom-patterns/nosql-where-injection"],
+    ["this.html = this.sanitizer.bypassSecurityTrustHtml('<b>static</b>')", "custom-patterns/angular-bypass-security-trust"],
+    ["const sig = crypto.createHmac('sha256', process.env.HMAC_KEY)", "gitleaks-replacement/hardcoded-hmac-key"],
+    ["const sig = crypto.createHmac('sha256', key)", "gitleaks-replacement/hardcoded-hmac-key"],
+    ["function serveIndex(root, options) { return (req, res, next) => next() }", "custom-patterns/express-serve-index"],
+    ["export function serveIndex(root) {}", "custom-patterns/express-serve-index"],
+  ])("does not report a constant, loaded value or definition: %s", (line, rule) => {
+    expect(rules("src/app.ts", line)).not.toContain(rule);
+  });
+
+  test.each([
+    ["@use '../../../../styles/theme' as *;", "src/app/x/y/z.component.scss"],
+    ["void import('../../../hacking-instructor').then(m => m.start())", "src/app/a/b/c.ts"],
+    ["@forward '../../../mixins';", "src/app/a.scss"],
+    ["const x = require('../../../legacy/mod')", "src/app.ts"],
+  ])("a module import is not a traversal path: %s", (line, path) => {
+    expect(rules(path, line)).not.toContain("path-traversal/literal-traversal-path");
+  });
+
+  test.each([
+    "require('fs').readFileSync(path.join(__dirname,'../../../secrets.json'))",
+    'require("fs").readFileSync("../../../../etc/passwd")',
+    'fs.readFileSync(path.join(root, "../../../../secret.txt")); // require(x)',
+    'await import(userPath + "../../../../etc/passwd")',
+  ])("a traversal later on a line that mentions import/require still reports: %s", (line) => {
+    expect(rules("src/a.ts", line)).toContain("path-traversal/literal-traversal-path");
+  });
+
+  test("an archive entry name copied into a variable is the zip-slip source, except bare entry.path", () => {
+    const Z = "path-traversal/archive-entry-path-join";
+    expect(rules("routes/upload.ts", "const name = zipEntry.entryName")).toContain(Z);
+    expect(rules("routes/upload.ts", "const n = entry.fileName")).toContain(Z);
+    expect(rules("routes/upload.ts", "const p = zipEntry.path")).toContain(Z);
+    expect(rules("routes/upload.ts", "const fileName = entry.path")).not.toContain(Z);
+    expect(rules("routes/upload.ts", "const p = entry.size")).not.toContain(Z);
+  });
+
+  test("a real deep relative file path still reports", () => {
+    expect(rules("src/a.ts", "fs.readFileSync('../../../etc/passwd')")).toContain("path-traversal/literal-traversal-path");
+  });
+
+  test.each([
+    'dockerfile_hash = filemd5("${path.module}/Dockerfile")',
+    'h = filesha1("${path.module}/x")',
+    "return crypto.createHmac('sha1', secret).update(d).digest('hex')",
+  ])("Terraform file hashes and HMAC-SHA1 are not weak hashes: %s", (line) => {
+    const found = rules("main.tf", line);
+    expect(found).not.toContain("weak-crypto/weak-hash-md5-broad");
+    expect(found).not.toContain("weak-crypto/weak-hash-sha1-broad");
+  });
+
+  test("PHP md5() and a bare sha1() still report", () => {
+    expect(rules("a.php", "$h = md5($pw);")).toContain("weak-crypto/weak-hash-md5-broad");
+    expect(rules("a.php", "$h = sha1($pw);")).toContain("weak-crypto/weak-hash-sha1-broad");
+  });
+
+  test("prefixed md5/sha1 constructors still report; filemd5 does not", () => {
+    const MD5 = "weak-crypto/weak-hash-md5-broad";
+    const SHA = "weak-crypto/weak-hash-sha1-broad";
+    // These four names were reported on main; the filemd5 exemption must not drop them.
+    expect(rules("src/a.ts", "const h = computeMd5(buf)")).toContain(MD5);
+    expect(rules("src/a.ts", "const h = myMD5(buf)")).toContain(MD5);
+    expect(rules("src/a.ts", "const h = hashSha1(buf)")).toContain(SHA);
+    expect(rules("src/a.ts", "const h = hashSHA1(buf)")).toContain(SHA);
+    expect(rules("src/a.ts", "const h = hash_md5(buf)")).toContain(MD5);
+    expect(rules("src/a.ts", "const h = _md5(buf)")).toContain(MD5);
+    expect(rules("main.tf", 'dockerfile_hash = filemd5("${path.module}/Dockerfile")')).not.toContain(MD5);
+  });
+
+  test("createHmac('sha1') does not hide a separate sha1() on the same line", () => {
+    const SHA = "weak-crypto/weak-hash-sha1-broad";
+    expect(rules("src/a.ts", "return crypto.createHmac('sha1', secret).update(d).digest('hex')")).not.toContain(SHA);
+    expect(rules("src/a.ts", "createHmac('sha1', k); const h = sha1(pw)")).toContain(SHA);
+    expect(rules("src/a.ts", "const h = hash_sha1(pw)")).toContain(SHA);
+  });
+
+  test("new Function with only string-literal arguments is constant code", () => {
+    expect(rules("lib/x.ts", "const f = new Function('specifier', 'return import(specifier)')")).not.toContain(
+      "custom-patterns/js-eval-on-runtime-value",
+    );
+    expect(rules("lib/x.ts", "const f = new Function('a', body)")).toContain("custom-patterns/js-eval-on-runtime-value");
+  });
+
+  test("a template literal with interpolation is a runtime value for eval and new Function", () => {
+    const EV = "custom-patterns/js-eval-on-runtime-value";
+    expect(rules("lib/x.ts", "const f = new Function(`return ${userInput}`)")).toContain(EV);
+    expect(rules("lib/x.ts", "eval(`${x}`)")).toContain(EV);
+    expect(rules("lib/x.ts", "eval(`static code`)")).not.toContain(EV);
+  });
+
+  test("apt / apk cache cleanup is not a root-reaching rm -rf; other literal paths still are", () => {
+    const RM = "custom-patterns/shell-recursive-force-remove-root";
+    expect(rules("Dockerfile", "  && rm -rf /var/lib/apt/lists/*")).not.toContain(RM);
+    expect(rules("Dockerfile", "RUN rm -rf /var/cache/apk/*")).not.toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/../../..")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/cache/apt/../../etc")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/*/../../..")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/* /")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/* /etc")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/ /")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/cache/apt/*/..")).toContain(RM);
+    // Any further argument after an exempt path cancels the exemption.
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/* $HOME")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/* ~")).toContain(RM);
+    expect(rules("scripts/clean.sh", 'rm -rf /var/lib/apt/lists/* "$DIR/"')).toContain(RM);
+    expect(rules("scripts/clean.sh", 'rm -rf /var/lib/apt/lists/* "$d"/')).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/* --no-preserve-root /")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/* foo /")).toContain(RM);
+    // Intended exemptions: the cache path alone, a following command, or a redirect.
+    expect(rules("Dockerfile", "  && rm -rf /var/lib/apt/lists/* && apt-get clean")).not.toContain(RM);
+    expect(rules("Dockerfile", "  && rm -rf /var/lib/apt/lists/* 2>/dev/null")).not.toContain(RM);
+    // Still reported on main: a root path, a non-cache /var path, and --no-preserve-root /.
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/app")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf --no-preserve-root /")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /")).toContain(RM);
+  });
+
+  test.each([
+    'const nftAddress = "0x0123456789abcdef0123456789abcdef01234567"',
+    'fixedMetadataHash = "QmRad1vxT3soFMNx9j3bBmkABb4C86anY1ayZmSgBPpBKr"',
+    'clientId: "123456789012-abcdefghijklmnopqrstuvwxyz012345.apps.googleusercontent.com"',
+    'NODE_OPTIONS: "--max_old_space_size=4096"',
+    'ssl_policy = "ELBSecurityPolicy-TLS13-1-2-2021-06"',
+    'image: "building-something-literally-bottom-up-1721152342603.jpg"',
+  ])("a public or name-shaped value is not a secret: %s", (line) => {
+    expect(rules("src/config.ts", line)).not.toContain(ENTROPY);
+  });
+
+  test("a named 64-hex private key assignment reports", () => {
+    const RULE = "gitleaks-replacement/hardcoded-hex-private-key";
+    const k = "c4f8d21e9a70b365c4f8d21e9a70b365c4f8d21e9a70b365c4f8d21e9a70b365";
+    expect(rules("src/keys.ts", `privateKey = "0x${k}"`)).toContain(RULE);
+    expect(rules("src/keys.ts", `private_key: "${k}"`)).toContain(RULE);
+    expect(rules("src/keys.ts", `PRIVATE_KEY = "0x${k}"`)).toContain(RULE);
+    expect(rules("src/keys.ts", `myPrivateKey = "${k}"`)).toContain(RULE);
+    expect(rules("src/keys.ts", `{"privateKey": "${k}"}`)).toContain(RULE);
+    expect(rules("src/keys.ts", `const publicKey = "0x${k}"`)).not.toContain(RULE);
+    expect(rules("src/keys.ts", `privateKeyHash = "${k}"`)).not.toContain(RULE);
+    expect(rules("src/keys.ts", `privateKey == "0x${k}"`)).not.toContain(RULE);
+    expect(rules("src/keys.ts", `privateKey = process.env.PRIVATE_KEY`)).not.toContain(RULE);
+    expect(rules("src/keys.ts", `privateKey = "0x0123456789abcdef0123456789abcdef01234567"`)).not.toContain(RULE);
+  });
+
+  test("a 64-hex private key is not an address, and a flag with a long value is not a flag name", () => {
+    // 64 hex chars top out at 4 bits/char, so the rule's 4.0 gate (not the
+    // identifier check) decides it; the identifier check must not hide it.
+    expect(looksLikeIdentifier("0xc4f8d21e9a70b365c4f8d21e9a70b365c4f8d21e9a70b365c4f8d21e9a70b365")).toBe(false);
+    expect(looksLikeIdentifier("--token=Zq8vT2mKwRnLyHbC5dFgJsXa")).toBe(false); // aegis:ignore
+    expect(rules("src/a.ts", 'opt = "--token=Zq8vT2mKwRnLyHbC5dFgJsXa"')).toContain(ENTROPY); // aegis:ignore
+    // A 12-character random flag value is not a public short option.
+    expect(isPublicValue("--password=Zq8vT2mKwRnL")).toBe(false);
+    expect(looksLikeIdentifier("--password=Zq8vT2mKwRnL")).toBe(false);
+    expect(rules("src/a.ts", 'opt = "--password=Zq8vT2mKwRnL"')).toContain(ENTROPY);
+    expect(rules("src/a.ts", 'opt = "--token=aB3dE6fH9jK2"')).toContain(ENTROPY);
+    expect(isPublicValue("--max_old_space_size=4096")).toBe(true);
+    expect(isPublicValue("--verbose=true")).toBe(true);
+    expect(isPublicValue("--cache=512m")).toBe(true);
+  });
+});
+
+describe("built-in regexes stay linear on pathological input", () => {
+  const EVAL = "custom-patterns/js-eval-on-runtime-value";
+
+  test("new Function with many space-separated literals still reports and finishes quickly", () => {
+    const lits = Array.from({ length: 40 }, () => "'a'").join("  ");
+    const line = `new Function(${lits}  x)`;
+    const started = performance.now();
+    const found = scanContent("src/a.ts", line).map((f) => f.ruleId);
+    expect(performance.now() - started).toBeLessThan(100);
+    expect(found).toContain(EVAL);
+  });
+
+  function execBudget(re: RegExp, line: string): number {
+    const started = performance.now();
+    re.lastIndex = 0;
+    if (!re.global) {
+      re.exec(line);
+    } else {
+      let guard = 0;
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(line)) !== null) {
+        if (match[0].length === 0) re.lastIndex++;
+        if (++guard > line.length + 2) break;
+      }
+    }
+    const elapsed = performance.now() - started;
+    re.lastIndex = 0;
+    return elapsed;
+  }
+
+  test("every built-in rule finishes a 2000-character pathological line in under 200 ms", () => {
+    const lines = [
+      '"'.repeat(2000),
+      "'".repeat(2000),
+      " ".repeat(2000),
+      ",".repeat(2000),
+      "/".repeat(2000),
+      ".".repeat(2000),
+      "${".repeat(1000),
+      "`".repeat(2000),
+      "'a', ".repeat(400),
+      "../".repeat(700),
+      "* ".repeat(1000),
+      "new Function(" + "'a'  ".repeat(80) + "x)",
+      "--password=" + "a".repeat(2000),
+      "/tmp/" + "a".repeat(32) + "/".repeat(1960),
+    ];
+    for (const rule of PATTERN_RULES) {
+      for (const line of lines) {
+        expect(execBudget(rule.regex, line), `${rule.scanner}/${rule.id} on ${JSON.stringify(line.slice(0, 24))}…`).toBeLessThan(200);
+        if (rule.lineExcludes) {
+          expect(execBudget(rule.lineExcludes, line), `${rule.scanner}/${rule.id} lineExcludes`).toBeLessThan(200);
+        }
+        if (rule.pathExcludes) {
+          expect(execBudget(rule.pathExcludes, line), `${rule.scanner}/${rule.id} pathExcludes`).toBeLessThan(200);
+        }
+      }
+    }
+    for (const rule of PATH_RULES) {
+      for (const line of lines) {
+        expect(execBudget(rule.regex, line), `${rule.scanner}/${rule.id} on ${JSON.stringify(line.slice(0, 24))}…`).toBeLessThan(200);
+      }
+    }
+    for (const line of lines) {
+      const startedId = performance.now();
+      looksLikeIdentifier(line);
+      expect(performance.now() - startedId, `looksLikeIdentifier on ${JSON.stringify(line.slice(0, 24))}…`).toBeLessThan(200);
+      const startedPub = performance.now();
+      isPublicValue(line);
+      expect(performance.now() - startedPub, `isPublicValue on ${JSON.stringify(line.slice(0, 24))}…`).toBeLessThan(200);
+    }
   });
 });
