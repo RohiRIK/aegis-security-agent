@@ -64,6 +64,12 @@ export type NormalizedFinding = {
   context?: PathContext;
   /** Severity before the path-context cap; only set when the cap changed it. */
   originalSeverity?: Severity;
+  /**
+   * What the project profile says about where this finding sits, such as
+   * "this workflow publishes the container image ghcr.io/x/y". See
+   * `core/project-profile.ts`.
+   */
+  projectNote?: string;
   fingerprint?: string;
   /** Remediation guidance shown in the report's Fix Guide column. */
   fix?: string;
@@ -108,4 +114,6 @@ export type AegisFinding = {
   context?: PathContext;
   /** The severity the rule or tool gave before the path-context cap. */
   originalSeverity?: Severity;
+  /** What the project profile says about where this finding sits. */
+  projectNote?: string;
 };

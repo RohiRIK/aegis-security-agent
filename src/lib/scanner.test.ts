@@ -17,6 +17,7 @@ import {
   getScannerVersionSafe,
   installScanSignalHandlers,
   interruptedExitCode,
+  runTrackedCommandCapture,
   type ScannerResult,
 } from "./scanner.ts";
 
@@ -167,6 +168,23 @@ describe("runScannerWithTimeout", () => {
     const result = await runScannerWithTimeout(["bash", "-c", "sleep 10"], 200);
 
     expect(result.degraded).toBe(true);
+  });
+});
+
+describe("scanner child environment", () => {
+  test("turns off Semgrep's network version check unless the user set it", async () => {
+    const prev = process.env.SEMGREP_ENABLE_VERSION_CHECK;
+    try {
+      delete process.env.SEMGREP_ENABLE_VERSION_CHECK;
+      const off = await runTrackedCommandCapture(["sh", "-c", "printf %s \"$SEMGREP_ENABLE_VERSION_CHECK\""]);
+      expect(off.stdout).toBe("0");
+      process.env.SEMGREP_ENABLE_VERSION_CHECK = "1";
+      const kept = await runTrackedCommandCapture(["sh", "-c", "printf %s \"$SEMGREP_ENABLE_VERSION_CHECK\""]);
+      expect(kept.stdout).toBe("1");
+    } finally {
+      if (prev === undefined) delete process.env.SEMGREP_ENABLE_VERSION_CHECK;
+      else process.env.SEMGREP_ENABLE_VERSION_CHECK = prev;
+    }
   });
 });
 

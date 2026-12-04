@@ -9,7 +9,7 @@ const HELP_TEXT = [
   `  ${c.bold("Commands")}`,
   `    ${c.cyan("scan")}     ${c.dim("Run the scanners on a directory or git URL and catalog the report (never blocks)")}`,
   `    ${c.cyan("report")}   ${c.dim("Render a catalogued scan as html, md, sarif or json")}`,
-  `    ${c.cyan("tools")}    ${c.dim("Install (at pinned versions), check, or remove scanner tools")}`,
+  `    ${c.cyan("tools")}    ${c.dim("Install (at pinned versions), show the status of, or remove scanner tools")}`,
   `    ${c.cyan("help")}     ${c.dim("Show this help, or aegis help <command> for one command")}`,
   "",
   `  ${c.bold("Flags")}`,

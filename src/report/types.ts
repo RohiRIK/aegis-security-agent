@@ -1,4 +1,5 @@
 import type { NormalizedFinding } from "../core/findings.ts";
+import type { ProjectProfile } from "../core/project-profile.ts";
 import type { SeverityCounts } from "../core/severity.ts";
 
 export type ScannerRun = {
@@ -45,6 +46,8 @@ export type ScanReport = {
   filesScanned?: number;
   /** What was and was not examined: scan mode, revision, exclusions, tools run or skipped. */
   coverage?: ScanCoverage;
+  /** What the project is and ships, each statement with its file and line. */
+  project?: ProjectProfile;
 };
 
 /** Files the built-in walker left out, by reason. */

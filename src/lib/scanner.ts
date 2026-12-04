@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
+import { buildEnv } from "./base.ts";
 
 import {
   CACHE_DIR,
@@ -102,20 +103,10 @@ const inFlight = new Set<GroupLeader>();
  * SIGTERM (and {@link killInFlightScanners}) can stop it and its children.
  * Used for scanner tools, `git clone`, and `--version` probes.
  */
-function envForSpawn(extra?: Record<string, string | undefined>): Record<string, string> | undefined {
-  if (!extra) return undefined;
-  const merged = { ...process.env, ...extra };
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(merged)) {
-    if (typeof value === "string") env[key] = value;
-  }
-  return env;
-}
-
 export function spawnTracked(argv: string[], options?: { cwd?: string; env?: Record<string, string | undefined> }) {
   const proc = Bun.spawn(argv, {
     cwd: options?.cwd,
-    env: envForSpawn(options?.env),
+    env: buildEnv(options?.env),
     stdout: "pipe",
     stderr: "pipe",
     detached: true,

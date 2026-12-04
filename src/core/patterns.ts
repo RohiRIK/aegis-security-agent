@@ -88,6 +88,12 @@ export type PatternRule = {
   lineExcludes?: RegExp;
   /** Rejects a match when the *file path* matches — tests, fixtures, examples. */
   pathExcludes?: RegExp;
+  /**
+   * Rejects a match after looking at the whole file, for a sink whose input is
+   * named on the line but defined elsewhere (`__html: themeScript`, with
+   * `const themeScript = "..."` above). Return true to drop the match.
+   */
+  rejectInFile?: (line: string, content: string) => boolean;
   /** Re-classifies (or drops, via null) a match at scan time. */
   classify?: (match: string) => Severity | null;
   /**
@@ -450,8 +456,11 @@ function octets(ip: string): number[] {
  * Grades a literal IPv4 address. Reserved/loopback/documentation addresses and
  * netmasks are dropped (null) — they are configuration constants, not
  * environment coupling. RFC1918 space is low; routable space is medium.
+ * `match` may carry a CIDR prefix (`10.0.0.0/8`): a private range written that
+ * way is dropped too, while a routable one still reports.
  */
-export function classifyIpv4(ip: string): Severity | null {
+export function classifyIpv4(match: string): Severity | null {
+  const [ip, prefix] = match.split("/") as [string, string | undefined];
   const [a, b] = octets(ip) as [number, number, number, number];
   if (a === 0 || a === 127) return null; // unspecified / loopback
   if (a === 255) return null; // broadcast + netmask literals (255.255.255.0)
@@ -460,10 +469,11 @@ export function classifyIpv4(ip: string): Severity | null {
   if (a === 192 && b === 0) return null; // 192.0.2.0/24 TEST-NET-1 + IETF protocol space
   if (a === 198 && (b === 18 || b === 19 || b === 51)) return null; // benchmark + TEST-NET-2
   if (a === 203 && b === 0) return null; // TEST-NET-3
-  if (a === 10) return "low";
-  if (a === 192 && b === 168) return "low";
-  if (a === 172 && b >= 16 && b <= 31) return "low";
-  if (a === 100 && b >= 64 && b <= 127) return "low"; // CGNAT
+  const internal = a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 100 && b >= 64 && b <= 127); // RFC1918 + CGNAT
+  // A private range in CIDR form ("10.0.0.0/8") names a class of addresses, as
+  // an SSRF blocklist or a trusted-proxy list does; it points at no host.
+  if (internal && prefix !== undefined) return null;
+  if (internal) return "low";
   return "medium";
 }
 
@@ -627,6 +637,10 @@ const SECRET_RULES: PatternRule[] = [
     title: "GCP service-account key material",
     severity: "critical",
     regex: /"type"\s*:\s*"(service_account)"/g,
+    // The `type` marker alone is any document about service accounts. A key file
+    // also carries the key itself: ~1,600 base64 characters inside "private_key",
+    // which a placeholder ("...PRIVATE KEY-----\npretend\n-----END...") does not.
+    requiresInFile: /"private_key"\s*:\s*"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\\n|\s)+[A-Za-z0-9+\/=]{64}/,
     fix: "Delete the service-account key in IAM and switch to workload identity federation.",
   },
   {
@@ -854,7 +868,11 @@ const PATH_TRAVERSAL_RULES: PatternRule[] = [
     // argument of `import(` / `require(` (`import('../../../x')`). A traversal
     // later on the same line (`require("fs").readFileSync("../../../../etc/passwd")`,
     // `await import(userPath + "../../../../etc/passwd")`) still reports.
-    regex: /(?<!\b(?:import|require)\s*\(\s*)["'`][^"'`\n]*(?:\.\.[\\/]){3,}[^"'`\n]*["'`]/g,
+    // Also skipped: the pattern argument of grep (`grep -q '../../../data:/data' compose.yaml`
+    // checks a manifest's text, it opens nothing) and a literal anchored to the
+    // script's own directory (`"$DIR/../../../runtime/x"`), which is the fix itself.
+    regex:
+      /(?<!\b(?:import|require)\s*\(\s*)(?<!\b[ef]?grep(?:\s+-{1,2}[\w=-]+)*\s+)["'`](?!\$\{?\w*(?:DIR|ROOT)\}?\/)[^"'`\n]*(?:\.\.[\\/]){3,}[^"'`\n]*["'`]/g,
     fix: "Deep relative paths break when the working directory moves. Anchor to a module-relative or configured root.",
     // `import x from '../../../x'`, Sass `@use` / `@forward` / `@import`, dyld rpaths.
     lineExcludes:
@@ -933,12 +951,40 @@ const PATH_TRAVERSAL_RULES: PatternRule[] = [
 // those product names: a generic `(?<![A-Za-z]/)` would also hide a real
 // address after any letter-slash (`host=foo/8.8.8.8`, `https://cdn.example.com/8.8.4.4/health`).
 const IPV4_RE =
-  /(?<![\d.])(?<!\b(?:Chrome|Chromium|Edg|Edge|Firefox|Safari|Version|OPR|AppleWebKit|Gecko|Mozilla|CriOS)\/)((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})(?!\.?\d)/g;
+  /(?<![\d.])(?<!\b(?:Chrome|Chromium|Edg|Edge|Firefox|Safari|Version|OPR|AppleWebKit|Gecko|Mozilla|CriOS)\/)((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?:\/(?:3[0-2]|[12]?\d)(?!\d))?)(?!\.?\d)/g;
 
 /**
  * Lines whose dotted numbers are not addresses: versioning metadata, OIDs named
  * as such, spec section references (§3.1.3.7), and SVG path / point data.
  */
+/**
+ * True when the `__html` a line passes to `dangerouslySetInnerHTML` is a fixed
+ * string: a literal with no interpolation on the line itself, or an identifier
+ * bound in the same file with `const NAME = "..."` / `` `...` `` (no `${`).
+ */
+export function innerHtmlIsConstant(line: string, content: string): boolean {
+  const literal = /__html\s*:\s*(["'`])((?:(?!\1)[^\\]|\\.)*)\1\s*\}/.exec(line);
+  if (literal) return !(literal[1] === "`" && (literal[2] as string).includes("${"));
+  const named = /__html\s*:\s*([A-Za-z_$][\w$]*)\s*\}/.exec(line);
+  if (!named) return false;
+  const name = (named[1] as string).replace(/\$/g, "\\$");
+  const decl = new RegExp(`\\bconst\\s+${name}\\s*(?::\\s*string\\s*)?=\\s*(["'\`])`).exec(content);
+  if (!decl) return false;
+  const quote = decl[1] as string;
+  const start = decl.index + decl[0].length;
+  for (let i = start; i < content.length; i++) {
+    const ch = content[i];
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (quote === "`" && ch === "$" && content[i + 1] === "{") return false;
+    if (quote !== "`" && ch === "\n") return false;
+    if (ch === quote) return /^\s*(?:;|$|\n)/.test(content.slice(i + 1, i + 3));
+  }
+  return false;
+}
+
 const IPV4_LINE_EXCLUDES =
   /(?:version|semver|\bv\d+\.\d+|@\d+\.\d+\.\d+|\bchangelog\b|\breleases?\b|copyright|©|\boids?\b|\boid_|_oid\b|§|<(?:path|polygon|polyline)\b|\b(?:d|points|viewBox)\s*=\s*["'{])/i;
 
@@ -954,6 +1000,10 @@ const HARDCODED_IP_RULES: PatternRule[] = [
     // false positives; drop the whole line when it reads like one of those.
     lineExcludes: IPV4_LINE_EXCLUDES,
     classify: classifyIpv4,
+    // A comment or a prose document describes an address (`# 1.1.1.1 is
+    // unreachable from the container`); only configuration and code pin one.
+    skipCommentLines: true,
+    pathExcludes: DOC_PATH,
   },
   {
     scanner: "hardcoded-ip",
@@ -968,6 +1018,8 @@ const HARDCODED_IP_RULES: PatternRule[] = [
       /(?<![:.\w])(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?|::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6}))(?![:.\w])/g,
     fix: "Move the address to configuration rather than embedding it in source.",
     classify: classifyIpv6,
+    skipCommentLines: true,
+    pathExcludes: DOC_PATH,
   },
 ];
 
@@ -994,6 +1046,9 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     severity: "medium",
     regex: SHA1_CONSTRUCTOR_RE,
     fix: "SHA-1 is collision-broken. Move to SHA-256 or SHA-3.",
+    // A certificate thumbprint (JWT `x5t`, Windows / Entra thumbprints) is SHA-1
+    // by specification and identifies a certificate; it does not protect it.
+    lineExcludes: /thumbprint|\bx5t\b|fingerprint|\.update\(\s*(?:cert|certificate)\w*\s*\)/i,
   },
   {
     scanner: "weak-crypto",
@@ -1058,8 +1113,10 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     id: "tls-verification-disabled",
     title: "TLS certificate verification disabled",
     severity: "high",
+    // The lookbehind skips text inside a grep pattern: `grep -Fq '`curl -k`' README.md`
+    // checks that a document forbids the flag, it does not use it.
     regex:
-      /(?:NODE_TLS_REJECT_UNAUTHORIZED\s*[:=]\s*["'`]?0|rejectUnauthorized\s*:\s*false|InsecureSkipVerify\s*:\s*true|ssl\._?create_unverified_context|ssl\.CERT_NONE|verify\s*=\s*False|--insecure\b|curl\b[^\n]*\s-k\b)/g,
+      /(?<!\b[ef]?grep(?:\s+-{1,2}[\w=-]+)*\s+["'][^"'\n]*)(?:NODE_TLS_REJECT_UNAUTHORIZED\s*[:=]\s*["'`]?0|rejectUnauthorized\s*:\s*false|InsecureSkipVerify\s*:\s*true|ssl\._?create_unverified_context|ssl\.CERT_NONE|verify\s*=\s*False|--insecure\b|curl\b[^\n]*\s-k\b)/g,
     fix: "Disabling verification defeats TLS entirely. Trust a pinned CA bundle instead.",
   },
   {
@@ -1288,6 +1345,8 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     languages: ["javascript"],
     regex: /\bdangerouslySetInnerHTML\s*=\s*\{/g,
     fix: "Render the value as text, or sanitize it (DOMPurify) at the boundary and note why raw HTML is required.",
+    // A fixed string (an inline theme script) cannot carry anyone's input.
+    rejectInFile: (line, content) => innerHtmlIsConstant(line, content),
   },
   {
     scanner: "custom-patterns",

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
+import { buildEnv } from "../base.ts";
 import * as downloaderModule from "./downloader.ts";
 import * as platformModule from "./platform.ts";
 import { getExpectedVersion, loadManifest, resolveToolEntry } from "./registry.ts";
@@ -26,7 +27,7 @@ async function readStreamText(stream: ReadableStream<Uint8Array> | null | undefi
 }
 
 async function runCommandCapture(argv: string[]): Promise<CommandResult> {
-  const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(argv, { env: buildEnv(), stdout: "pipe", stderr: "pipe" });
   const exitCode = await proc.exited;
   const [stdout, stderr] = await Promise.all([readStreamText(proc.stdout), readStreamText(proc.stderr)]);
   return { exitCode, stdout, stderr };

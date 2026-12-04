@@ -228,4 +228,30 @@ describe("aegis report <run>", () => {
     const dir = await writeReportCatalog({ repo: "old", date: "2026-01-01", runId: "000000" }, { html: "", sarif: {}, summary: {} });
     expect(await runReport(parseReportFlags([dir]))).toBe(1);
   });
+
+  test("a report larger than a pipe buffer reaches a piped reader whole", async () => {
+    // process.exit() used to drop what the pipe had not read yet: output stopped at 128 KB.
+    const base = sampleReport();
+    const findings = Array.from({ length: 1500 }, (_, i) => ({
+      ...base.findings[1]!,
+      location: { file: `app/module-${i}.js`, startLine: i + 1 },
+      fingerprint: i.toString(16).padStart(12, "0"),
+    }));
+    const report = { ...base, findings, counts: { ...base.counts, high: findings.length } };
+    await writeReportCatalog(
+      { repo: "big", date: "2026-12-04", runId: "010000" },
+      { json: buildReportDocument(report, "1.0.0"), html: "<html></html>", sarif: {}, summary: {} },
+    );
+    const cli = join(import.meta.dir, "index.ts");
+    const proc = Bun.spawn([process.execPath, cli, "report", "big", "--format", "sarif"], {
+      env: { ...process.env, AEGIS_HOME: home },
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const text = await new Response(proc.stdout).text();
+    expect(await proc.exited).toBe(0);
+    expect(text.length).toBeGreaterThan(128 * 1024);
+    const sarif = JSON.parse(text);
+    expect(sarif.runs.flatMap((r: { results: unknown[] }) => r.results)).toHaveLength(1500);
+  });
 });

@@ -25,6 +25,20 @@ No field ever holds a plaintext secret. Secret scanners hash the matched value (
 | `tools` | object[] | One entry per tool and built-in family, see below |
 | `findings` | object[] | De-duplicated findings, see below |
 | `coverage` | object? | What was and was not examined, see below. Additive: absent in reports written before it existed, and readers must not require it |
+| `project` | object? | What the project is and what it publishes, each statement with its evidence, see below. Additive, like `coverage` |
+
+### `project`
+
+What the repository is and ships, read from its own files before findings are judged, and rendered as the **Project** section of the HTML and Markdown reports. Every statement carries `evidence`: `{ file, line?, text }`, the repo line it rests on (text trimmed to 120 characters, credential-shaped runs blanked). When the files do not say, the section says "not identified" instead of guessing. Read: the root `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, `Dockerfile`, Compose files, `action.yml`, a root `settings.json` that is Claude Code settings, `.claude-plugin/*.json`, and the `run:` / `uses:` steps and `permissions:` blocks of `.github/workflows/*`, plus any repo script a step runs.
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `kinds` | object[] | `{ label, evidence }`: "Next.js web app", "CLI (`aegis`)", "Container image build (Dockerfile)", … |
+| `ships` | object[] | `{ kind, name?, workflow, evidence }`, `kind` one of `npm`, `container`, `pypi`, `crates`, `github-release`. `name` only when the files name it (the image after resolving `${{ env.X }}`, or the npm package in the step's `working-directory`) |
+| `notShipped` | object[] | `{ label, evidence }`, for example a root `package.json` with `"private": true` |
+| `workflows` | object[] | `{ file, publishes, writePermissions, readOnly }` per workflow. `readOnly`: every job's token is declared and none is `write` |
+
+A zizmor finding in a workflow that publishes gets `projectNote` naming what it publishes. In a `readOnly` workflow that publishes nothing, `zizmor/unpinned-uses` drops from high to medium, with `originalSeverity: "high"` and a `projectNote` saying why.
 
 ### `coverage`
 
@@ -79,7 +93,8 @@ The coverage statement, also rendered as the **Coverage** section of the HTML an
 | `installedVersion` | string? | Dependency findings: the version in the lockfile |
 | `fixedVersion` | string? | Dependency findings: the first fixed version(s), as Trivy reports them (may be a comma-separated list) |
 | `context` | string? | `test` or `example` when `file` is on such a path (see [Path context](#path-context)) |
-| `originalSeverity` | string? | The tool's or rule's severity before the path-context cap; set only when the cap lowered it |
+| `originalSeverity` | string? | The tool's or rule's severity before the path-context cap or a project-profile change; set only when one lowered it |
+| `projectNote` | string? | What the project profile says about where the finding sits, e.g. "this workflow publishes the container image ghcr.io/x/y" |
 
 ## Path context
 

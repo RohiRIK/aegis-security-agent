@@ -214,6 +214,91 @@ describe("scanContent — path traversal", () => {
   });
 });
 
+describe("scanContent — GCP service-account key", () => {
+  const GCP = "gitleaks-replacement/gcp-service-account-key";
+  // Fake key body: a repeated filler, built at run time so no key shape sits in this file.
+  const body = "QUJD" + "ZGVm".repeat(40);
+  const keyFile = (privateKey: string) =>
+    JSON.stringify({ type: "service_account", project_id: "demo", private_key: privateKey }, null, 2);
+
+  test("a service-account JSON with key material reports", () => {
+    const content = keyFile(`${"-----BEGIN"} PRIVATE KEY-----\n${body}\n-----END PRIVATE KEY-----\n`);
+    expect(scanContent("keys/sa.json", content).map((f) => f.ruleId)).toContain(GCP);
+  });
+
+  test.each([
+    ["a placeholder key in a doc", "docs/creds.md", keyFile(`${"-----BEGIN"} PRIVATE KEY-----\npretend\n-----END PRIVATE KEY-----`)],
+    ["a redacted key", "config/sa.json", keyFile("<redacted>")],
+    ["a schema that only names the type", "src/schema.ts", '{ "type": "service_account", "fields": [] }'],
+  ])("%s does not report", (_label, path, content) => {
+    expect(scanContent(path, content).map((f) => f.ruleId)).not.toContain(GCP);
+  });
+});
+
+describe("scanContent — fixed inline HTML and certificate thumbprints", () => {
+  const HTML = "custom-patterns/react-dangerously-set-inner-html";
+  const SHA1 = "weak-crypto/weak-hash-sha1";
+  const ids = (path: string, content: string) => scanContent(path, content).map((f) => f.ruleId);
+
+  test.each([
+    ["a const template with no interpolation", "const themeScript = `(function(){document.documentElement.classList.add('dark')})();`;\n<Script dangerouslySetInnerHTML={{ __html: themeScript }} />"],
+    ["a const string", "const css = \"body{margin:0}\";\nreturn <style dangerouslySetInnerHTML={{ __html: css }} />;"],
+    ["an inline literal", "<style dangerouslySetInnerHTML={{ __html: 'body{margin:0}' }} />"],
+  ])("a fixed string is not reported: %s", (_label, content) => {
+    expect(ids("src/app/layout.tsx", content)).not.toContain(HTML);
+  });
+
+  test.each([
+    ["a prop", "<div dangerouslySetInnerHTML={{ __html: props.body }} />"],
+    ["a template with interpolation", "const html = `<b>${name}</b>`;\n<div dangerouslySetInnerHTML={{ __html: html }} />"],
+    ["a const built by concatenation", "const html = \"<b>\" + name;\n<div dangerouslySetInnerHTML={{ __html: html }} />"],
+    ["a let", "let html = \"<b>x</b>\";\n<div dangerouslySetInnerHTML={{ __html: html }} />"],
+    ["an undefined name", "<div dangerouslySetInnerHTML={{ __html: markup }} />"],
+  ])("a value that can carry input still reports: %s", (_label, content) => {
+    expect(ids("src/app/page.tsx", content)).toContain(HTML);
+  });
+
+  test("SHA-1 over a certificate for its thumbprint is not reported; SHA-1 elsewhere is", () => {
+    expect(ids("src/cert.ts", 'const sha1 = createHash("sha1").update(certDer).digest();')).not.toContain(SHA1);
+    expect(ids("src/cert.ts", 'const thumbprint = createHash("sha1").update(der).digest("hex");')).not.toContain(SHA1);
+    expect(ids("src/auth.ts", 'const h = createHash("sha1").update(password).digest("hex");')).toContain(SHA1);
+  });
+});
+
+describe("scanContent — CIDR ranges", () => {
+  const IP = "hardcoded-ip/hardcoded-ipv4";
+  test.each(['  "10.0.0.0/8",', '  "100.64.0.0/10",', '  "172.16.0.0/12",', "trusted: 192.168.0.0/16"])(
+    "a private range in CIDR form is not an address: %s",
+    (line) => {
+      expect(scanContent("src/lib/outbound-url.ts", line).map((f) => f.ruleId)).not.toContain(IP);
+    },
+  );
+
+  test("a host address, or a routable range, still reports", () => {
+    expect(scanContent("src/net.ts", 'const host = "10.1.2.3";').map((f) => f.severity)).toEqual(["low"]);
+    expect(scanContent("src/net.ts", 'allow: "8.8.8.0/24"').map((f) => f.ruleId)).toContain(IP);
+    expect(scanContent("src/net.ts", 'fetch("http://10.1.2.3/api")').map((f) => f.ruleId)).toContain(IP);
+  });
+});
+
+describe("scanContent — TLS verification", () => {
+  const TLS = "weak-crypto/tls-verification-disabled";
+
+  test("a grep that checks a document forbids curl -k is not a finding", () => {
+    const line = "grep -Fq 'strict TLS verification' \"$readme\" && grep -Fq '`curl -k`' \"$readme\" && note ok";
+    expect(scanContent("services/app/verify.sh", line).map((f) => f.ruleId)).not.toContain(TLS);
+    expect(scanContent("scripts/check.sh", "grep -q -- '--insecure' ci.yml && exit 1").map((f) => f.ruleId)).not.toContain(TLS);
+  });
+
+  test.each([
+    "curl -k https://internal.invalid/health",
+    "grep -q ready status.txt && curl -sk https://internal.invalid/x -k",
+    "wget --insecure https://internal.invalid/x",
+  ])("a command that turns verification off still reports: %s", (line) => {
+    expect(scanContent("scripts/x.sh", line).map((f) => f.ruleId)).toContain(TLS);
+  });
+});
+
 describe("scanContent — hardcoded IP", () => {
   test("grades a routable address as medium", () => {
     const finding = scanContent("cfg.ts", `const host = "8.8.8.8";`).find(
@@ -578,7 +663,17 @@ describe("scanContent — round-1 rule noise (Argus)", () => {
 
   test("a real address still fires, including at end of sentence", () => {
     expect(rules("src/net.ts", 'const host = "8.8.4.4";')).toContain("hardcoded-ip/hardcoded-ipv4");
-    expect(rules("src/net.ts", "// connect to 10.0.0.9.")).toContain("hardcoded-ip/hardcoded-ipv4");
+    expect(rules("src/net.ts", 'connect("10.0.0.9").')).toContain("hardcoded-ip/hardcoded-ipv4");
+  });
+
+  test.each([
+    ["// connect to 10.0.0.9.", "src/net.ts"],
+    ["        # is unreachable from the proxy container (1.1.1.1, 8.8.8.8)", "config/proxy.yml"],
+    ["The gateway sits at 192.168.1.1 and DNS at 8.8.8.8.", "docs/network.md"],
+    ["| router | 10.0.0.1 |", "README.md"],
+    ["# upstream resolver 2606:4700:4700::1111", "net.conf"],
+  ])("an address in a comment or a prose document is not reported: %s", (line, path) => {
+    expect(rules(path, line).filter((r) => r.startsWith("hardcoded-ip/"))).toEqual([]);
   });
 
   test.each([
@@ -1217,6 +1312,22 @@ describe("scanContent — round-5 recall and noise (intentionally vulnerable web
     expect(rules("routes/upload.ts", "const p = zipEntry.path")).toContain(Z);
     expect(rules("routes/upload.ts", "const fileName = entry.path")).not.toContain(Z);
     expect(rules("routes/upload.ts", "const p = entry.size")).not.toContain(Z);
+  });
+
+  test.each([
+    ["if grep -q '../../../runtime/data/proxy:/etc/proxy/acme$' compose.yaml \\", "platform/proxy/verify.sh"],
+    ["grep -Fq '../../../runtime/data/app:/data' \"$DIR/compose.yaml\"", "platform/app/verify.sh"],
+    ['secret_env="$DIR/../../../runtime/secrets/app.env"', "services/app/verify.sh"],
+    ['cfg="${SCRIPT_DIR}/../../../config.yml"', "scripts/run.sh"],
+  ])("a grep pattern or a script-anchored path is not a traversal: %s", (line, path) => {
+    expect(rules(path, line)).not.toContain("path-traversal/literal-traversal-path");
+  });
+
+  test.each([
+    "grep -q secret '../../../etc/passwd'",
+    'cat "$INPUT/../../../etc/shadow"',
+  ])("a traversal that grep reads, or one off a non-anchor variable, still reports: %s", (line) => {
+    expect(rules("scripts/x.sh", line)).toContain("path-traversal/literal-traversal-path");
   });
 
   test("a real deep relative file path still reports", () => {

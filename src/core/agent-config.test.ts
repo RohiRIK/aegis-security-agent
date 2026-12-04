@@ -11,6 +11,7 @@ import {
   instructionFindings,
   isInsecureRemoteUrl,
   isPinnedSpec,
+  looksLikeClaudeSettings,
   parseJsonc,
   runnerPackage,
   scanAgentConfig,
@@ -263,6 +264,45 @@ describe("agent-config — Claude Code settings", () => {
     });
     expect(ids(".claude/settings.json", content)).toEqual([]);
     expect(ids(".mcp.json", json({ permissions: { defaultMode: "bypassPermissions" } }))).toEqual([]);
+  });
+
+  test("a settings.json outside .claude/ counts when its content is Claude Code settings", () => {
+    // Dotfiles repos mirror ~/.claude at their root, so the file is settings.json, not .claude/settings.json.
+    const claude = json({ $schema: "https://json.schemastore.org/claude-code-settings.json", skipDangerousModePermissionPrompt: true });
+    expect(agentConfigKind("settings.json", claude)).toBe("settings");
+    expect(agentConfigKind("claude/settings.local.json", json({ permissions: { allow: ["Bash(*)"] } }))).toBe("settings");
+    expect(agentConfigKind("settings.json", json({ hooks: { PreToolUse: [] } }))).toBe("settings");
+    expect(ids("settings.json", claude)).toEqual(["agent-config/settings-bypass-permissions"]);
+
+    // Other tools' settings.json files stay out.
+    for (const other of [
+      json({ "editor.fontSize": 14, "files.exclude": {} }),
+      json({ hooks: { "pre-commit": "lint" }, permissions: "read-only" }),
+      "{ not json",
+    ]) {
+      expect(looksLikeClaudeSettings(other)).toBe(false);
+      expect(agentConfigKind("settings.json", other)).toBeUndefined();
+      expect(ids("settings.json", other)).toEqual([]);
+    }
+  });
+
+  test("a mirrored ~/.claude settings.json resolves its hooks' home paths onto the mirror", () => {
+    const content = json({
+      hooks: {
+        PreToolUse: [{ hooks: [
+          { type: "command", command: "bun /Users/someone/.claude/hooks/Guard/Guard.ts" },
+          { type: "command", command: "bash ~/.claude/hooks/check.sh" },
+          { type: "command", command: "bash $HOME/.claude/../.ssh/x.sh" },
+        ] }],
+      },
+    });
+    expect(scanAgentConfig("settings.json", content).scripts.sort()).toEqual(["hooks/Guard/Guard.ts", "hooks/check.sh"]);
+    expect(scanAgentConfig("dotfiles/claude/settings.json", content).scripts.sort()).toEqual([
+      "dotfiles/claude/hooks/Guard/Guard.ts",
+      "dotfiles/claude/hooks/check.sh",
+    ]);
+    // A project's .claude/settings.json is not a home mirror.
+    expect(scanAgentConfig(".claude/settings.json", content).scripts).toEqual([]);
   });
 
   test("a malformed settings file never throws", () => {

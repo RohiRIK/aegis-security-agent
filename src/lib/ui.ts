@@ -40,6 +40,16 @@ export const icon = {
   fire: "🔥",
 };
 
+/**
+ * Write a whole document to stdout and wait until the pipe has taken it.
+ * The CLI ends with process.exit(), which drops whatever a pipe has not read
+ * yet: a bare write cut piped reports (`aegis report -f sarif | jq`) off at 128 KB.
+ */
+export async function writeStdout(text: string, stream: NodeJS.WriteStream = process.stdout): Promise<void> {
+  if (stream.write(text)) return;
+  await new Promise<void>((resolve) => stream.once("drain", () => resolve()));
+}
+
 export function println(text = ""): void {
   process.stdout.write(`${text}\n`);
 }

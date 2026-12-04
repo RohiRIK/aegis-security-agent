@@ -1,3 +1,4 @@
+import { buildEnv } from "../base.ts";
 import type { ProvisionResult } from "./types.ts";
 
 /**
@@ -22,6 +23,7 @@ async function readStreamText(stream: ReadableStream<Uint8Array> | null | undefi
 
 async function spawnCommand(argv: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   const proc = Bun.spawn(argv, {
+    env: buildEnv(),
     stdout: "pipe",
     stderr: "pipe",
   });

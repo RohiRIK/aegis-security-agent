@@ -10,6 +10,7 @@ import { ALL_SCAN_TOOLS, EXTERNAL_TOOLS, scanDirectory } from "../core/orchestra
 import { SCAN_ERROR_EXIT_CODE, USAGE_EXIT_CODE } from "../core/severity.ts";
 import { isSafeRef, runGit } from "../lib/git.ts";
 import { installScanSignalHandlers, interruptedExitCode, onScanInterrupt, runTrackedCommandCapture } from "../lib/scanner.ts";
+import { writeStdout } from "../lib/ui.ts";
 import { findingsToSarif } from "../sarif/builder.ts";
 import { renderReportHtml } from "../report/html.ts";
 import { renderReportMarkdown } from "../report/markdown.ts";
@@ -536,11 +537,11 @@ export async function runScan(flags: ScanFlags): Promise<number> {
 
     const warning = noExternalScannerWarning(report);
     if (flags.json) {
-      process.stdout.write(JSON.stringify(doc, null, 2) + "\n");
+      await writeStdout(JSON.stringify(doc, null, 2) + "\n");
       if (warning) process.stderr.write(`[AEGIS] ${warning}\n`);
     } else if (flags.summary) {
       const out = { ...summary, catalogPath, ...(outPath ? { outPath } : {}), ...(warning ? { notice: warning } : {}) };
-      process.stdout.write(JSON.stringify(out, null, 2) + "\n");
+      await writeStdout(JSON.stringify(out, null, 2) + "\n");
       if (warning) process.stderr.write(`[AEGIS] ${warning}\n`);
     } else {
       printSummary(report, catalogPath);

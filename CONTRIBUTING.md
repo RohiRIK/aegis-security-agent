@@ -15,6 +15,10 @@ bun run build
 
 `tasks/` is local scratch and is gitignored.
 
+## Testing Aegis on other projects
+
+To improve Aegis we scan other projects with it and use what we learn to fix bugs and false positives. Their results never go into this repository: do not commit reports (HTML, Markdown, SARIF, JSON, `summary.json`), findings, counts, file paths or code from a scanned project. Keep scan output outside the repo (the `~/.aegis` catalog or a temp directory). Commit messages, PR descriptions and test fixtures describe only the change to Aegis, and fixtures are written from scratch with generic names.
+
 ## Docs stay in sync
 
 Every pull request that changes user-facing behaviour must update the relevant docs and `CHANGELOG.md` in the same PR. Reviewers treat doc accuracy as part of a CLEAR review: do not describe removed features as current, and do not describe planned 1.0 work (`aegis explain`, `aegis rules update`) as if it already ships.
