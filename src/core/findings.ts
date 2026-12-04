@@ -27,7 +27,7 @@ export function severityRank(severity: Severity): number {
 }
 
 /** External scanner binaries Aegis drives. */
-export type ExternalScannerName = "semgrep" | "trivy" | "trufflehog" | "gitleaks" | "njsscan";
+export type ExternalScannerName = "semgrep" | "trivy" | "trufflehog" | "zizmor" | "gitleaks" | "njsscan";
 
 /** In-process regex scanners (see `core/patterns.ts`). */
 export type InternalScannerName =
@@ -69,7 +69,10 @@ export type NormalizedFinding = {
   fix?: string;
   /** CWE ids as `CWE-<n>`, taken from the scanner's own metadata when it has any. */
   cwe?: string[];
-  /** OWASP Top 10 labels as the scanner reported them (mapping lands in a later slice). */
+  /**
+   * OWASP Top 10 labels: as the scanner reported them, or from the built-in
+   * rule taxonomy (`core/rule-taxonomy.ts`, Top 10:2021 labels).
+   */
   owasp?: string[];
   /** Every tool that reported this finding, after de-duplication. */
   tools?: string[];

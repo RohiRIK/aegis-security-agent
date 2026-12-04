@@ -72,6 +72,12 @@ export function planDiffRun(tool: ExternalTool, changed: string[], scannable: st
         ? { kind: "whole", note: `diff mode: whole target scanned because ${manifests.length} dependency manifest(s) changed (${manifests.slice(0, 3).join(", ")}${manifests.length > 3 ? ", …" : ""})` }
         : { kind: "skip", reason: `${DIFF_SKIP_PREFIX} no dependency manifest or lockfile changed` };
     }
+    case "zizmor": {
+      const workflows = changed.filter((f) => /(^|\/)\.github\/workflows\/[^/]+\.ya?ml$|(^|\/)action\.ya?ml$|(^|\/)\.github\/dependabot\.ya?ml$/.test(f));
+      return workflows.length > 0
+        ? { kind: "whole", note: `diff mode: whole target scanned because ${workflows.length} workflow or action file(s) changed` }
+        : { kind: "skip", reason: `${DIFF_SKIP_PREFIX} no GitHub Actions workflow or action file changed` };
+    }
     case "semgrep":
     case "trufflehog":
       if (scannable.length === 0) return { kind: "skip", reason: `${DIFF_SKIP_PREFIX} no changed files to scan` };

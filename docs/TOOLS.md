@@ -93,9 +93,18 @@ If the binary is on `PATH`, `aegis scan` runs it. If not, the scanner is marked 
 | **Gitleaks** | Directory secret scan, default rule set. Raw secret fields are not copied into findings. | MIT |
 | **njsscan** | Node.js SAST (express / template injection sinks). | Not bundled; see the project you install |
 
-## zizmor (installed, not yet scanned)
+## zizmor
 
-[zizmor](https://github.com/zizmorcore/zizmor) (MIT) checks GitHub Actions workflows. `aegis tools install` installs it at manifest pin **1.33.1** (`pipx install zizmor==1.33.1`, falling back to `uv tool install zizmor==1.33.1`; pinned by version only, like Semgrep), and `aegis tools status` reports it. It is **not yet invoked by `aegis scan`**; wiring it in is a later 1.0 slice. Until then, run it standalone (`zizmor .github/workflows`).
+[zizmor](https://github.com/zizmorcore/zizmor) (MIT) audits GitHub Actions workflows, composite actions and Dependabot files. `aegis tools install` installs it at manifest pin **1.33.1** (`pipx install zizmor==1.33.1`, falling back to `uv tool install zizmor==1.33.1`; pinned by version only, like Semgrep), and `aegis tools status` reports it.
+
+`aegis scan` runs `zizmor --format json-v1 --offline --no-progress --no-exit-codes --color never --min-severity low <target>` with a 60 s budget:
+
+- **No network.** `--offline` turns off zizmor's online audits, so a `GH_TOKEN` / `GITHUB_TOKEN` in the environment is never used.
+- **Regular persona, severity low and up.** Informational findings are dropped. zizmor's `High` / `Medium` / `Low` map to Aegis `high` / `medium` / `low`; its confidence is kept in the message.
+- **Untrusted targets** (a git URL, or `--ignore-target-config`) also get `--no-config --no-ignores --collect=all`: the repo's `zizmor.yml`, its `# zizmor: ignore[...]` comments and its `.gitignore` cannot hide findings, as with `aegis-rules.json` and `.aegisignore`.
+- **Findings** are `zizmor/<audit>` (for example `zizmor/template-injection`) at the audit's primary location. A few audits carry a CWE id: `template-injection` CWE-94, `hardcoded-container-credentials` CWE-798, `unpinned-uses` / `unpinned-images` CWE-829, `excessive-permissions` CWE-250, `artipacked` CWE-522. The fix names zizmor's suggested fix when it has one and links the audit's documentation.
+- zizmor's JSON quotes the workflow text around each finding. Aegis never copies that text into a finding and never caches zizmor's output, since it can hold a hard-coded registry password.
+- A target with no workflow, action or Dependabot file is a clean `ok` run ("no GitHub Actions workflows…"), not an error. A file zizmor could not parse is skipped by zizmor with a log line only; Aegis counts those and shows them as a warning on the run.
 
 ## Optional pre-commit snippet
 

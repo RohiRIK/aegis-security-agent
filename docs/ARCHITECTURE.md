@@ -2,7 +2,7 @@
 
 Aegis is a scan-and-report orchestrator CLI (`aegis-security-agent`). It shells out to external scanners, runs built-in regex families in-process, de-duplicates their findings, and writes one canonical `aegis/v2` JSON report plus HTML / Markdown / SARIF renderings. It does not run a server, and it never blocks, gates or approves work.
 
-This document describes the tree as it is today (package version 0.3.0, unpublished). Remaining 1.0 work (OWASP / CWE mapping tables, zizmor in `aegis scan`, `explain` / `rules update`) is noted only as planned. The Claude Code plugin is in `plugin/` (see the README). The report schema is in [SCHEMA.md](SCHEMA.md). Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
+This document describes the tree as it is today (package version 0.3.0, unpublished). Remaining 1.0 work (a CWE → OWASP table for external tools, `explain` / `rules update`) is noted only as planned. The Claude Code plugin is in `plugin/` (see the README). The report schema is in [SCHEMA.md](SCHEMA.md). Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
 
 ---
 
@@ -42,7 +42,7 @@ Source, tests, `.github/`, and most of `docs/` are not published. There are no r
 
 ## 2. Scan pipeline
 
-`aegis scan` parses flags (any usage error → exit 2 before anything runs), resolves the target, then `scanDirectory()` (`src/core/orchestrator.ts`) runs the selected external tools (Semgrep, Trivy, TruffleHog, optional Gitleaks / njsscan) and the enabled built-in families **in parallel** (`Promise.all`), each external tool under its own timeout (`--timeout` overrides).
+`aegis scan` parses flags (any usage error → exit 2 before anything runs), resolves the target, then `scanDirectory()` (`src/core/orchestrator.ts`) runs the selected external tools (Semgrep, Trivy, TruffleHog, zizmor, optional Gitleaks / njsscan) and the enabled built-in families **in parallel** (`Promise.all`), each external tool under its own timeout (`--timeout` overrides).
 
 - Selection (`--scanners`, `--scanner-disable`, `--scanner-enable-all`, `aegis-rules.json` `enabled`) applies to every tool and family. Disabled → `skipped`.
 - Detection: provisioned pin first, then `PATH` (`Bun.which`). Not installed → `skipped` with an install hint, not degraded.
@@ -83,7 +83,7 @@ Versions and (for binaries) sha256-pinned URLs live in `scanners-manifest.json`.
 
 `aegis tools status` lists state (`installed`, `system`, `outdated`, `not_installed`) and path. `aegis tools remove <tool>` deletes a provisioned tree. Auto-update before a scan is opt-in: exactly `AEGIS_TOOLS_AUTO_UPDATE=1` (tested); it also installs at the pin.
 
-Gitleaks and njsscan are optional and not provisioned. zizmor is provisioned but not yet run by `aegis scan`.
+Gitleaks and njsscan are optional and not provisioned.
 
 ---
 
@@ -112,6 +112,8 @@ Aegis does not write into `.opencode/`, hook directories, or a Docker sandbox. T
 `src/core/patterns.ts` defines 114 regex rules in six families (counts from this tree): `custom-patterns` 35, `gitleaks-replacement` 33, `path-traversal` 11, `hardcoded-ip` 2, `weak-crypto` 15, `network-exposure` 18. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
 
 A seventh, structural family, `agent-config` (15 rules, `src/core/agent-config.ts`, catalog in `agent-config-rules.ts`), parses agent configuration files (Claude settings, hooks, MCP server lists, SKILL.md/CLAUDE.md/AGENTS.md) and the scripts hooks run; `builtin-scan.ts` calls it from the same walk. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
+
+Each rule's CWE ids and OWASP Top 10:2021 category live in `src/core/rule-taxonomy.ts`, keyed by ruleId; `scanContent` / `scanPath` copy them onto every finding. `rule-taxonomy.test.ts` fails when a rule has no entry or an entry names a removed rule, and keeps `CWE-798` limited to the secret family (path context reads it as "this is a secret").
 
 Rules that match on shape rather than a vendor prefix carry noise filters, kept in `patterns.ts` next to the rule:
 

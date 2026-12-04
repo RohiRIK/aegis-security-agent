@@ -10,6 +10,7 @@ import {
   wrapSemgrep,
   wrapTrivy,
   wrapTrufflehog,
+  wrapZizmor,
   type ScannerResult,
 } from "../lib/scanner.ts";
 import { resolveToolPath } from "../lib/provisioner/manager.ts";
@@ -27,6 +28,9 @@ import {
   gitleaksToNormalized,
   njsscanArgv,
   njsscanToNormalized,
+  zizmorFoundNoInputs,
+  zizmorToNormalized,
+  zizmorWarnings,
 } from "./external-scanners.ts";
 import type { NormalizedFinding } from "./findings.ts";
 import { applyPathContext } from "./path-context.ts";
@@ -48,7 +52,7 @@ import { tallySeverities } from "./severity.ts";
 import type { CoverageExclusions, ScanReport, ScannerRun } from "../report/types.ts";
 
 /** External tools `aegis scan` drives, in report order. */
-export const EXTERNAL_TOOLS = ["semgrep", "trivy", "trufflehog", "gitleaks", "njsscan"] as const;
+export const EXTERNAL_TOOLS = ["semgrep", "trivy", "trufflehog", "zizmor", "gitleaks", "njsscan"] as const;
 export type ExternalTool = (typeof EXTERNAL_TOOLS)[number];
 
 /** Every name `--scanners` / `--scanner-disable` / `aegis-rules.json` accept. */
@@ -59,6 +63,7 @@ export const INSTALL_HINTS: Record<ExternalTool, string> = {
   semgrep: "aegis tools install semgrep",
   trivy: "aegis tools install trivy",
   trufflehog: "aegis tools install trufflehog",
+  zizmor: "aegis tools install zizmor",
   gitleaks: "optional: brew install gitleaks (not provisioned by aegis tools)",
   njsscan: "optional: pipx install njsscan (not provisioned by aegis tools)",
 };
@@ -71,6 +76,7 @@ const OK_EXIT_CODES: Record<ExternalTool, number[]> = {
   semgrep: [0, 1],
   trivy: [0],
   trufflehog: [0],
+  zizmor: [0],
   gitleaks: [0],
   njsscan: [0, 1],
 };
@@ -79,7 +85,7 @@ const OK_EXIT_CODES: Record<ExternalTool, number[]> = {
 export type ToolLocator = (tool: ExternalTool) => string | null;
 
 export const defaultLocator: ToolLocator = (tool) => {
-  if (tool === "semgrep" || tool === "trivy" || tool === "trufflehog") {
+  if (tool === "semgrep" || tool === "trivy" || tool === "trufflehog" || tool === "zizmor") {
     return resolveToolPath(tool);
   }
   return Bun.which(tool) ?? null;
@@ -164,7 +170,13 @@ type ExternalSpec = {
   run: (dir: string, timeoutMs: number | undefined) => Promise<ScannerResult>;
   parse: (stdout: string, dir: string) => NormalizedFinding[];
   /** The tool's own warnings about the run (coverage gaps), shown with its status. */
-  warnings?: (stdout: string, dir: string) => string | undefined;
+  warnings?: (stdout: string, dir: string, stderr: string) => string | undefined;
+  /**
+   * A non-zero exit that means "nothing to scan" rather than a crash. Returns
+   * the note to show in place of the tool's detail; the run is then `ok` with
+   * no findings.
+   */
+  nothingToScan?: (result: ScannerResult) => string | undefined;
 };
 
 /**
@@ -185,7 +197,7 @@ export function trivyFsArgs(dir: string): string[] {
   return ["fs", "--scanners", "vuln,misconfig", "--severity", "MEDIUM,HIGH,CRITICAL", "--format", "json", dir];
 }
 
-function externalSpecs(opts: { verifySecrets: boolean; semgrepPacks: readonly string[] }): ExternalSpec[] {
+function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolean; semgrepPacks: readonly string[] }): ExternalSpec[] {
   return [
     {
       tool: "semgrep",
@@ -208,6 +220,19 @@ function externalSpecs(opts: { verifySecrets: boolean; semgrepPacks: readonly st
         : "filesystem mode, --no-update --no-verification (secrets are never sent to providers) — hits are HIGH",
       run: (dir, timeoutMs) => wrapTrufflehog(dir, { timeoutMs, verification: opts.verifySecrets }),
       parse: (stdout, dir) => trufflehogToNormalized(stdout, { verification: opts.verifySecrets, root: dir }),
+    },
+    {
+      tool: "zizmor",
+      detail: opts.trustTargetConfig
+        ? "GitHub Actions workflows and actions — offline audits, regular persona, severity low and up"
+        : "GitHub Actions workflows and actions — offline audits, regular persona, severity low and up; the target's zizmor config, ignore comments and .gitignore are not honoured",
+      run: (dir, timeoutMs) => wrapZizmor(dir, { timeoutMs, trustTargetConfig: opts.trustTargetConfig }),
+      parse: (stdout, dir) => zizmorToNormalized(stdout, dir),
+      warnings: (_stdout, _dir, stderr) => zizmorWarnings(stderr),
+      nothingToScan: (result) =>
+        result.status === "ok" && zizmorFoundNoInputs(result.exitCode, result.stderr)
+          ? "no GitHub Actions workflows, actions or Dependabot files to audit"
+          : undefined,
     },
     {
       // gitleaks output embeds the plaintext secret, so — like TruffleHog — it is
@@ -257,17 +282,18 @@ async function runExternal(
   }
 
   const result = await run();
-  const { status, error } = classifyResult(tool, result);
+  const emptyNote = spec.nothingToScan?.(result);
+  const { status, error } = emptyNote ? { status: "ok", error: undefined } : classifyResult(tool, result);
   const failed = status === "error" || status === "timeout";
-  const findings = failed ? [] : spec.parse(result.stdout, dir);
-  const warning = failed ? undefined : spec.warnings?.(result.stdout, dir);
+  const findings = failed || emptyNote ? [] : spec.parse(result.stdout, dir);
+  const warning = failed ? undefined : spec.warnings?.(result.stdout, dir, result.stderr);
   return {
     run: {
       name: tool,
       version: await getScannerVersionSafe(tool),
       status,
       durationMs: result.durationMs,
-      detail,
+      detail: emptyNote ?? detail,
       ...(error ? { error } : {}),
       ...(warning ? { warning } : {}),
     },
@@ -429,7 +455,11 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
     isScannerEnabled("semgrep", selection, config) && locate("semgrep")
       ? await semgrepPacksFor(dir, { excludePaths: config.exclude_paths })
       : [...SEMGREP_CONFIGS];
-  const specs = externalSpecs({ verifySecrets: options?.verifySecrets ?? false, semgrepPacks });
+  const specs = externalSpecs({
+    verifySecrets: options?.verifySecrets ?? false,
+    trustTargetConfig: options?.trustTargetConfig ?? false,
+    semgrepPacks,
+  });
 
   // `exclude_paths` is applied once, to every scanner. The built-in walker
   // already skipped these files; the external scanners did not, and dropping

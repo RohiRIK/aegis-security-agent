@@ -6,9 +6,9 @@
 
 Aegis is a scan-and-report orchestrator. It runs security CLI tools together, collects their findings into one JSON / HTML / Markdown / SARIF report, and never blocks, gates or approves anything.
 
-It coordinates **Semgrep**, **Trivy** and **TruffleHog**, five built-in regex scanner families, and **Gitleaks** or **njsscan** if they are already on your `PATH`. Tools run in parallel, each under its own timeout. Findings are normalized into one `aegis/v2` schema (with CWE ids where the tool supplies them), de-duplicated across tools, and cataloged under `~/.aegis`. There is no server, no daemon and no container runtime.
+It coordinates **Semgrep**, **Trivy**, **TruffleHog** and **zizmor**, seven built-in scanner families (including network exposure and agent configuration), and **Gitleaks** or **njsscan** if they are already on your `PATH`. Tools run in parallel, each under its own timeout. Findings are normalized into one `aegis/v2` schema (with CWE ids and OWASP Top 10 labels: from the tool's metadata, or from Aegis's own mapping for the built-in rules), de-duplicated across tools, and cataloged under `~/.aegis`. There is no server, no daemon and no container runtime.
 
-**Still planned for 1.0.0** (later slices, not in this tree yet): OWASP / CWE mapping tables, zizmor wired into `aegis scan` (it is already installable with `aegis tools install`), `aegis explain` and `aegis rules update`. Do not treat those as available today. The [Claude Code plugin](#claude-code-plugin) is in the tree.
+**Still planned for 1.0.0** (later slices, not in this tree yet): a CWE → OWASP table for external tools that report only a CWE, `aegis explain` and `aegis rules update`. Do not treat those as available today. The [Claude Code plugin](#claude-code-plugin) is in the tree.
 
 The package version in this repository is **0.3.0**, which has not been published. npm latest is **0.2.1** (published 2026-05-09) and **does not include `aegis scan`**. Install from source until 1.0.0 is on npm.
 
@@ -81,7 +81,7 @@ Until then, do not use `npm i -g aegis-security-agent` or `bunx aegis-security-a
 | **TruffleHog** | `trufflehog filesystem --json --no-update --no-verification`. **Verification is off by default**: candidate secrets are never sent to their providers, and every hit is HIGH. `--verify-secrets` opts in (verified hits become CRITICAL). `--no-update` is always passed so the binary cannot replace its own pin. | skipped |
 | **Built-in families** (always available) | 129 rules in seven families: `custom-patterns` (35), `gitleaks-replacement` (33), `path-traversal` (11), `hardcoded-ip` (2), `weak-crypto` (15), `network-exposure` (18), and `agent-config` (15: Claude Code settings, hooks, MCP servers, SKILL.md/CLAUDE.md/AGENTS.md; see [docs/TOOLS.md](docs/TOOLS.md#agent-config-ai-agent-and-claude-code-configuration)). Matched secret values are not written into findings, reports or logs. | n/a |
 | **Gitleaks**, **njsscan** (optional) | Run only if the binary is on `PATH`. Not installed by `aegis tools`. | skipped |
-| **zizmor** | Installed by `aegis tools install`, **not yet run by `aegis scan`** (planned for a later 1.0 slice). | n/a |
+| **zizmor** | GitHub Actions audit of workflows, composite actions and Dependabot files: `zizmor --format json-v1 --offline --no-exit-codes --min-severity low` (regular persona, no network). For a target whose config is not trusted (a git URL, or `--ignore-target-config`) it also gets `--no-config --no-ignores --collect=all`, so the repo cannot silence it. A repo with no workflows is a clean `ok` run; workflow files zizmor could not parse are a warning. | skipped |
 
 A tool that is not installed is reported as `skipped (not installed)` with how to install it. A tool that times out or crashes (unexpected exit code) is reported as `timeout` / `error` with its stderr, and listed as **degraded**. Neither is hidden.
 
@@ -189,8 +189,7 @@ Try a local copy without installing: `claude --plugin-dir ./plugin`.
 
 These are approved direction, not current behaviour:
 
-- OWASP / CWE mapping tables (CWE ids from built-in rules, CWE → OWASP 2021), used by the report and by `aegis explain <CWE|OWASP|rule>`
-- zizmor run by `aegis scan` as a core GitHub Actions scanner, in a later slice
+- A CWE → OWASP 2021 table for external findings that carry only a CWE (Trivy, njsscan), used by the report and by `aegis explain <CWE|OWASP|rule>`. The built-in rules already carry both (`src/core/rule-taxonomy.ts`).
 - `aegis rules update`
 - Cursor skill loading for the plugin's skills (untested)
 

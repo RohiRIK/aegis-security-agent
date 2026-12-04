@@ -58,7 +58,7 @@ describe("scanDirectory", () => {
     expect(semgrep.status).toBe("skipped");
     expect(semgrep.installHint).toBe("aegis tools install semgrep");
     expect(report.degraded).toEqual([]);
-    expect(report.skipped).toEqual(["semgrep", "trivy", "trufflehog", "gitleaks", "njsscan"]);
+    expect(report.skipped).toEqual(["semgrep", "trivy", "trufflehog", "zizmor", "gitleaks", "njsscan"]);
   });
 
   test("selection applies to external tools too, and wins over install state", async () => {

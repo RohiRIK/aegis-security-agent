@@ -25,6 +25,7 @@ const TOOL_URIS: Record<string, string> = {
   semgrep: "https://semgrep.dev",
   trivy: "https://trivy.dev",
   trufflehog: "https://github.com/trufflesecurity/trufflehog",
+  zizmor: "https://docs.zizmor.sh",
   gitleaks: "https://github.com/gitleaks/gitleaks",
   njsscan: "https://github.com/ajinabraham/njsscan",
 };
@@ -125,7 +126,7 @@ function buildRules(findings: NormalizedFinding[]): SarifReportingDescriptor[] {
       if (SEVERITY_ORDER.indexOf(f.severity) < SEVERITY_ORDER.indexOf(existing.worst)) existing.worst = f.severity;
       continue;
     }
-    const tags = [...(f.cwe ?? [])];
+    const tags = [...(f.cwe ?? []), ...(f.owasp ?? [])];
     seen.set(f.ruleId, {
       worst: f.severity,
       rule: {

@@ -26,7 +26,7 @@ export type SarifReportingDescriptor = {
   /** Remediation guidance — rendered by GitHub code scanning as rule help. */
   help?: { text: string };
   /**
-   * `tags` carries CWE ids so code-scanning UIs can filter on them;
+   * `tags` carries CWE ids and OWASP labels so code-scanning UIs can filter on them;
    * `security-severity` (0.0–10.0, as a string) is GitHub's way to show
    * critical vs high, which SARIF `level` cannot express.
    */
