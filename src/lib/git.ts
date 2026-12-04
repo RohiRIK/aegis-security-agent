@@ -4,6 +4,10 @@ import { runTrackedCommandCapture } from "./scanner.ts";
  * Global flags that stop a scanned repo's `.git/config` (or an inherited
  * `GIT_DIR`) from running an fsmonitor helper, a hook, or a `file://`
  * remote helper. Must appear before the subcommand.
+ *
+ * `protocol.file.allow=never` also refuses a clone from a local path or a
+ * `file://` URL. That is intended: `isGitUrl` (cli/scan.ts) never routes those
+ * to a clone (tested there), and a local checkout is scanned in place.
  */
 export const SAFE_GIT_FLAGS = [
   "-c",

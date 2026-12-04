@@ -274,22 +274,36 @@ function isFilesystemPath(value: string): boolean {
   return !value.split("/").some((seg) => isHighEntropyPathSegment(seg));
 }
 
-/** Gate above the noisiest SummonOS path filename (~4.11) and below a random key (~4.6). */
-const PATH_SEGMENT_ENTROPY_GATE = 4.5;
+/** Splits a run of letters and digits into word, acronym and digit tokens. */
+const WORD_TOKEN_RE = /[A-Z]{2,}(?![a-z])|[A-Z][a-z]+|[a-z]+|\d+|[A-Z]/g;
 
 /**
- * True for a path segment that is itself a secret: a 16+ character
- * alphanumeric run with upper case, lower case and a digit (a random key, not
- * `Ghostty-2026-10-20-100700.ips`, which splits on `-`), or 16+ characters
- * at or above {@link PATH_SEGMENT_ENTROPY_GATE} bits/char. Dot, `..`, `~`
- * and dyld tokens (`@executable_path`) are never secret-like.
+ * Share of a run's letters that sit inside a word of three or more letters
+ * (`InterDisplay`, `CommandLineTools`: 1.0; a random key: well under 0.5).
+ */
+function wordShare(run: string): number {
+  const letters = (run.match(/[A-Za-z]/g) ?? []).length;
+  if (letters === 0) return 1;
+  const inWords = (run.match(WORD_TOKEN_RE) ?? [])
+    .filter((t) => /^[A-Za-z]+$/.test(t) && t.length >= 3)
+    .reduce((n, t) => n + t.length, 0);
+  return inWords / letters;
+}
+
+/**
+ * True for a path segment that is itself a secret: a hex or UUID value of 16+
+ * digits (dashes ignored; it can never reach an entropy gate, which tops out
+ * at 4 bits/char), or a 16+ character alphanumeric run that is not made of
+ * words. Segment *entropy* is deliberately not used: a long file name
+ * (`…-Final-Version-Compiled.pdf`) is high-entropy only because it is long.
+ * `.`, `..`, `~` and dyld tokens (`@executable_path`) are never secret-like.
+ * Known limit: a random run of lower-case letters only reads as one word.
  */
 function isHighEntropyPathSegment(seg: string): boolean {
   if (seg.length === 0 || seg === "." || seg === ".." || seg === "~" || seg.startsWith("@")) return false;
-  for (const run of seg.split(/[^A-Za-z0-9]+/)) {
-    if (run.length >= 16 && /[A-Z]/.test(run) && /[a-z]/.test(run) && /\d/.test(run)) return true;
-  }
-  return seg.length >= 16 && shannonEntropy(seg) >= PATH_SEGMENT_ENTROPY_GATE;
+  const bare = seg.replace(/-/g, "");
+  if (/^[0-9a-fA-F]{16,}$/.test(bare) && /\d/.test(bare) && /[a-fA-F]/.test(bare)) return true;
+  return seg.split(/[^A-Za-z0-9]+/).some((run) => run.length >= 16 && wordShare(run) < 0.7);
 }
 
 /**
@@ -812,8 +826,12 @@ const PATH_TRAVERSAL_RULES: PatternRule[] = [
 
 // The lookarounds reject a four-number window inside a longer dotted run, so
 // ASN.1 OIDs (1.3.6.1.5.5.7.3.2) and long version strings never match.
+//
+// `(?<![A-Za-z]\/)` also rejects a number that follows a `Product/` token: a
+// browser User-Agent (`Chrome/120.0.0.0`, `Edg/120.0.0.0`) carries a version, not
+// an address. `http://10.0.0.1` is unaffected (a `/` follows `:`, not a letter).
 const IPV4_RE =
-  /(?<![\d.])((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})(?!\.?\d)/g;
+  /(?<![\d.]|[A-Za-z]\/)((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})(?!\.?\d)/g;
 
 /**
  * Lines whose dotted numbers are not addresses: versioning metadata, OIDs named
@@ -880,7 +898,11 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     id: "weak-cipher-des",
     title: "DES / 3DES cipher",
     severity: "high",
-    regex: /(?:["'`](?:des|des3|des-ede3?)(?:-[a-z0-9]+)*["'`]|\bDES\.new\s*\(|\btriple.?des\b)/gi,
+    // A bare quoted "des" is also a French word ("les", "des", "pour" in a
+    // language-detection list), so it only counts on a line that talks about
+    // ciphers. A suffixed name (`des3`, `des-ede3`, `des-cbc`) is unambiguous.
+    regex:
+      /(?:["'`](?:des3(?:-[a-z0-9-]+)?|des-[a-z0-9-]+)["'`]|(?<=(?:cipher|crypto|algorithm|encrypt|decrypt|\bkey\b|\bmode\b)[^\n]*)["'`]des["'`]|\bDES\.new\s*\(|\btriple.?des\b)/gi,
     fix: "DES and 3DES are retired (64-bit blocks, Sweet32). Use AES-256-GCM.",
   },
   {

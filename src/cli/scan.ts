@@ -247,6 +247,10 @@ type ResolvedTarget = {
 };
 
 /** True for http(s)/ssh/git URLs, false for local filesystem paths.
+ *  `file://` URLs and local repository paths are deliberately *not* git URLs:
+ *  the clone runs with `protocol.file.allow=never` (see `lib/git.ts`), so a local
+ *  path or `file://` source would be refused anyway; a local checkout is scanned
+ *  in place as a path, not cloned.
  *  Rejects shell metacharacters to prevent injection even if caller bypasses
  *  the argument-array spawn (defense-in-depth). */
 export function isGitUrl(target: string): boolean {

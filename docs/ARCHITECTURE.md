@@ -111,6 +111,13 @@ Aegis does not write into `.opencode/`, hook directories, or a Docker sandbox. T
 
 `src/core/patterns.ts` defines 90 rules in five families (counts from this tree): `custom-patterns` 31, `gitleaks-replacement` 31, `path-traversal` 11, `hardcoded-ip` 2, `weak-crypto` 15. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
 
+Rules that match on shape rather than a vendor prefix carry noise filters, kept in `patterns.ts` next to the rule:
+
+- **`high-entropy-string-assignment`** skips a value that is a filesystem path or a camel-case API name (`looksLikeIdentifier`). A path is only skipped when none of its segments is secret-like: a hex or UUID segment of 16+ digits, or a 16+ character alphanumeric run that is not made of words (long file names made of words are not). A random run of lower-case letters only is a known miss.
+- **`hardcoded-ipv4`** ignores a number that follows a `Product/` token (a browser User-Agent such as `Chrome/120.0.0.0`) and lines that read like versions, OIDs or SVG data.
+- **`weak-cipher-des`** accepts a bare quoted `"des"` only on a line that mentions a cipher, crypto, algorithm, key or mode (it is also a French word); `des3`, `des-*`, `DES.new(` and `triple DES` always match.
+- Git is only ever run against a local checkout or a clone from an `http(s)`, `ssh` or `git` URL; `file://` and local paths are not git URLs (`isGitUrl`), so `protocol.file.allow=never` never blocks a supported source.
+
 ---
 
 ## 12. npm Publish Pipeline
