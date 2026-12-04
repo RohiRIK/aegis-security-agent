@@ -43,4 +43,49 @@ export type ScanReport = {
   durationMs?: number;
   /** Files read by the built-in walker. */
   filesScanned?: number;
+  /** What was and was not examined: scan mode, revision, exclusions, tools run or skipped. */
+  coverage?: ScanCoverage;
+};
+
+/** Files the built-in walker left out, by reason. */
+export type CoverageExclusions = {
+  /** Paths (files and directories) hidden by `exclude_paths`, `.aegisignore` or `.gitignore`. */
+  ignoreRules: number;
+  /** Files over the size limit (2 MiB). */
+  oversized: number;
+  /** Binary files: a binary/media/archive extension, or a NUL byte in the content. */
+  binary: number;
+  /** Lockfiles, minified bundles and symlinks. */
+  other: number;
+};
+
+/**
+ * The coverage statement of a scan: which part of the tree, at which revision,
+ * was examined by which tools. A diff-mode scan says so here, so a short
+ * report is never mistaken for a clean full one.
+ */
+export type ScanCoverage = {
+  /** `full`: the whole target. `diff`: only files changed versus `baseRef`. */
+  mode: "full" | "diff";
+  /** Diff mode: the ref compared with, as given or detected (`origin/main`). */
+  baseRef?: string;
+  /** Diff mode: the commit compared with (merge-base of `HEAD` and `baseRef`). */
+  mergeBase?: string;
+  /** Diff mode: changed, added and untracked files under the target (deleted files are not counted). */
+  changedFiles?: number;
+  /** Set when `--diff` was asked for but could not be honoured; the scan then covered the whole target. */
+  fallbackReason?: string;
+  /** Full `HEAD` sha; absent outside git. */
+  commitSha?: string;
+  /** Whether the work tree had uncommitted or untracked changes; absent outside git. */
+  dirty?: boolean;
+  /** Files the built-in walker read. */
+  filesScanned: number;
+  excluded: CoverageExclusions;
+  /** Tools and built-in families that ran (any status but `skipped`). */
+  toolsRun: string[];
+  /** Tools and built-in families that did not run, with the reason. */
+  toolsSkipped: { name: string; reason: string }[];
+  /** Aegis version that produced the report. */
+  aegisVersion?: string;
 };

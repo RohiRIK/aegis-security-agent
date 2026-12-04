@@ -30,6 +30,7 @@ const SCAN_HELP_TEXT = [
   `    ${c.cyan("--subpath <dir>")}              ${c.dim("Limit scan to a subdirectory within the target")}`,
   `    ${c.cyan("--allow-untrusted")}            ${c.dim("Allow scanning untrusted git URLs (shallow clone to tmp)")}`,
   `    ${c.cyan("--max-repo-size-mb <N>")}       ${c.dim("Max size for cloned repos in MB (default: 2048)")}`,
+  `    ${c.cyan("--diff[=<ref>]")}               ${c.dim("Scan only files changed vs <ref> (default: merge-base with the default branch), plus uncommitted and untracked files")}`,
   "",
   `  ${c.bold("Scanners")}`,
   `    ${c.cyan("--scanners <a,b>")}             ${c.dim("Run only these tools/built-in families")}`,

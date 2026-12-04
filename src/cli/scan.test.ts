@@ -30,6 +30,22 @@ describe("parseScanFlags", () => {
     expect(flags.target).toBe("/repo");
   });
 
+  test("--diff: bare (default base), =<ref>, and a following word is the target", () => {
+    expect(parseScanFlags([]).diff).toBeUndefined();
+    expect(parseScanFlags(["--diff"]).diff).toEqual({});
+    expect(parseScanFlags(["--diff=origin/develop"]).diff).toEqual({ base: "origin/develop" });
+    const flags = parseScanFlags(["--diff", "./app"]);
+    expect(flags.diff).toEqual({});
+    expect(flags.target).toBe("./app");
+    expect(flags.usageErrors).toEqual([]);
+    expect(parseScanFlags(["--diff=HEAD~3", "/repo"]).diff).toEqual({ base: "HEAD~3" });
+  });
+
+  test("--diff rejects an empty ref or one git could read as an option", () => {
+    expect(parseScanFlags(["--diff="]).usageErrors?.[0]).toContain("--diff=<ref>");
+    expect(parseScanFlags(["--diff=--output=/tmp/x"]).usageErrors?.[0]).toContain("does not start with");
+  });
+
   test("parses --target and -t flags", () => {
     expect(parseScanFlags(["--target", "/repo"]).target).toBe("/repo");
     expect(parseScanFlags(["-t", "/repo2"]).target).toBe("/repo2");

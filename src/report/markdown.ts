@@ -1,5 +1,6 @@
 import { SEVERITY_ORDER, severityRank, type NormalizedFinding } from "../core/findings.ts";
 import { contextNote } from "../core/path-context.ts";
+import { coverageRows } from "./coverage.ts";
 import { fixGuidance } from "./fix-guide.ts";
 import type { ScanReport } from "./types.ts";
 
@@ -50,6 +51,14 @@ export function renderReportMarkdown(report: ScanReport, options: MarkdownOption
   if (report.degraded.length > 0) lines.push(`- **Degraded (timed out or crashed):** ${report.degraded.map(escapeMdCell).join(", ")}`);
   if (report.skipped && report.skipped.length > 0) lines.push(`- Skipped (not installed): ${report.skipped.map(escapeMdCell).join(", ")}`);
   lines.push("");
+
+  const coverage = coverageRows(report);
+  if (coverage.length > 0) {
+    lines.push("## Coverage");
+    lines.push("");
+    for (const row of coverage) lines.push(`- **${row.label}:** ${escapeMdCell(row.value)}`);
+    lines.push("");
+  }
 
   lines.push("## Findings");
   lines.push("");

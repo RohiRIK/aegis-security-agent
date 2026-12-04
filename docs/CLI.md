@@ -46,6 +46,7 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
     --subpath <dir>              Limit scan to a subdirectory within the target
     --allow-untrusted            Allow scanning untrusted git URLs (shallow clone to tmp)
     --max-repo-size-mb <N>       Max size for cloned repos in MB (default: 2048)
+    --diff[=<ref>]               Scan only files changed vs <ref> (default: merge-base with the default branch), plus uncommitted and untracked files
 
   Scanners
     --scanners <a,b>             Run only these tools/built-in families
@@ -68,6 +69,22 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
 ```
 
 A positional non-flag argument is the target (same as `--target`). A second positional, an unknown flag, a flag missing its value, a bad `--timeout` / `--max-repo-size-mb`, or an unknown name in `--scanners` / `--scanner-disable` is a usage error (exit 2) and nothing is scanned.
+
+### Diff mode (`--diff`)
+
+`--diff` scans only the files that changed: everything committed since the merge-base of `HEAD` and the base ref, staged and unstaged edits, and untracked files that `.gitignore` does not hide. Deleted files are left out. The base is the branch `origin/HEAD` points at, else the first of `origin/main`, `origin/master`, `main`, `master` that exists; `--diff=<ref>` names it instead (any commit-ish: `--diff=develop`, `--diff=HEAD~3`, `--diff=v1.2.0`; the merge-base with it is used). The base is given only with `=`: a separate word after a bare `--diff` is the target, so `aegis scan --diff ./app` scans the changes under `./app`. A ref that starts with `-` is a usage error. With `--subpath`, only changes under that subdirectory count.
+
+What each tool does with a diff:
+
+| Tool | In diff mode |
+|------|--------------|
+| Built-in families | Read only the changed files; every other filter (ignore rules, size, binary, lockfiles) still applies |
+| Semgrep | Runs on the changed files only (uncached), or on the whole target when more than 1000 files changed |
+| TruffleHog | Runs on the changed files only, so a secret added in the change is still checked |
+| Trivy | Lockfiles and manifests describe the whole dependency tree, so Trivy runs on the whole target, but **only when a manifest or lockfile changed** (`package.json`, any lockfile, `go.mod`, `pyproject.toml`, `requirements*.txt`, `pom.xml`, …); otherwise it is skipped with that reason |
+| Gitleaks, njsscan | Skipped (they take one directory only) |
+
+A skipped tool shows `skipped` with a reason starting `diff mode:`, and the report's Coverage section states the mode, base ref, merge-base and number of changed files, so a short diff report is not mistaken for a clean full scan. When a diff is impossible (the target is not in a git work tree, the repo has no commits, no default branch is found, the ref does not resolve, or the target is a git URL, which is a depth-1 clone) Aegis prints a warning and scans the whole target; `coverage.fallbackReason` says why. Diff mode never changes the exit code.
 
 ### Scanner selection
 

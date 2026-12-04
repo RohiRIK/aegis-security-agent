@@ -1,5 +1,6 @@
 import type { Severity, NormalizedFinding } from "../core/findings.ts";
 import { contextNote } from "../core/path-context.ts";
+import { coverageRows } from "./coverage.ts";
 import { buildRecommendations, fixGuidance } from "./fix-guide.ts";
 import type { ScanReport, ScannerRun } from "./types.ts";
 
@@ -218,6 +219,18 @@ function renderScannerRows(report: ScanReport): string {
     .join("\n");
 }
 
+/** What was and was not examined; nothing for an older report without coverage data. */
+function renderCoverage(report: ScanReport): string {
+  const rows = coverageRows(report);
+  if (rows.length === 0) return "";
+  return `  <h2>Coverage</h2>
+  <table class="coverage">
+    <tbody>
+${rows.map((r) => `      <tr><th scope="row">${escapeHtml(r.label)}</th><td>${escapeHtml(r.value)}</td></tr>`).join("\n")}
+    </tbody>
+  </table>`;
+}
+
 function renderRecommendations(report: ScanReport): string {
   const items = buildRecommendations(report);
   if (items.length === 0) return "";
@@ -340,6 +353,8 @@ export function renderReportHtml(report: ScanReport): string {
   .group table { box-shadow: none; border-radius: 0; margin-bottom: 0; }
   .recs { padding: .9rem 1rem .9rem 2rem; margin-bottom: 1.5rem; }
   .recs li { font-size: .85rem; margin: .35rem 0; }
+  .coverage th { width: 9rem; text-transform: none; letter-spacing: 0; font-size: .8rem; }
+  .coverage td { font-size: .85rem; }
   .rec-scanner { display: inline-block; min-width: 8.5rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .76rem; color: var(--muted); }
 </style>
 </head>
@@ -361,6 +376,7 @@ export function renderReportHtml(report: ScanReport): string {
     <span class="pill">low ${c.low}</span>
     <span class="pill">info ${c.info}</span>
   </div>
+${renderCoverage(report)}
 ${renderHeatmapMatrix(report)}
   <h2>Findings (${report.findings.length})</h2>
 ${renderFindingGroups(report)}
