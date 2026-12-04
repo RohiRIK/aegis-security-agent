@@ -315,7 +315,7 @@ function rejects(
   // A configured gate replaces the rule default only where the rule has one;
   // rules without an entropy gate are shape-exact and must not gain one.
   const minEntropy = rule.minEntropy != null ? (entropyGate ?? rule.minEntropy) : undefined;
-  if (minEntropy != null && shannonEntropy(value) < minEntropy) return true;
+  if (minEntropy != null && shannonEntropy(value) < minEntropy && !rule.skipEntropyIf?.(value)) return true;
   // Placeholder screening applies to secrets only: a "sample" IP or an
   // "example" MD5 call is still a real finding.
   if (rule.scanner === "gitleaks-replacement" && (looksLikePlaceholder(value) || looksLikePlaceholder(line))) {

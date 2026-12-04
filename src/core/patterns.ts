@@ -78,6 +78,8 @@ export type PatternRule = {
   languages?: Language[];
   /** Minimum Shannon entropy (bits/char) of capture group 1, when present. */
   minEntropy?: number;
+  /** When this returns true, {@link minEntropy} is not applied to the value. */
+  skipEntropyIf?: (value: string) => boolean;
   /** Rejects a match when the surrounding line matches (false-positive guard). */
   lineExcludes?: RegExp;
   /** Rejects a match when the *file path* matches — tests, fixtures, examples. */
@@ -274,22 +276,47 @@ function isFilesystemPath(value: string): boolean {
   return !value.split("/").some((seg) => isHighEntropyPathSegment(seg));
 }
 
-/** Gate above the noisiest SummonOS path filename (~4.11) and below a random key (~4.6). */
-const PATH_SEGMENT_ENTROPY_GATE = 4.5;
+/** Splits a run of letters and digits into word, acronym and digit tokens. */
+const WORD_TOKEN_RE = /[A-Z]{2,}(?![a-z])|[A-Z][a-z]+|[a-z]+|\d+|[A-Z]/g;
 
 /**
- * True for a path segment that is itself a secret: a 16+ character
- * alphanumeric run with upper case, lower case and a digit (a random key, not
- * `Ghostty-2026-10-20-100700.ips`, which splits on `-`), or 16+ characters
- * at or above {@link PATH_SEGMENT_ENTROPY_GATE} bits/char. Dot, `..`, `~`
- * and dyld tokens (`@executable_path`) are never secret-like.
+ * Share of a run's letters that sit inside a word of three or more letters
+ * (`InterDisplay`, `CommandLineTools`: 1.0; a random key: well under 0.5).
  */
+function wordShare(run: string): number {
+  const letters = (run.match(/[A-Za-z]/g) ?? []).length;
+  if (letters === 0) return 1;
+  const inWords = (run.match(WORD_TOKEN_RE) ?? [])
+    .filter((t) => /^[A-Za-z]+$/.test(t) && t.length >= 3)
+    .reduce((n, t) => n + t.length, 0);
+  return inWords / letters;
+}
+
+/**
+ * True for a path segment that is itself a secret:
+ * a hex or UUID value of 16+ digits (dashes ignored), a 16+ character
+ * alphanumeric run with upper case, lower case and a digit, or a 16+
+ * alphanumeric run in which fewer than 70% of the letters sit inside words
+ * (`wordShare` replaces the old whole-segment 4.5 bits/char gate, which fired
+ * on any long file name). `.`, `..`, `~` and dyld tokens (`@executable_path`)
+ * are never secret-like. Known limit: a random run of lower-case letters only
+ * reads as one word.
+ */
+function isHexOrUuidSegment(seg: string): boolean {
+  const bare = seg.replace(/-/g, "");
+  return /^[0-9a-fA-F]{16,}$/.test(bare) && /\d/.test(bare) && /[a-fA-F]/.test(bare);
+}
+
 function isHighEntropyPathSegment(seg: string): boolean {
   if (seg.length === 0 || seg === "." || seg === ".." || seg === "~" || seg.startsWith("@")) return false;
-  for (const run of seg.split(/[^A-Za-z0-9]+/)) {
-    if (run.length >= 16 && /[A-Z]/.test(run) && /[a-z]/.test(run) && /\d/.test(run)) return true;
-  }
-  return seg.length >= 16 && shannonEntropy(seg) >= PATH_SEGMENT_ENTROPY_GATE;
+  if (isHexOrUuidSegment(seg)) return true;
+  return seg.split(/[^A-Za-z0-9]+/).some((run) => {
+    if (run.length < 16) return false;
+    // Mixed-case + digit is the original secret-like arm (a token such as
+    // `x9TokenSecretValue1ab` is word-like enough to pass wordShare).
+    if (/[A-Z]/.test(run) && /[a-z]/.test(run) && /\d/.test(run)) return true;
+    return wordShare(run) < 0.7;
+  });
 }
 
 /**
@@ -696,6 +723,10 @@ const SECRET_RULES: PatternRule[] = [
     regex: /\b\w+\s*[:=]\s*["'`]([A-Za-z0-9_\-+/.=]{20,})["'`]/g,
     fix: "Verify this value is a placeholder or move it to a secret manager and rotate it.",
     minEntropy: 4.0,
+    // A hex or UUID segment tops out at 4 bits/char, so the 4.0 gate would
+    // drop `<hex32>/a.sh` even after the path-shape check treats it as secret.
+    // Bare hex (a git SHA assigned to a variable) still uses the 4.0 gate.
+    skipEntropyIf: (value) => value.includes("/") && value.split("/").some(isHexOrUuidSegment),
     classify: (value) => (looksLikeIdentifier(value) ? null : "low"),
   },
 ];
@@ -812,8 +843,13 @@ const PATH_TRAVERSAL_RULES: PatternRule[] = [
 
 // The lookarounds reject a four-number window inside a longer dotted run, so
 // ASN.1 OIDs (1.3.6.1.5.5.7.3.2) and long version strings never match.
+//
+// A second lookbehind rejects a number that follows a browser User-Agent
+// product token (`Chrome/120.0.0.0`, `Edg/120.0.0.0`). The skip is limited to
+// those product names: a generic `(?<![A-Za-z]/)` would also hide a real
+// address after any letter-slash (`host=foo/8.8.8.8`, `https://cdn.example.com/8.8.4.4/health`).
 const IPV4_RE =
-  /(?<![\d.])((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})(?!\.?\d)/g;
+  /(?<![\d.])(?<!\b(?:Chrome|Chromium|Edg|Edge|Firefox|Safari|Version|OPR|AppleWebKit|Gecko|Mozilla|CriOS)\/)((?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})(?!\.?\d)/g;
 
 /**
  * Lines whose dotted numbers are not addresses: versioning metadata, OIDs named
@@ -880,7 +916,12 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     id: "weak-cipher-des",
     title: "DES / 3DES cipher",
     severity: "high",
-    regex: /(?:["'`](?:des|des3|des-ede3?)(?:-[a-z0-9]+)*["'`]|\bDES\.new\s*\(|\btriple.?des\b)/gi,
+    // A bare quoted "des" is also a French word ("les", "des", "pour" in a
+    // language-detection list), so it only counts on a line that talks about
+    // ciphers, anywhere on the line (not only in a lookbehind). A suffixed
+    // name (`des3`, `des-ede3`, `des-cbc`) is unambiguous.
+    regex:
+      /(?:["'`](?:des3(?:-[a-z0-9-]+)?|des-[a-z0-9-]+)["'`]|\bDES\.new\s*\(|\btriple.?des\b|(?:(?<=^.*\b(?:cipher|crypto|algorithm|encrypt|decrypt|key|mode|getInstance|SecretKeyFactory|SecretKeySpec)\b.*)|(?=["'`]des["'`].*\b(?:cipher|crypto|algorithm|encrypt|decrypt|key|mode|getInstance|SecretKeyFactory|SecretKeySpec)\b))["'`]des["'`])/gi,
     fix: "DES and 3DES are retired (64-bit blocks, Sweet32). Use AES-256-GCM.",
   },
   {

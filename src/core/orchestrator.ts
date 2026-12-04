@@ -91,7 +91,8 @@ export type ScanDirectoryOptions = {
    * attacker-controlled for a cloned remote repo — a repo could otherwise
    * silence the scanners that judge it — so callers opt in only for local
    * targets the operator chose. Also gates the target's `.aegisignore`, which
-   * can hide files from the built-in scan the same way (`.gitignore` is always read).
+   * can hide files from the built-in scan the same way. The target's `.gitignore`
+   * is read only when this is true, too (it can hide tracked files likewise).
    */
   trustTargetConfig?: boolean;
   /** Per-tool timeout override in ms (`--timeout`); default is each tool's own budget. */

@@ -112,6 +112,9 @@ describe("cloud git-URL targeting", () => {
     expect(isGitUrl("/home/user/repo")).toBe(false);
     expect(isGitUrl("./relative/path")).toBe(false);
     expect(isGitUrl("repo")).toBe(false);
+    // Local clones are refused by `protocol.file.allow=never`, so they are never git URLs.
+    expect(isGitUrl("file:///home/user/repo")).toBe(false);
+    expect(isGitUrl("/home/user/repo.git")).toBe(false);
   });
 
   test("repoNameFromUrl strips scheme, user, .git", () => {

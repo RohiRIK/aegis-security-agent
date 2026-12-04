@@ -998,3 +998,113 @@ describe("ignore files: negation and anchoring", () => {
     }
   });
 });
+
+describe("scanContent — round-4 rule noise (job search)", () => {
+  const rules = (path: string, content: string) => scanContent(path, content).map((f) => f.ruleId);
+  const IP = "hardcoded-ip/hardcoded-ipv4";
+  const DES = "weak-crypto/weak-cipher-des";
+  const ENTROPY = "gitleaks-replacement/high-entropy-string-assignment";
+
+  test.each([
+    '"(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"',
+    'const ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.6778.85 Safari/537.36";',
+    'headers: { "user-agent": "Edg/120.0.0.0" }',
+    '"Firefox/128.0.0.0"',
+    '"CriOS/120.0.0.0 Mobile"',
+    '"Version/17.2.1.0 Safari/605.1.15"',
+    '"OPR/10.0.1.2"',
+  ])("a browser User-Agent version is not an address: %s", (line) => {
+    expect(rules("src/http.ts", line)).not.toContain(IP);
+  });
+
+  test.each([
+    'const host = "8.8.8.8";',
+    'fetch("http://8.8.4.4/health")',
+    'ip=8.8.8.8 port=53',
+    'url = "ftp://8.8.8.8/x"',
+    'host=foo/8.8.8.8',
+    'proxy: http/1.2.3.4',
+    '"bar/1.1.1.1"',
+    'https://cdn.example.com/8.8.4.4/health',
+    'gateway/10.0.0.1',
+  ])("a real address still reports, even next to a slash: %s", (line) => {
+    expect(rules("src/http.ts", line)).toContain(IP);
+  });
+
+  test("a French stop-word list is not the DES cipher", () => {
+    expect(rules("src/market.ts", 'French: ["le", "les", "des", "pour", "vous", "nous", "avec"],')).not.toContain(DES);
+    expect(rules("src/market.ts", "const stop = ['des', 'du', 'de'];")).not.toContain(DES);
+  });
+
+  test.each([
+    'crypto.createCipheriv("des-ede3-cbc", key, iv)',
+    'const algorithm = "des3";',
+    'cipher: "des"',
+    'createCipheriv("des", key, iv)',
+    'DES.new(key, DES.MODE_ECB)',
+    'import { TripleDES } from "triple-des"; // triple des',
+    '{ "cipher": "des-cbc" }',
+    'SecretKeyFactory.getInstance("DES")',
+    'new SecretKeySpec(raw, "DES")',
+    'const x = "des"; // cipher',
+  ])("a DES cipher still reports: %s", (line) => {
+    expect(rules("src/enc.ts", line)).toContain(DES);
+  });
+
+  // Hex and UUID path segments can never reach a Shannon gate (4 bits/char at most).
+  const HEX = "9f86d081884c7d659a2feaa0c55ad015";
+  const UUID = "550e8400-e29b-41d4-a716-446655440000";
+
+  test.each([
+    `${HEX}/a.sh`,
+    `/Users/${HEX}`,
+    `${HEX}/../x`,
+    `${UUID}/a.sh`,
+    `/Users/${UUID}`,
+    `${UUID}/../x`,
+    `foo/../${HEX}`,
+  ])("a hex or UUID segment is secret-like, so the path shape does not hide it: %s", (value) => {
+    expect(looksLikeIdentifier(value)).toBe(false);
+  });
+
+  test.each([`${HEX}/a.sh`, `${UUID}/a.sh`])(
+    "a hex or UUID path is reported end to end even when its entropy is under 4.0: %s",
+    (value) => {
+      expect(rules("src/a.ts", `secret = "${value}";`)).toContain(ENTROPY);
+    },
+  );
+
+  test("a mixed-case+digit run is secret-like even when wordShare is high", () => {
+    const value = "/Users/x9TokenSecretValue1ab/id";
+    expect(looksLikeIdentifier(value)).toBe(false);
+    expect(rules("src/a.ts", `secret = "${value}";`)).toContain(ENTROPY);
+  });
+
+  test("a random mixed-case segment is still reported end to end, whatever the path dressing", () => {
+    const key = "Zq8vT2mKwRnLyHbC5dFgJsXa"; // aegis:ignore
+    for (const value of [`${key}/a.sh`, `/Users/${key}`, `${key}/../x`]) {
+      expect(looksLikeIdentifier(value)).toBe(false);
+      expect(rules("src/a.ts", `secret = "${value}";`)).toContain(ENTROPY);
+    }
+  });
+
+  test("short hex, dotted names and dyld hops stay names", () => {
+    expect(looksLikeIdentifier("/Users/abcdef012345/a.sh")).toBe(true); // 12 digits
+    expect(looksLikeIdentifier("@executable_path/../Frameworks/Sparkle.framework/Sparkle")).toBe(true);
+    expect(looksLikeIdentifier("~/Library/Application Support/App/store.sqlite")).toBe(true);
+  });
+
+  test("a long file name is a path, not a secret: entropy is a function of length", () => {
+    // Synthetic: a generated document path with a 70-character final segment.
+    const value = "output/applications/2026-12/company-role/Generated-Document-Compiled-Final-Version-Two-Pages-Exact.pdf";
+    expect(value.length).toBeGreaterThan(90);
+    expect(looksLikeIdentifier(value)).toBe(true);
+    expect(rules("docs/report.md", `- Generated: \`${value}\``)).not.toContain(ENTROPY);
+    expect(rules("tasks/todo.md", `doc: "${value}"`)).not.toContain(ENTROPY);
+  });
+
+  test("short hex that is not 16+ digits stays a name; a run of words is never secret-like", () => {
+    expect(looksLikeIdentifier("src/components/Button-ab12cd/index.ts")).toBe(true);
+    expect(looksLikeIdentifier("/Library/Developer/CommandLineTools/usr/lib/libTestingMacros.dylib")).toBe(true);
+  });
+});
