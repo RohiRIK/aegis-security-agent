@@ -1009,16 +1009,27 @@ describe("scanContent — round-4 rule noise (job search)", () => {
     '"(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"',
     'const ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.6778.85 Safari/537.36";',
     'headers: { "user-agent": "Edg/120.0.0.0" }',
+    '"Firefox/128.0.0.0"',
+    '"CriOS/120.0.0.0 Mobile"',
+    '"Version/17.2.1.0 Safari/605.1.15"',
+    '"OPR/10.0.1.2"',
   ])("a browser User-Agent version is not an address: %s", (line) => {
     expect(rules("src/http.ts", line)).not.toContain(IP);
   });
 
-  test.each(['const host = "8.8.8.8";', 'fetch("http://8.8.4.4/health")', 'ip=8.8.8.8 port=53', 'url = "ftp://8.8.8.8/x"'])(
-    "a real address still reports, even next to a slash: %s",
-    (line) => {
-      expect(rules("src/http.ts", line)).toContain(IP);
-    },
-  );
+  test.each([
+    'const host = "8.8.8.8";',
+    'fetch("http://8.8.4.4/health")',
+    'ip=8.8.8.8 port=53',
+    'url = "ftp://8.8.8.8/x"',
+    'host=foo/8.8.8.8',
+    'proxy: http/1.2.3.4',
+    '"bar/1.1.1.1"',
+    'https://cdn.example.com/8.8.4.4/health',
+    'gateway/10.0.0.1',
+  ])("a real address still reports, even next to a slash: %s", (line) => {
+    expect(rules("src/http.ts", line)).toContain(IP);
+  });
 
   test("a French stop-word list is not the DES cipher", () => {
     expect(rules("src/market.ts", 'French: ["le", "les", "des", "pour", "vous", "nous", "avec"],')).not.toContain(DES);
@@ -1033,6 +1044,9 @@ describe("scanContent — round-4 rule noise (job search)", () => {
     'DES.new(key, DES.MODE_ECB)',
     'import { TripleDES } from "triple-des"; // triple des',
     '{ "cipher": "des-cbc" }',
+    'SecretKeyFactory.getInstance("DES")',
+    'new SecretKeySpec(raw, "DES")',
+    'const x = "des"; // cipher',
   ])("a DES cipher still reports: %s", (line) => {
     expect(rules("src/enc.ts", line)).toContain(DES);
   });
@@ -1051,6 +1065,19 @@ describe("scanContent — round-4 rule noise (job search)", () => {
     `foo/../${HEX}`,
   ])("a hex or UUID segment is secret-like, so the path shape does not hide it: %s", (value) => {
     expect(looksLikeIdentifier(value)).toBe(false);
+  });
+
+  test.each([`${HEX}/a.sh`, `${UUID}/a.sh`])(
+    "a hex or UUID path is reported end to end even when its entropy is under 4.0: %s",
+    (value) => {
+      expect(rules("src/a.ts", `secret = "${value}";`)).toContain(ENTROPY);
+    },
+  );
+
+  test("a mixed-case+digit run is secret-like even when wordShare is high", () => {
+    const value = "/Users/x9TokenSecretValue1ab/id";
+    expect(looksLikeIdentifier(value)).toBe(false);
+    expect(rules("src/a.ts", `secret = "${value}";`)).toContain(ENTROPY);
   });
 
   test("a random mixed-case segment is still reported end to end, whatever the path dressing", () => {
