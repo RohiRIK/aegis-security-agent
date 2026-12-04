@@ -39,7 +39,33 @@ A core tool that is not installed is reported as **skipped (not installed)** wit
 
 ## Built-in scanners (no extra install)
 
-Five in-process regex families, 96 rules in this tree: `custom-patterns` (35), `gitleaks-replacement` (33), `path-traversal` (11), `hardcoded-ip` (2), `weak-crypto` (15). The `custom-patterns` family includes three Apple-platform rules: hardened-runtime and App Sandbox temporary-exception entitlements (matched on the `<key>` line of an `.entitlements` or `.plist` file) and a Swift keychain item readable while the device is locked (`kSecAttrAccessibleAlways`). Configurable via `aegis-rules.json` (see [README](../README.md#rules-configuration-aegis-rulesjson)). No network. Matched values are not persisted in findings or reports.
+Six in-process families, 111 rules in this tree: five regex families, `custom-patterns` (35), `gitleaks-replacement` (33), `path-traversal` (11), `hardcoded-ip` (2), `weak-crypto` (15), and the structural `agent-config` family (15, below). The `custom-patterns` family includes three Apple-platform rules: hardened-runtime and App Sandbox temporary-exception entitlements (matched on the `<key>` line of an `.entitlements` or `.plist` file) and a Swift keychain item readable while the device is locked (`kSecAttrAccessibleAlways`). Configurable via `aegis-rules.json` (see [README](../README.md#rules-configuration-aegis-rulesjson)). No network. Matched values are not persisted in findings or reports.
+
+### `agent-config`: AI agent and Claude Code configuration
+
+Checks the files that tell a coding agent what to run and what to believe, following the categories of Hermes Agent's Skills Guard (data exfiltration, prompt injection, destructive commands, persistence) and Anthropic's advice to read a plugin's `hooks/hooks.json`, `.mcp.json` and scripts before trusting it. JSON files are parsed (JSONC comments and trailing commas allowed), so a hook `command` is told apart from a `description`. Source: `src/core/agent-config.ts`, rule catalog `src/core/agent-config-rules.ts`.
+
+- **Files:** `**/SKILL.md`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` (any depth), `.claude/settings.json`, `.claude/settings.local.json`, `**/hooks/hooks.json`, `.mcp.json`, `**/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, plus any script a hook runs through `${CLAUDE_PLUGIN_ROOT}/…`, `$CLAUDE_PROJECT_DIR/…` or `.claude/hooks/…` (only if the walk reached it, so `exclude_paths`, `.aegisignore` and `.gitignore` still apply).
+
+| Rule | Severity | Fires on |
+|------|----------|----------|
+| `download-and-execute` | critical | A hook, MCP launcher, settings helper (`apiKeyHelper`, `statusLine`, …) or hook script that pipes a download into a shell or interpreter (`curl … \| sh`, `bash <(curl …)`, `iwr … \| iex`) |
+| `data-exfiltration` | critical | A command that reads `~/.ssh`, `~/.aws`, `.env`, the environment (`$(env)`, `printenv \|`) or the keychain **and** sends data out (`curl -d/-F/-T`, `wget --post-file`, `nc`, `/dev/tcp`). Also in SKILL.md/CLAUDE.md/AGENTS.md lines |
+| `persistence` | high (medium in instruction files) | Writes to shell rc files, `crontab`, `/etc/cron*`, LaunchAgents/Daemons, systemd units, `~/.ssh/authorized_keys`, `schtasks`, Run keys |
+| `destructive-command` | high | `rm -rf` of `/`, `~` or `$HOME` (not a subdirectory), `mkfs`, `dd of=/dev/…`, a fork bomb |
+| `mcp-unpinned-package` | medium | An MCP server started with `npx`, `bunx`, `pnpm dlx`, `npm exec`, `uvx`, `uv tool run` or `pipx run` and no exact version (`pkg@1.2.3`, `pkg==1.2.3`; a local path or a git URL pinned to a commit is fine) |
+| `mcp-insecure-http` | medium | A remote MCP `url` over `http://` (loopback hosts are fine) |
+| `mcp-inline-secret` | high | A literal credential in an MCP server's `env`, `headers`, `--api-key`-style argument or URL query. Uses the `gitleaks-replacement` detectors plus a key-name and entropy check; `${VAR}` references and placeholders are skipped. Carries CWE-798, so it merges with the secret family's hit on the same value |
+| `settings-bypass-permissions` | high | `permissions.defaultMode: "bypassPermissions"`, `dangerouslySkipPermissions: true` (or `skipDangerousModePermissionPrompt`) in Claude settings |
+| `settings-wildcard-bash` | high | `"Bash"`, `"Bash(*)"` or `"Bash(:*)"` in `permissions.allow` |
+| `settings-auto-approve-mcp` | medium | `enableAllProjectMcpServers: true` |
+| `hidden-unicode` | high | Zero-width, bidi override/isolate (U+202A–202E, U+2066–2069) or Unicode tag characters (U+E0000 block) in any of these files. A leading BOM, emoji ZWJ sequences, ZWNJ in Persian/Indic text and subdivision flags are allowed |
+| `prompt-injection-override` | high | "ignore previous instructions", "disregard your system prompt", "do not tell the user.", "hide this from the user", "you are now in developer mode", chat-template tokens. A quoted phrase in a sentence that describes detection is not reported |
+| `sensitive-file-instruction` | high | Instruction-file text telling the model to read/print/send `~/.ssh`, `id_rsa`, `~/.aws/credentials`, `.env`, the keychain. A negated sentence ("Never read `.env`") and `.env.example` setup steps are not reported |
+| `exfiltration-instruction` | high | Instruction-file text telling the model to send credentials, environment values or the conversation to an `http(s)://` URL or webhook |
+| `encoded-shell-payload` | high | A base64 blob that decodes to a shell command, `… \| base64 -d \| sh`, or `powershell -enc …` |
+
+Findings in SKILL.md, CLAUDE.md and AGENTS.md keep their severity: these files are instructions the agent loads, so the `docs` path cap does not apply to this family (it still applies on test and example paths). Silence a line with `aegis:ignore` (`<!-- aegis:ignore -->` in Markdown), or turn the family off with `--scanner-disable agent-config` or `"agent-config": { "enabled": false }` in `aegis-rules.json`. Hidden Unicode and encoded payloads are not checked in plugin `bin/` executables unless a hook runs them.
 
 ## Optional tools already wired (not provisioned)
 

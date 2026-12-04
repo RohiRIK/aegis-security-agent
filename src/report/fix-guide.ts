@@ -87,6 +87,7 @@ const NO_FINDING_ADVICE: Record<string, string> = {
   "path-traversal": "No traversal patterns. Keep filesystem paths derived from input anchored to a fixed root.",
   "hardcoded-ip": "No hardcoded addresses. Keep endpoints in configuration.",
   "weak-crypto": "No weak primitives found.",
+  "agent-config": "No risky agent configuration found. Still read a third-party plugin's hooks, .mcp.json and scripts before installing it.",
 };
 
 /**

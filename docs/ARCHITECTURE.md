@@ -109,7 +109,7 @@ Aegis does not write into `.opencode/`, hook directories, or a Docker sandbox. T
 
 ## 5. Built-in scanners and rules
 
-`src/core/patterns.ts` defines 96 rules in five families (counts from this tree): `custom-patterns` 35, `gitleaks-replacement` 33, `path-traversal` 11, `hardcoded-ip` 2, `weak-crypto` 15. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
+`src/core/patterns.ts` defines 96 rules in five families (counts from this tree): `custom-patterns` 35, `gitleaks-replacement` 33, `path-traversal` 11, `hardcoded-ip` 2, `weak-crypto` 15. A sixth, structural family, `agent-config` (15 rules, `src/core/agent-config.ts`, catalog in `agent-config-rules.ts`), parses agent configuration files (Claude settings, hooks, MCP server lists, SKILL.md/CLAUDE.md/AGENTS.md) and the scripts hooks run; `builtin-scan.ts` calls it from the same walk. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
 
 Rules that match on shape rather than a vendor prefix carry noise filters, kept in `patterns.ts` next to the rule:
 

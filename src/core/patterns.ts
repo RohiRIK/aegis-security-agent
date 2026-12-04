@@ -1,4 +1,5 @@
 import type { Severity, InternalScannerName } from "./findings.ts";
+import { AGENT_CONFIG_RULES } from "./agent-config-rules.ts";
 import { DOC_PATH, EXAMPLE_PATH, TEST_PATH } from "./path-context.ts";
 
 /**
@@ -18,6 +19,7 @@ export const BUILTIN_SCANNERS: BuiltinScannerName[] = [
   "path-traversal",
   "hardcoded-ip",
   "weak-crypto",
+  "agent-config",
 ];
 
 /**
@@ -1560,6 +1562,8 @@ export function rulesForScanner(scanner: BuiltinScannerName): string[] {
   return [
     ...PATTERN_RULES.filter((r) => r.scanner === scanner).map((r) => r.id),
     ...PATH_RULES.filter((r) => r.scanner === scanner).map((r) => r.id),
+    // Structural (JSON-aware) family: its checks live in agent-config.ts.
+    ...AGENT_CONFIG_RULES.filter((r) => r.scanner === scanner).map((r) => r.id),
   ];
 }
 
@@ -1567,4 +1571,5 @@ export function rulesForScanner(scanner: BuiltinScannerName): string[] {
 export const RULE_FIX_INDEX: Record<string, string> = Object.fromEntries([
   ...PATTERN_RULES.map((r) => [`${r.scanner}/${r.id}`, r.fix] as const),
   ...PATH_RULES.map((r) => [`${r.scanner}/${r.id}`, r.fix] as const),
+  ...AGENT_CONFIG_RULES.map((r) => [`${r.scanner}/${r.id}`, r.fix] as const),
 ]);

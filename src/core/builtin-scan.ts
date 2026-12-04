@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 
 import { runGit } from "../lib/git.ts";
+import { agentConfigKind, scanAgentConfig, scanHookScript, type AgentConfigScanOptions } from "./agent-config.ts";
 import type { Severity, NormalizedFinding } from "./findings.ts";
 import {
   BUILTIN_SCANNERS,
@@ -361,6 +362,8 @@ export function scanContent(
   const scriptLines = /\.json$/i.test(path) ? scriptsObjectLines(lines) : undefined;
 
   for (const scanner of options?.scanners ?? BUILTIN_SCANNERS) {
+    // Structural families (agent-config) run in scanAgentConfigFile, not here.
+    if (RULES_BY_SCANNER[scanner].length === 0) continue;
     const startedAt = timings ? performance.now() : 0;
     const rules = RULES_BY_SCANNER[scanner].filter((rule) => ruleAppliesTo(rule, language));
     const entropyGate = options?.entropyOverrides?.[scanner];
@@ -429,6 +432,34 @@ export function scanContent(
     for (const [ruleId, omitted] of omittedByRule) capped.push({ ruleId, file: path, omitted });
   }
   return findings;
+}
+
+/**
+ * Runs the `agent-config` family on one file when it is an agent configuration
+ * file (or, with `asHookScript`, a script one of them runs). Pure, like
+ * {@link scanContent}: `path` locates findings and is not read.
+ */
+export function scanAgentConfigFile(
+  path: string,
+  content: string,
+  options?: BuiltinScanOptions,
+  timings?: ScannerTimings,
+  capped?: CappedMatches[],
+  asHookScript = false,
+): { findings: NormalizedFinding[]; scripts: string[] } {
+  if (options?.scanners && !options.scanners.includes("agent-config")) return { findings: [], scripts: [] };
+  if (!asHookScript && !agentConfigKind(path)) return { findings: [], scripts: [] };
+  const startedAt = timings ? performance.now() : 0;
+  const scanOptions: AgentConfigScanOptions = {
+    severityPin: options?.severityOverrides?.["agent-config"],
+    maxMatchesPerRulePerFile: options?.maxMatchesPerRulePerFile ?? DEFAULTS.maxMatchesPerRulePerFile,
+    onCapped: (ruleId, omitted) => capped?.push({ ruleId, file: path, omitted }),
+  };
+  const result = asHookScript
+    ? { findings: scanHookScript(path, content, scanOptions), scripts: [] }
+    : scanAgentConfig(path, content, scanOptions);
+  if (timings) timings.set("agent-config", (timings.get("agent-config") ?? 0) + (performance.now() - startedAt));
+  return result;
 }
 
 /** Applies path-shape rules (committed key files, env files, credential dumps). */
@@ -540,6 +571,7 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
   const capped: CappedMatches[] = [];
   let filesScanned = 0;
   let truncated = false;
+  const hookScripts = new Set<string>();
 
   for (const full of files) {
     if (findings.length >= maxFindings) {
@@ -561,6 +593,26 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
 
     filesScanned++;
     findings.push(...scanContent(rel, content, options, timings, capped));
+    const agent = scanAgentConfigFile(rel, content, options, timings, capped);
+    findings.push(...agent.findings);
+    for (const script of agent.scripts) hookScripts.add(script);
+  }
+
+  // Scripts that agent hooks run (`${CLAUDE_PLUGIN_ROOT}/scripts/x.sh`) get the
+  // agent-config command checks too — only ones the walk itself reached, so
+  // ignore rules and the skip lists still apply.
+  const walked = new Set(files.map((full) => relative(root, full).split(sep).join("/")));
+  for (const script of [...hookScripts].sort()) {
+    if (truncated || findings.length >= maxFindings) break;
+    if (!walked.has(script) || agentConfigKind(script)) continue;
+    let content: string;
+    try {
+      content = await readFile(join(root, script), "utf8");
+    } catch {
+      continue;
+    }
+    if (content.includes("\u0000")) continue;
+    findings.push(...scanAgentConfigFile(script, content, options, timings, capped, true).findings);
   }
 
   return {
