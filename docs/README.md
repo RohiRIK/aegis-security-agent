@@ -1,6 +1,6 @@
 # Documentation index
 
-Aegis is a scan-and-report orchestrator. It reports findings and never blocks. This index is for the current tree (unpublished 0.3.0). Features marked planned in the README are not documented as if they already work.
+Aegis is a scan-and-report orchestrator. It reports findings and never blocks. This index is for the current tree (1.0.0). Features marked planned in the README are not documented as if they already work.
 
 ## Current
 

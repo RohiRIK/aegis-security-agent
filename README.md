@@ -24,8 +24,8 @@
 - **Built for AI agents.** A Claude Code plugin, a `--summary` mode for agents and scripts, and rules that check agent configuration (Claude Code settings, hooks, MCP servers, `CLAUDE.md`, `AGENTS.md`, `SKILL.md`).
 - **Nothing to host.** No server, no daemon, no container runtime. Scanners are pinned and checksum-verified.
 
-> [!IMPORTANT]
-> **Install from source for now.** This repository is version **0.3.0**, which is not published yet. npm `latest` is **0.2.1**, which does **not** include `aegis scan`. Use `npm i -g aegis-security-agent` only once 1.0.0 is on npm.
+> [!NOTE]
+> **Upgrading from 0.x?** 1.0 is a different tool: it scans and reports, and no longer installs hooks or plugins into your projects. See [Upgrading from 0.x](#upgrading-from-0x).
 
 ---
 
@@ -34,14 +34,14 @@
 You need [Bun](https://bun.sh) 1.4.5 or newer, plus [`uv`](https://docs.astral.sh/uv/) or `pipx` (used to install Semgrep and zizmor).
 
 ```bash
-git clone https://github.com/RohiRIK/aegis-security-agent.git
-cd aegis-security-agent
-bun install
+npm i -g aegis-security-agent   # or: bun add -g aegis-security-agent
 
-bun src/cli/index.ts tools install   # Semgrep, Trivy, TruffleHog, zizmor at pinned versions
-bun src/cli/index.ts scan .          # scan the current directory
-bun src/cli/index.ts report latest   # read the result as Markdown
+aegis tools install   # Semgrep, Trivy, TruffleHog, zizmor at pinned versions
+aegis scan .          # scan the current directory
+aegis report latest   # read the result as Markdown
 ```
+
+To run from a checkout instead: `git clone https://github.com/RohiRIK/aegis-security-agent.git && cd aegis-security-agent && bun install`, then use `bun src/cli/index.ts` wherever this README writes `aegis`.
 
 <details>
 <summary>Installing Bun and uv</summary>
@@ -62,7 +62,6 @@ export PATH="$HOME/.bun/bin:$HOME/.local/bin:$PATH"
 
 </details>
 
-The examples below write `aegis` for short. From a checkout, that means `bun src/cli/index.ts` (or `bun bin/aegis.ts` after `bun run build`).
 
 ---
 
@@ -201,9 +200,28 @@ On the command line, `--scanner-disable` beats `--scanners`, which beats `--scan
 
 ---
 
+## Upgrading from 0.x
+
+1.0 replaces the 0.x security harness with a scanner that only reports. There is no data to migrate: reports from 0.x stay readable in `~/.aegis`, and the scan cache refreshes itself. What changes is what Aegis puts in your projects.
+
+**Removed in 1.0:** `aegis install`, `aegis verdict`, the SAFE / RISKY / BLOCKED verdicts and their exit codes, the Claude Code and OpenCode hooks, the sandbox, and `aegis-policy.json`. `aegis scan` now exits `0` whenever it ran. See [`CHANGELOG.md`](CHANGELOG.md) for the full list.
+
+**Files 0.x may have left in a project.** `aegis scan` names the first three when it finds them. It never edits or deletes them.
+
+| File | What to do |
+|---|---|
+| `opencode.json` | Remove the Aegis plugin entry (or the file, if Aegis wrote it). OpenCode cannot load the removed plugin |
+| `.claude/hooks.json` | Delete it if it only holds Aegis hooks (they run `dist/hooks/*.js`, which 1.0 no longer ships) |
+| `aegis-policy.json` | Delete it. 1.0 ignores it; use [`aegis-rules.json`](#configuration) instead |
+| `.claude/agents/aegis.md`, `.opencode/`, the `AgentTrustBoundaries`, `CommandPathSafety` and `SecretSafeHandling` skills under `.claude/skills/`, `.claudeignore` | Optional. Remove them, or keep `.claudeignore` if you still want it |
+
+**Replacements:** use the [Claude Code plugin](#use-it-from-claude-code) (`/aegis:scan`, `/aegis:report`) instead of the old hooks and agent, and gate CI yourself on `summary.json` or SARIF instead of the old exit codes.
+
+---
+
 ## Roadmap
 
-**Shipped in this repo (0.3.0, unreleased)**
+**Shipped in 1.0.0**
 
 - `aegis scan` orchestrating Semgrep, Trivy, TruffleHog and zizmor, plus the built-in rules
 - CWE and OWASP Top 10 labels on every built-in rule, and OWASP labels derived from the CWE for every external tool
@@ -212,11 +230,10 @@ On the command line, `--scanner-disable` beats `--scanners`, which beats `--scan
 - Claude Code plugin with `/aegis:scan`, `/aegis:report` and the `aegis:guide` skill
 - CLI polish: `--version`, `--summary`, `report --min-severity/--limit`, `aegis help <command>`
 
-**Planned for 1.0.0**
+**Planned**
 
 - `aegis explain <CWE|OWASP|rule>`, built on the CWE → OWASP 2021 table (`src/core/cwe-owasp.ts`) and the built-in rule taxonomy (`src/core/rule-taxonomy.ts`), which already label every finding.
 - `aegis rules update`
-- Publishing 1.0.0 to npm
 
 **Under consideration**
 
