@@ -242,6 +242,7 @@ export function looksLikeIdentifier(value: string): boolean {
   // A secret-like path segment (hex / UUID, a mixed-case+digit run, a run that
   // is not words) wins over every shape below, so `/tmp/<hex32>` or
   // `/nix/store/<hex32>-name` is not hidden by the lower-case path check.
+  // Assigned to a key-like name, that path therefore reports (a known FP tradeoff).
   if (value.includes("/") && value.split("/").some((seg) => isHighEntropyPathSegment(seg))) return false;
   if (isPublicValue(value)) return true;
   // Every segment must hold a non-hex letter: a UUID or hex key split by
@@ -258,14 +259,16 @@ export function looksLikeIdentifier(value: string): boolean {
  * hard-coded copy is not a leak: an Ethereum address (`0x` + 40 hex; a private
  * key is 64 hex), an IPFS CIDv0 (`Qm…`, a content hash), a Google OAuth client
  * id (`<digits>-<32>.apps.googleusercontent.com`; client ids ship in every web
- * page), and a command-line flag with a short value (`--max_old_space_size=4096`).
+ * page), and a command-line flag whose value is a number with an optional
+ * unit or a boolean (`--max_old_space_size=4096`, `--flag=true`). A flag
+ * whose value looks random (`--password=Zq8vT2mKwRnL`) is not public.
  */
-function isPublicValue(value: string): boolean {
+export function isPublicValue(value: string): boolean {
   return (
     /^0x[0-9a-fA-F]{40}$/.test(value) ||
     /^Qm[1-9A-HJ-NP-Za-km-z]{44}$/.test(value) ||
     /^\d+-[a-z0-9]{32}\.apps\.googleusercontent\.com$/.test(value) ||
-    /^--?[a-z][a-z0-9_-]{2,}=[\w.]{0,12}$/.test(value)
+    /^--?[a-z][a-z0-9_-]{2,}=(?:\d{1,10}[kKmMgG]?|true|false)$/i.test(value)
   );
 }
 
@@ -1078,9 +1081,9 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     severity: "medium",
     // `weak-hash-md5` only knows the JS/Python/Ruby/Go constructors. This covers
     // Java MessageDigest, PHP's md5 builtin, C# MD5.Create and Rust's Md5 type.
-    // `(?<![A-Za-z0-9])` (not `\b`) so `hash_md5(` and `_md5(` report; `filemd5(`
-    // still does not (`e` precedes `md5`). `getMd5(` is an explicit camelCase form.
-    regex: /(?:["'`]MD5["'`]|\.getInstance\s*\(\s*["'`]MD5["'`]|(?:(?<![A-Za-z0-9])md5|getMd5)\s*\(|MD5\.Create\s*\(|Md5::new\s*\()/gi,
+    // `(?<!file)md5(` (with the `i` flag) so `computeMd5(`, `myMD5(`, `hash_md5(`
+    // and `_md5(` report; Terraform `filemd5(` does not.
+    regex: /(?:["'`]MD5["'`]|\.getInstance\s*\(\s*["'`]MD5["'`]|(?<!file)md5\s*\(|MD5\.Create\s*\(|Md5::new\s*\()/gi,
     fix: "MD5 is collision-broken. Use SHA-256 for integrity, argon2id/bcrypt for passwords.",
     // One finding per line: leave lines the language-specific rule already reports.
     lineExcludes: new RegExp(MD5_CONSTRUCTOR_RE.source, "i"),
@@ -1096,7 +1099,7 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     // (HMAC-SHA1 is not a weak hash). The skip is a lookbehind on the match, so
     // a separate `sha1(pw)` on the same line still reports.
     regex:
-      /(?:(?<!createHmac\s*\(\s*)["'`]SHA-?1["'`]|\.getInstance\s*\(\s*["'`]SHA-?1["'`]|(?:(?<![A-Za-z0-9])sha-?1|getSha-?1)\s*\(|SHA1\.Create\s*\(|Sha1::new\s*\()/gi,
+      /(?:(?<!createHmac\s*\(\s*)["'`]SHA-?1["'`]|\.getInstance\s*\(\s*["'`]SHA-?1["'`]|(?<!file)sha-?1\s*\(|SHA1\.Create\s*\(|Sha1::new\s*\()/gi,
     fix: "SHA-1 is collision-broken. Move to SHA-256 or SHA-3.",
     lineExcludes: new RegExp(SHA1_CONSTRUCTOR_RE.source, "i"),
     // `.d.ts` only declares types (`createHash(a: "sha256" | "md5")`); it constructs nothing.
@@ -1410,7 +1413,7 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     // errors and removes nothing — so it is not flagged, and neither is
     // `"$var/sub"` (that reaches `/sub`, not the root).
     regex:
-      /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/(?!var\/lib\/apt\/lists\/(?:\*(?=[\s;&|)"']|$)|["']?(?=[\s;&|)|$]))|var\/cache\/(?:apt|apk|yum|dnf)\/(?:\*(?=[\s;&|)"']|$)|["']?(?=[\s;&|)|$])))|\$\{?\w+|"\$\{?\w+\}?(?:\/"?\*?|"\/\*?|\/\*"|\/\$\{?\w+\}?")(?=[\s;&|)]|$)|\/(?:var\/lib\/apt\/lists\/(?:\*(?=[\s;&|)"']|$)|["']?(?=[\s;&|)|$]))|var\/cache\/(?:apt|apk|yum|dnf)\/(?:\*(?=[\s;&|)"']|$)|["']?(?=[\s;&|)|$])))\s+(?:\/|\S*\.\.))/g,
+      /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/(?!var\/lib\/apt\/lists\/(?:\*(?=[\s;&|)"']|$)|["']?(?=[\s;&|)|$]))|var\/cache\/(?:apt|apk|yum|dnf)\/(?:\*(?=[\s;&|)"']|$)|["']?(?=[\s;&|)|$])))|\$\{?\w+|"\$\{?\w+\}?(?:\/"?\*?|"\/\*?|\/\*"|\/\$\{?\w+\}?")(?=[\s;&|)]|$)|\/(?:var\/lib\/apt\/lists\/(?:\*(?=[\s;&|)"']|$)|["']?(?=[\s;&|)|$]))|var\/cache\/(?:apt|apk|yum|dnf)\/(?:\*(?=[\s;&|)"']|$)|["']?(?=[\s;&|)|$])))\s+(?!\d*[<>])[^\s;&|)#])/g,
     classify: (flags) => (isRecursiveForce(flags) ? "high" : null),
     skipCommentLines: true,
     fix: "Quote the variable and guard it: `[ -n \"$dir\" ] && [ -d \"$dir\" ] || exit 1`. An empty variable in `$dir/` or `$dir/*` turns this into `rm -rf /`.",
