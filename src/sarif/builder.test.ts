@@ -106,6 +106,11 @@ describe("findingsToSarif", () => {
     expect(rule?.properties?.tags).toEqual(["CWE-89"]);
   });
 
+  test("a rule's tags carry its OWASP labels after its CWE ids", () => {
+    const rule = findingsToSarif([semgrep[0]!], "0.3.0").runs[0]?.tool.driver.rules[0];
+    expect(rule?.properties?.tags).toEqual(["CWE-798", "A07:2021 - Identification and Authentication Failures"]);
+  });
+
   test("Trivy results carry the lockfile location plus package, installed and fixed version", () => {
     const sarif = findingsToSarif(
       [{ ...trivy[0]!, packageName: "lodash", installedVersion: "4.17.20", fixedVersion: "4.17.21", package: "lodash@4.17.20" }],

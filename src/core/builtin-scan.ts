@@ -19,6 +19,7 @@ import {
   type BuiltinScannerName,
   type PatternRule,
 } from "./patterns.ts";
+import { taxonomyFor } from "./rule-taxonomy.ts";
 
 /**
  * Regex-based scanners that run in-process — no external binary, no network.
@@ -404,9 +405,10 @@ export function scanContent(
               // In-memory only (never serialized): lets the cross-tool dedupe tell two
               // different credentials on nearby lines apart. The private-key block rule
               // matches only the BEGIN header, not the secret itself, so it carries none.
-              // Every rule in this family is a hard-coded credential: the CWE lets
-              // path context and the cross-tool de-duplication treat it as a secret.
-              ...(rule.scanner === "gitleaks-replacement" ? { cwe: ["CWE-798"] } : {}),
+              // CWE / OWASP from the rule taxonomy. Every secret-family rule maps to
+              // CWE-798, which lets path context and the cross-tool de-duplication
+              // treat it as a secret; other CWEs let a hit merge with Semgrep's.
+              ...taxonomyFor(ruleId),
               ...(rule.scanner === "gitleaks-replacement" && rule.id !== "private-key-block" && value.length > 0
                 ? { secretHash: crypto.createHash("sha256").update(value).digest("hex") }
                 : {}),
@@ -446,6 +448,7 @@ export function scanPath(path: string): NormalizedFinding[] {
       severity: rule.severity,
       location: { file: path },
       fingerprint: fingerprint([rule.scanner, ruleId, path]),
+      ...taxonomyFor(ruleId),
       fix: rule.fix,
     });
   }

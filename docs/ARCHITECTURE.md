@@ -2,7 +2,7 @@
 
 Aegis is a scan-and-report orchestrator CLI (`aegis-security-agent`). It shells out to external scanners, runs built-in regex families in-process, de-duplicates their findings, and writes one canonical `aegis/v2` JSON report plus HTML / Markdown / SARIF renderings. It does not run a server, and it never blocks, gates or approves work.
 
-This document describes the tree as it is today (package version 0.3.0, unpublished). Remaining 1.0 work (OWASP / CWE mapping tables, zizmor in `aegis scan`, `explain` / `rules update`, plugin) is noted only as planned. The report schema is in [SCHEMA.md](SCHEMA.md). Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
+This document describes the tree as it is today (package version 0.3.0, unpublished). Remaining 1.0 work (a CWE → OWASP table for external tools, zizmor in `aegis scan`, `explain` / `rules update`, plugin) is noted only as planned. The report schema is in [SCHEMA.md](SCHEMA.md). Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
 
 ---
 
@@ -110,6 +110,8 @@ Aegis does not write into `.opencode/`, hook directories, or a Docker sandbox. T
 ## 5. Built-in scanners and rules
 
 `src/core/patterns.ts` defines 96 rules in five families (counts from this tree): `custom-patterns` 35, `gitleaks-replacement` 33, `path-traversal` 11, `hardcoded-ip` 2, `weak-crypto` 15. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
+
+Each rule's CWE ids and OWASP Top 10:2021 category live in `src/core/rule-taxonomy.ts`, keyed by ruleId; `scanContent` / `scanPath` copy them onto every finding. `rule-taxonomy.test.ts` fails when a rule has no entry or an entry names a removed rule, and keeps `CWE-798` limited to the secret family (path context reads it as "this is a secret").
 
 Rules that match on shape rather than a vendor prefix carry noise filters, kept in `patterns.ts` next to the rule:
 

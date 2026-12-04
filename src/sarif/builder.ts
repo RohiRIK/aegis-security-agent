@@ -125,7 +125,7 @@ function buildRules(findings: NormalizedFinding[]): SarifReportingDescriptor[] {
       if (SEVERITY_ORDER.indexOf(f.severity) < SEVERITY_ORDER.indexOf(existing.worst)) existing.worst = f.severity;
       continue;
     }
-    const tags = [...(f.cwe ?? [])];
+    const tags = [...(f.cwe ?? []), ...(f.owasp ?? [])];
     seen.set(f.ruleId, {
       worst: f.severity,
       rule: {
