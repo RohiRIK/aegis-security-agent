@@ -10,9 +10,14 @@ const HELP_TEXT = [
   `    ${c.cyan("scan")}     ${c.dim("Run the scanners on a directory or git URL and catalog the report (never blocks)")}`,
   `    ${c.cyan("report")}   ${c.dim("Render a catalogued scan as html, md, sarif or json")}`,
   `    ${c.cyan("tools")}    ${c.dim("Install (at pinned versions), check, or remove scanner tools")}`,
-  `    ${c.cyan("help")}     ${c.dim("Show this help")}`,
+  `    ${c.cyan("help")}     ${c.dim("Show this help, or aegis help <command> for one command")}`,
+  "",
+  `  ${c.bold("Flags")}`,
+  `    ${c.cyan("--version, -V")}  ${c.dim("Print the Aegis version")}`,
+  `    ${c.cyan("--help, -h")}     ${c.dim("Show this help")}`,
   "",
   `  ${c.dim("Run aegis <command> --help for that command's flags.")}`,
+  `  ${c.dim("Every --flag <value> also accepts --flag=<value>.")}`,
 ].join("\n");
 
 const SCAN_HELP_TEXT = [
@@ -39,41 +44,77 @@ const SCAN_HELP_TEXT = [
   `    ${c.cyan("--out, -o <file>")}             ${c.dim("Also write a report (mode 0600); format from extension: .html .md .sarif .json")}`,
   `    ${c.cyan("--no-catalog")}                 ${c.dim("Skip saving the run to the ~/.aegis catalog")}`,
   `    ${c.cyan("--json")}                       ${c.dim("Print the aegis/v2 report JSON to stdout")}`,
+  `    ${c.cyan("--summary")}                    ${c.dim("Print a short JSON summary (counts, tool status, catalog path) to stdout")}`,
   `    ${c.cyan("--help, -h")}                   ${c.dim("Show this help")}`,
   "",
   `  ${c.bold("Names")} ${c.dim("semgrep, trivy, trufflehog, zizmor, gitleaks, njsscan, custom-patterns, gitleaks-replacement, path-traversal, hardcoded-ip, weak-crypto")}`,
   `  ${c.bold("Exit")}  ${c.dim("0 scan ran (whatever it found) · 2 usage error · 3 could not run, or a tool failed with --strict-tools · 130/143 interrupted")}`,
 ].join("\n");
 
+/** Prints one command's help (with the banner) and returns its exit code. */
+async function printCommandHelp(command: string): Promise<number> {
+  switch (command) {
+    case "scan":
+      printHeader();
+      println(SCAN_HELP_TEXT);
+      println();
+      return 0;
+    case "report": {
+      const { REPORT_HELP_TEXT } = await import("./report.ts");
+      printHeader();
+      println(REPORT_HELP_TEXT);
+      println();
+      return 0;
+    }
+    case "tools": {
+      const { TOOLS_USAGE } = await import("./tools.ts");
+      printHeader();
+      println(TOOLS_USAGE);
+      println();
+      return 0;
+    }
+    default:
+      process.stderr.write(`  ${icon.fail} Unknown command: ${c.bold(command)}\n`);
+      process.stderr.write(`  Run ${c.cyan("aegis help")} for usage.\n`);
+      return 2;
+  }
+}
+
+const wantsHelp = (args: string[]) => args.includes("--help") || args.includes("-h");
+
 async function main(): Promise<number> {
   const [rawCommand, ...args] = Bun.argv.slice(2);
   const command = rawCommand ?? "help";
 
   switch (command) {
-    case "tools": {
-      const { runToolsCommand } = await import("./tools.ts");
-      const [subcommand, ...toolArgs] = args;
-      return await runToolsCommand(subcommand ?? "status", toolArgs);
+    case "--version":
+    case "-V":
+    case "version": {
+      const { getPackageVersion } = await import("./scan.ts");
+      println(await getPackageVersion());
+      return 0;
     }
     case "help":
     case "--help":
     case "-h":
+      if (args[0] !== undefined) return await printCommandHelp(args[0]);
       printHeader();
       println(HELP_TEXT);
       println();
       return 0;
+    case "tools": {
+      const [subcommand, ...toolArgs] = args;
+      if (subcommand === "help" || wantsHelp(args)) return await printCommandHelp("tools");
+      const { runToolsCommand } = await import("./tools.ts");
+      return await runToolsCommand(subcommand ?? "status", toolArgs);
+    }
     case "report": {
+      if (wantsHelp(args)) return await printCommandHelp("report");
       const { runReport, parseReportFlags } = await import("./report.ts");
-      if (args.includes("--help") || args.includes("-h")) printHeader();
       return await runReport(parseReportFlags(args));
     }
     case "scan": {
-      if (args.includes("--help") || args.includes("-h")) {
-        printHeader();
-        println(SCAN_HELP_TEXT);
-        println();
-        return 0;
-      }
+      if (wantsHelp(args)) return await printCommandHelp("scan");
       const { runScan, parseScanFlags } = await import("./scan.ts");
       return await runScan(parseScanFlags(args));
     }

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Runs the Aegis CLI for the Claude Code plugin. Aegis is report-only: this
+# wrapper only finds the CLI and passes the arguments through; it never turns a
+# finding into a failure.
+#
+# Lookup order:
+#   1. $AEGIS_BIN           a command line, e.g. "aegis" or "bun /path/to/aegis-security-agent/src/cli/index.ts"
+#   2. aegis on PATH        only if it answers --version (0.2.x on npm has no `scan`)
+#   3. $AEGIS_SOURCE        a checkout of aegis-security-agent, run with bun
+#   4. the marketplace clone Claude Code keeps under ~/.claude/plugins/marketplaces/, run with bun
+set -u
+
+if [ -n "${AEGIS_BIN:-}" ]; then
+  # Word-split on purpose, like deploy/cron/aegis-scan.sh: AEGIS_BIN may be "bun /path/cli.ts".
+  # shellcheck disable=SC2086
+  exec $AEGIS_BIN "$@"
+fi
+
+if command -v aegis >/dev/null 2>&1 && aegis --version >/dev/null 2>&1; then
+  exec aegis "$@"
+fi
+
+run_checkout() {
+  local dir="$1"; shift
+  [ -f "$dir/src/cli/index.ts" ] || return 1
+  grep -q '"name": "aegis-security-agent"' "$dir/package.json" 2>/dev/null || return 1
+  command -v bun >/dev/null 2>&1 || return 1
+  exec bun "$dir/src/cli/index.ts" "$@"
+}
+
+if [ -n "${AEGIS_SOURCE:-}" ]; then
+  run_checkout "$AEGIS_SOURCE" "$@"
+fi
+
+for dir in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/marketplaces/*/; do
+  [ -d "$dir" ] && run_checkout "${dir%/}" "$@"
+done
+
+cat >&2 <<'MSG'
+[AEGIS] The aegis CLI was not found.
+  The plugin runs the CLI from, in order: $AEGIS_BIN, `aegis` on PATH, $AEGIS_SOURCE
+  (a checkout of github.com/RohiRIK/aegis-security-agent), or the plugin's marketplace clone.
+  The checkout options need Bun 1.4.5+ (https://bun.sh). Then install the scanners once:
+    "<aegis>" tools install
+MSG
+exit 127

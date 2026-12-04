@@ -1,0 +1,17 @@
+{
+  "name": "aegis-security",
+  "description": "Aegis Security Agent: report-only security scanning for Claude Code.",
+  "owner": {
+    "name": "RohiRIK",
+    "url": "https://github.com/RohiRIK"
+  },
+  "plugins": [
+    {
+      "name": "aegis",
+      "source": "./plugin",
+      "description": "Run Aegis security scans (Semgrep, Trivy, TruffleHog and built-in rules) from Claude Code and read the reports. Report-only: never blocks a tool call, an edit or a commit.",
+      "category": "security",
+      "tags": ["security", "sast", "secrets", "sca", "report-only"]
+    }
+  ]
+}

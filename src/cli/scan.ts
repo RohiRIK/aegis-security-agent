@@ -12,6 +12,7 @@ import { findingsToSarif } from "../sarif/builder.ts";
 import { renderReportHtml } from "../report/html.ts";
 import { renderReportMarkdown } from "../report/markdown.ts";
 import { buildReportDocument, buildSummary } from "../report/document.ts";
+import { expandEqualsFlags } from "./args.ts";
 import { writeReportCatalog } from "../report/catalog.ts";
 import type { ScanReport } from "../report/types.ts";
 
@@ -35,6 +36,8 @@ export type ScanFlags = {
   verifySecrets?: boolean;
   /** Ignore the target's own `aegis-rules.json`, `.aegisignore` and `.gitignore` (`--ignore-target-config`). */
   ignoreTargetConfig?: boolean;
+  /** Print the summary (counts, tool status, catalog path) as JSON on stdout (`--summary`). */
+  summary?: boolean;
   /** Problems found while parsing; `runScan` exits 2 when any are present. */
   usageErrors?: string[];
 };
@@ -49,11 +52,13 @@ export const MAX_TIMEOUT_SEC = 86_400;
 /** Default cap on cloned repo size (MB) to bound disk/scan time. */
 export const DEFAULT_MAX_REPO_SIZE_MB = 2048;
 
-export function parseScanFlags(args: string[]): ScanFlags {
+export function parseScanFlags(rawArgs: string[]): ScanFlags {
+  const args = expandEqualsFlags(rawArgs);
   let target: string | undefined;
   let out: string | undefined;
   let noCatalog = false;
   let json = false;
+  let summary = false;
   let branch: string | undefined;
   let subpath: string | undefined;
   let allowUntrusted = false;
@@ -131,6 +136,8 @@ export function parseScanFlags(args: string[]): ScanFlags {
       noCatalog = true;
     } else if (arg === "--json") {
       json = true;
+    } else if (arg === "--summary") {
+      summary = true;
     } else if (arg.startsWith("-")) {
       usageErrors.push(`Unknown flag: ${arg}`);
     } else if (target === undefined) {
@@ -140,11 +147,14 @@ export function parseScanFlags(args: string[]): ScanFlags {
     }
   }
 
+  if (json && summary) usageErrors.push("--json and --summary both print to stdout; pick one");
+
   return {
     target: target ?? ".",
     out,
     noCatalog,
     json,
+    summary,
     branch,
     subpath,
     allowUntrusted,
@@ -158,7 +168,7 @@ export function parseScanFlags(args: string[]): ScanFlags {
   };
 }
 
-async function getPackageVersion(): Promise<string> {
+export async function getPackageVersion(): Promise<string> {
   try {
     const pkg = (await Bun.file(new URL("../../package.json", import.meta.url)).json()) as { version: string };
     return pkg.version;
@@ -470,6 +480,7 @@ export async function runScan(flags: ScanFlags): Promise<number> {
       );
     }
 
+    let outPath: string | null = null;
     if (flags.out) {
       const format = outFormat(flags.out);
       const body =
@@ -477,12 +488,17 @@ export async function runScan(flags: ScanFlags): Promise<number> {
         : format === "sarif" ? JSON.stringify(sarif, null, 2) + "\n"
         : format === "md" ? renderReportMarkdown(report)
         : html;
-      await writePrivateFile(resolve(flags.out), body);
+      outPath = resolve(flags.out);
+      await writePrivateFile(outPath, body);
     }
 
     const warning = noExternalScannerWarning(report);
     if (flags.json) {
       process.stdout.write(JSON.stringify(doc, null, 2) + "\n");
+      if (warning) process.stderr.write(`[AEGIS] ${warning}\n`);
+    } else if (flags.summary) {
+      const out = { ...summary, catalogPath, ...(outPath ? { outPath } : {}), ...(warning ? { notice: warning } : {}) };
+      process.stdout.write(JSON.stringify(out, null, 2) + "\n");
       if (warning) process.stderr.write(`[AEGIS] ${warning}\n`);
     } else {
       printSummary(report, catalogPath);
