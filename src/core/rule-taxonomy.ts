@@ -37,7 +37,7 @@ export const OWASP_2021 = {
   A10: "A10:2021 - Server-Side Request Forgery",
 } as const;
 
-const { A01, A02, A03, A04, A05, A07, A08 } = OWASP_2021;
+const { A01, A02, A03, A04, A05, A07, A08, A10 } = OWASP_2021;
 
 function t(cwe: string[], owasp: string[] = []): RuleTaxonomy {
   return { cwe, owasp };
@@ -173,6 +173,24 @@ export const RULE_TAXONOMY: Readonly<Record<string, RuleTaxonomy>> = {
   "weak-crypto/weak-rsa-key-size": t(["CWE-326"], [A02]),
   "weak-crypto/static-initialization-vector": t(["CWE-329", "CWE-1204"], [A02]),
   "weak-crypto/hardcoded-crypto-salt": t(["CWE-760"], [A02]),
+  "network-exposure/bind-all-interfaces": t(["CWE-1327"], [A05]),
+  "network-exposure/flask-debug-enabled": t(["CWE-489", "CWE-94"], [A05]),
+  "network-exposure/django-debug-true": t(["CWE-489", "CWE-215"], [A05]),
+  "network-exposure/express-errorhandler-middleware": t(["CWE-209"], [A05]),
+  "network-exposure/cors-any-origin-with-credentials": t(["CWE-942"], [A05]),
+  "network-exposure/cors-header-any-origin-with-credentials": t(["CWE-942"], [A05]),
+  "network-exposure/flask-cors-any-origin-with-credentials": t(["CWE-942"], [A05]),
+  "network-exposure/starlette-cors-any-origin-with-credentials": t(["CWE-942"], [A05]),
+  "network-exposure/django-cors-allow-all-with-credentials": t(["CWE-942"], [A05]),
+  "network-exposure/go-cors-any-origin-with-credentials": t(["CWE-942"], [A05]),
+  "network-exposure/cleartext-http-request": t(["CWE-319"], [A02]),
+  "network-exposure/cookie-flag-disabled": t(["CWE-614", "CWE-1004"], [A05]),
+  "network-exposure/python-cookie-flag-disabled": t(["CWE-614", "CWE-1004"], [A05]),
+  "network-exposure/go-cookie-flag-disabled": t(["CWE-614", "CWE-1004"], [A05]),
+  "network-exposure/ssrf-request-input-js": t(["CWE-918"], [A10]),
+  "network-exposure/ssrf-request-input-python": t(["CWE-918"], [A10]),
+  "network-exposure/ssrf-request-input-go": t(["CWE-918"], [A10]),
+  "network-exposure/ssrf-request-input-dotnet": t(["CWE-918"], [A10]),
 };
 
 /**

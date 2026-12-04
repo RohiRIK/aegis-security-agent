@@ -50,3 +50,107 @@ export async function runGit(
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   return runTrackedCommandCapture(gitArgv(...args), { cwd: options?.cwd, env: safeGitEnv() });
 }
+
+// ---------------------------------------------------------------------------
+// Revision and diff selection (`aegis scan --diff`)
+// ---------------------------------------------------------------------------
+
+/** The checked-out revision of a work tree. */
+export type GitRevision = { sha: string; dirty: boolean };
+
+/**
+ * Full `HEAD` sha and whether `git status` shows any change (untracked files
+ * included), or null outside git and before the first commit.
+ */
+export async function gitRevision(dir: string): Promise<GitRevision | null> {
+  try {
+    const sha = await resolveCommit(dir, "HEAD");
+    if (!sha) return null;
+    const status = await runGit(["-C", dir, "status", "--porcelain", "-z", "--untracked-files=normal"]);
+    return { sha, dirty: status.exitCode !== 0 || status.stdout.length > 0 };
+  } catch {
+    return null;
+  }
+}
+
+/** A user-supplied ref is passed to git as an argument: refuse anything git could read as an option. */
+export function isSafeRef(ref: string): boolean {
+  return ref.length > 0 && !ref.startsWith("-") && !/[\0\r\n]/.test(ref);
+}
+
+async function resolveCommit(dir: string, ref: string): Promise<string | null> {
+  const res = await runGit(["-C", dir, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  const sha = res.stdout.trim();
+  return res.exitCode === 0 && /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
+}
+
+/**
+ * The default branch to diff against: the branch `origin/HEAD` points at, else
+ * the first of `origin/main`, `origin/master`, `main`, `master` that exists.
+ */
+export async function detectDefaultBranch(dir: string): Promise<string | null> {
+  const head = await runGit(["-C", dir, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
+  const fromOrigin = head.stdout.trim();
+  if (head.exitCode === 0 && fromOrigin && (await resolveCommit(dir, fromOrigin))) return fromOrigin;
+  for (const candidate of ["origin/main", "origin/master", "main", "master"]) {
+    if (await resolveCommit(dir, candidate)) return candidate;
+  }
+  return null;
+}
+
+export type DiffSelection =
+  | {
+      ok: true;
+      /** The ref the diff is against, as given or detected (`origin/main`). */
+      baseRef: string;
+      /** The commit compared with: `merge-base HEAD <baseRef>`, or the ref's own commit when there is none. */
+      mergeBase: string;
+      /** Changed, added and untracked paths relative to `dir`, sorted. Deleted files are left out. */
+      files: string[];
+    }
+  | { ok: false; reason: string };
+
+function splitZ(stdout: string): string[] {
+  return stdout.split("\0").filter((p) => p.length > 0);
+}
+
+/**
+ * Files that differ from `base` (default: the detected default branch) under
+ * `dir`: everything committed since the merge-base, staged and unstaged edits,
+ * and untracked files that `.gitignore` does not hide. Paths are relative to
+ * `dir` and limited to it (`--relative`), so `--subpath` scopes the diff too.
+ * Never throws; `ok: false` carries the reason a diff is impossible.
+ */
+export async function changedFilesSince(dir: string, base?: string): Promise<DiffSelection> {
+  try {
+    if (base !== undefined && !isSafeRef(base)) return { ok: false, reason: `invalid base ref "${base}"` };
+    const inside = await runGit(["-C", dir, "rev-parse", "--is-inside-work-tree"]);
+    if (inside.exitCode !== 0 || inside.stdout.trim() !== "true") {
+      return { ok: false, reason: "the target is not inside a git work tree" };
+    }
+    if (!(await resolveCommit(dir, "HEAD"))) return { ok: false, reason: "the repository has no commits yet" };
+
+    const baseRef = base ?? (await detectDefaultBranch(dir));
+    if (!baseRef) return { ok: false, reason: "no default branch found (origin/HEAD, main or master); pass --diff=<ref>" };
+    const baseSha = await resolveCommit(dir, baseRef);
+    if (!baseSha) return { ok: false, reason: `base ref "${baseRef}" does not resolve to a commit` };
+
+    const mb = await runGit(["-C", dir, "merge-base", "HEAD", baseSha]);
+    const mergeBase = mb.exitCode === 0 && /^[0-9a-f]{40,64}$/.test(mb.stdout.trim()) ? mb.stdout.trim() : baseSha;
+
+    const diff = await runGit([
+      "-C", dir, "diff", "--name-only", "-z", "--relative", "--no-renames", "--no-ext-diff", "--no-textconv",
+      "--diff-filter=d", mergeBase, "--",
+    ]);
+    if (diff.exitCode !== 0) return { ok: false, reason: `git diff failed: ${diff.stderr.trim() || `exit ${diff.exitCode}`}` };
+    const untracked = await runGit(["-C", dir, "ls-files", "-z", "--others", "--exclude-standard"]);
+    if (untracked.exitCode !== 0) {
+      return { ok: false, reason: `git ls-files failed: ${untracked.stderr.trim() || `exit ${untracked.exitCode}`}` };
+    }
+
+    const files = [...new Set([...splitZ(diff.stdout), ...splitZ(untracked.stdout)])].sort();
+    return { ok: true, baseRef, mergeBase, files };
+  } catch (error) {
+    return { ok: false, reason: `git failed: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}

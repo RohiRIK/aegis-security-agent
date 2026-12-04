@@ -30,6 +30,7 @@ const SCAN_HELP_TEXT = [
   `    ${c.cyan("--subpath <dir>")}              ${c.dim("Limit scan to a subdirectory within the target")}`,
   `    ${c.cyan("--allow-untrusted")}            ${c.dim("Allow scanning untrusted git URLs (shallow clone to tmp)")}`,
   `    ${c.cyan("--max-repo-size-mb <N>")}       ${c.dim("Max size for cloned repos in MB (default: 2048)")}`,
+  `    ${c.cyan("--diff[=<ref>]")}               ${c.dim("Scan only files changed vs <ref> (default: merge-base with the default branch), plus uncommitted and untracked files")}`,
   "",
   `  ${c.bold("Scanners")}`,
   `    ${c.cyan("--scanners <a,b>")}             ${c.dim("Run only these tools/built-in families")}`,
@@ -47,7 +48,7 @@ const SCAN_HELP_TEXT = [
   `    ${c.cyan("--summary")}                    ${c.dim("Print a short JSON summary (counts, tool status, catalog path) to stdout")}`,
   `    ${c.cyan("--help, -h")}                   ${c.dim("Show this help")}`,
   "",
-  `  ${c.bold("Names")} ${c.dim("semgrep, trivy, trufflehog, zizmor, gitleaks, njsscan, custom-patterns, gitleaks-replacement, path-traversal, hardcoded-ip, weak-crypto")}`,
+  `  ${c.bold("Names")} ${c.dim("semgrep, trivy, trufflehog, zizmor, gitleaks, njsscan, custom-patterns, gitleaks-replacement, path-traversal, hardcoded-ip, weak-crypto, network-exposure, agent-config")}`,
   `  ${c.bold("Exit")}  ${c.dim("0 scan ran (whatever it found) · 2 usage error · 3 could not run, or a tool failed with --strict-tools · 130/143 interrupted")}`,
 ].join("\n");
 

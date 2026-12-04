@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { basename } from "node:path";
 
-import { runGit } from "../lib/git.ts";
+import { changedFilesSince, gitRevision, runGit } from "../lib/git.ts";
 import {
   SCANNER_BUDGETS,
   SEMGREP_CONFIGS,
@@ -22,6 +22,7 @@ import {
   type CappedMatches,
 } from "./builtin-scan.ts";
 import { dedupeFindings, relativizeFinding } from "./dedupe.ts";
+import { buildCoverage, planDiffRun, runOnFiles, scannableFiles } from "./diff-scan.ts";
 import {
   gitleaksArgv,
   gitleaksToNormalized,
@@ -46,8 +47,9 @@ import {
   type ScannerSelection,
 } from "./rules-config.ts";
 import { parseSemgrepFindings, semgrepToNormalized, semgrepWarnings, trivyToNormalized, trufflehogToNormalized } from "./security.ts";
+import { semgrepPacksFor } from "./semgrep-packs.ts";
 import { tallySeverities } from "./severity.ts";
-import type { ScanReport, ScannerRun } from "../report/types.ts";
+import type { CoverageExclusions, ScanReport, ScannerRun } from "../report/types.ts";
 
 /** External tools `aegis scan` drives, in report order. */
 export const EXTERNAL_TOOLS = ["semgrep", "trivy", "trufflehog", "zizmor", "gitleaks", "njsscan"] as const;
@@ -107,7 +109,17 @@ export type ScanDirectoryOptions = {
   verifySecrets?: boolean;
   /** Test seam: how external tools are located. */
   locate?: ToolLocator;
+  /**
+   * Diff mode (`--diff[=<ref>]`): scan only files changed versus `base`
+   * (default: merge-base with the default branch), plus uncommitted and
+   * untracked files. Outside git it falls back to a full scan, and the
+   * report's coverage says why.
+   */
+  diff?: { base?: string };
 };
+
+/** The changed files of a diff-mode scan, as external tools see them. */
+type DiffTargets = { changed: string[]; scannable: string[]; verifySecrets: boolean; semgrepPacks?: readonly string[] };
 
 type ScannerOutcome = {
   run: ScannerRun;
@@ -167,21 +179,39 @@ type ExternalSpec = {
   nothingToScan?: (result: ScannerResult) => string | undefined;
 };
 
-function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolean }): ExternalSpec[] {
+/**
+ * Trivy filesystem scan: dependency CVEs and IaC misconfigurations in one run,
+ * so the target is walked and Trivy's databases are loaded once.
+ *
+ * `--severity` is the floor for *both* scanners, so it is set to MEDIUM for the
+ * misconfiguration checks: many network-exposure checks Aegis exists to
+ * surface are MEDIUM in Trivy (a Dockerfile exposing port 22, a container that
+ * may run as root or escalate privileges), and IaC checks are specific enough
+ * per file that MEDIUM is signal rather than noise. LOW checks (mostly
+ * hygiene: missing descriptions, resource limits) stay out. Dependency CVEs
+ * stay at HIGH,CRITICAL as before: the MEDIUM CVEs this run also returns are
+ * dropped by the parser (`minVulnSeverity`), since a lockfile easily carries
+ * dozens of them.
+ */
+export function trivyFsArgs(dir: string): string[] {
+  return ["fs", "--scanners", "vuln,misconfig", "--severity", "MEDIUM,HIGH,CRITICAL", "--format", "json", dir];
+}
+
+function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolean; semgrepPacks: readonly string[] }): ExternalSpec[] {
   return [
     {
       tool: "semgrep",
-      detail: `rule packs: ${SEMGREP_CONFIGS.join(", ")} (fetched from the registry at run time) — ERROR-severity results only`,
-      run: (dir, timeoutMs) => wrapSemgrep(dir, { timeoutMs }),
+      detail: `rule packs: ${opts.semgrepPacks.join(", ")} (fetched from the registry at run time; language / IaC packs added for files found in the target) — ERROR-severity results only`,
+      run: (dir, timeoutMs) => wrapSemgrep(dir, { timeoutMs, configs: opts.semgrepPacks }),
       parse: (stdout, dir) => semgrepToNormalized(parseSemgrepFindings(stdout), dir, dir),
       warnings: (stdout, dir) => semgrepWarnings(stdout, dir),
     },
     {
       tool: "trivy",
-      detail: "dependency CVEs from lockfiles — severity HIGH,CRITICAL",
-      run: (dir, timeoutMs) =>
-        wrapTrivy(["fs", "--scanners", "vuln", "--severity", "HIGH,CRITICAL", "--format", "json", dir], { timeoutMs }),
-      parse: (stdout) => trivyToNormalized(stdout, ""),
+      detail:
+        "dependency CVEs from lockfiles (HIGH,CRITICAL) and IaC misconfigurations in Terraform, CloudFormation, Kubernetes, Helm and Dockerfiles (MEDIUM,HIGH,CRITICAL)",
+      run: (dir, timeoutMs) => wrapTrivy(trivyFsArgs(dir), { timeoutMs }),
+      parse: (stdout) => trivyToNormalized(stdout, "", { minVulnSeverity: "high" }),
     },
     {
       tool: "trufflehog",
@@ -224,7 +254,7 @@ function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolea
 async function runExternal(
   spec: ExternalSpec,
   dir: string,
-  options: { selection: ScannerSelection; config: RulesConfig; timeoutMs?: number; locate: ToolLocator },
+  options: { selection: ScannerSelection; config: RulesConfig; timeoutMs?: number; locate: ToolLocator; diff?: DiffTargets },
 ): Promise<ScannerOutcome> {
   const { tool } = spec;
   if (!isScannerEnabled(tool, options.selection, options.config)) {
@@ -237,7 +267,21 @@ async function runExternal(
     });
   }
 
-  const result = await spec.run(dir, options.timeoutMs);
+  let detail = spec.detail;
+  let run = () => spec.run(dir, options.timeoutMs);
+  if (options.diff) {
+    const plan = planDiffRun(tool, options.diff.changed, options.diff.scannable);
+    if (plan.kind === "skip") return skippedRun(tool, plan.reason);
+    if (plan.kind === "whole") detail = `${spec.detail}; ${plan.note}`;
+    else {
+      const { files } = plan;
+      const verify = options.diff.verifySecrets;
+      detail = `${spec.detail}; diff mode: ${files.length} changed file(s)`;
+      run = () => runOnFiles(tool as "semgrep" | "trufflehog", files, options.timeoutMs, verify, options.diff?.semgrepPacks);
+    }
+  }
+
+  const result = await run();
   const emptyNote = spec.nothingToScan?.(result);
   const { status, error } = emptyNote ? { status: "ok", error: undefined } : classifyResult(tool, result);
   const failed = status === "error" || status === "timeout";
@@ -249,7 +293,7 @@ async function runExternal(
       version: await getScannerVersionSafe(tool),
       status,
       durationMs: result.durationMs,
-      detail: emptyNote ?? spec.detail,
+      detail: emptyNote ?? detail,
       ...(error ? { error } : {}),
       ...(warning ? { warning } : {}),
     },
@@ -306,7 +350,8 @@ async function runBuiltins(
   selection: ScannerSelection,
   config: RulesConfig,
   trustTargetConfig: boolean,
-): Promise<{ outcomes: ScannerOutcome[]; filesScanned: number }> {
+  onlyFiles?: string[],
+): Promise<{ outcomes: ScannerOutcome[]; filesScanned: number; excluded: CoverageExclusions }> {
   const active = enabledBuiltins(selection, config);
   const severityOverrides: Partial<Record<BuiltinScannerName, ReturnType<typeof severityOverride>>> = {};
   const entropyOverrides: Partial<Record<BuiltinScannerName, number>> = {};
@@ -324,8 +369,12 @@ async function runBuiltins(
         severityOverrides,
         entropyOverrides,
         useTargetIgnoreFile: trustTargetConfig,
+        ...(onlyFiles ? { onlyFiles } : {}),
       })
-    : { findings: [], filesScanned: 0, ignoredByRules: 0, durationByScanner: {} as Record<string, number>, truncated: false, capped: [] };
+    : {
+        findings: [], filesScanned: 0, ignoredByRules: 0, skippedOversized: 0, skippedBinary: 0, skippedOther: 0,
+        durationByScanner: {} as Record<string, number>, truncated: false, capped: [],
+      };
 
   const byScanner = new Map<BuiltinScannerName, NormalizedFinding[]>(active.map((s) => [s, []]));
   for (const finding of outcome.findings) {
@@ -337,7 +386,8 @@ async function runBuiltins(
 
   const overflowed = overflowedFamilies(outcome.truncated, outcome.findings);
   const truncationWarning = `finding cap reached (${MAX_BUILTIN_FINDINGS}): files after the cap were not scanned and results are truncated`;
-  const emptyWalkWarning = noFilesWarning(outcome.filesScanned, outcome.ignoredByRules);
+  // An empty diff is not a blind spot: there was nothing to read.
+  const emptyWalkWarning = onlyFiles?.length === 0 ? undefined : noFilesWarning(outcome.filesScanned, outcome.ignoredByRules);
   const outcomes = BUILTIN_SCANNERS.map((name): ScannerOutcome => {
     const rules = rulesForScanner(name);
     if (!active.includes(name)) {
@@ -366,7 +416,16 @@ async function runBuiltins(
     };
   });
 
-  return { outcomes, filesScanned: outcome.filesScanned };
+  return {
+    outcomes,
+    filesScanned: outcome.filesScanned,
+    excluded: {
+      ignoreRules: outcome.ignoredByRules,
+      oversized: outcome.skippedOversized,
+      binary: outcome.skippedBinary,
+      other: outcome.skippedOther,
+    },
+  };
 }
 
 async function getCommit(dir: string): Promise<string> {
@@ -391,20 +450,33 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
   const selection = options?.selection ?? emptySelection();
   const config = options?.trustTargetConfig ? await loadRulesConfig(dir) : defaultRulesConfig();
   const locate = options?.locate ?? defaultLocator;
+  // The pack walk only runs when Semgrep will; a skipped row lists the base packs.
+  const semgrepPacks =
+    isScannerEnabled("semgrep", selection, config) && locate("semgrep")
+      ? await semgrepPacksFor(dir, { excludePaths: config.exclude_paths })
+      : [...SEMGREP_CONFIGS];
   const specs = externalSpecs({
     verifySecrets: options?.verifySecrets ?? false,
     trustTargetConfig: options?.trustTargetConfig ?? false,
+    semgrepPacks,
   });
-
-  const [builtinResult, ...externals] = await Promise.all([
-    runBuiltins(dir, selection, config, options?.trustTargetConfig ?? false),
-    ...specs.map((spec) => runExternal(spec, dir, { selection, config, timeoutMs: options?.timeoutMs, locate })),
-  ]);
 
   // `exclude_paths` is applied once, to every scanner. The built-in walker
   // already skipped these files; the external scanners did not, and dropping
   // their findings here is what makes the setting mean the same thing for all.
   const isExcluded = createPathExcluder(dir, config.exclude_paths);
+
+  const selected = options?.diff ? await changedFilesSince(dir, options.diff.base) : undefined;
+  const changed = selected?.ok ? selected.files : undefined;
+  const diffTargets: DiffTargets | undefined = changed
+    ? { changed, scannable: await scannableFiles(dir, changed, isExcluded), verifySecrets: options?.verifySecrets ?? false, semgrepPacks }
+    : undefined;
+
+  const [builtinResult, ...externals] = await Promise.all([
+    runBuiltins(dir, selection, config, options?.trustTargetConfig ?? false, changed),
+    ...specs.map((spec) => runExternal(spec, dir, { selection, config, timeoutMs: options?.timeoutMs, locate, diff: diffTargets })),
+  ]);
+
   // Tools may echo either the path they were given or its realpath (macOS
   // /tmp → /private/tmp); both must come out repo-relative.
   const realDir = await realpath(dir).catch(() => dir);
@@ -417,6 +489,7 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
 
   const raw = outcomes.flatMap((o) => o.findings);
   const findings = dedupeFindings(raw);
+  const scanners = outcomes.map((o) => o.run);
 
   return {
     repo: basename(dir),
@@ -429,8 +502,16 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
     rawFindingCount: raw.length,
     degraded: outcomes.filter((o) => o.degraded).map((o) => o.run.name),
     skipped: outcomes.filter((o) => o.run.status === "skipped" && o.run.installHint).map((o) => o.run.name),
-    scanners: outcomes.map((o) => o.run),
+    scanners,
     durationMs: performance.now() - t0,
     filesScanned: builtinResult.filesScanned,
+    coverage: buildCoverage({
+      ...(selected?.ok ? { diff: { baseRef: selected.baseRef, mergeBase: selected.mergeBase, changedFiles: selected.files.length } } : {}),
+      ...(selected && !selected.ok ? { fallbackReason: selected.reason } : {}),
+      revision: await gitRevision(dir),
+      filesScanned: builtinResult.filesScanned,
+      excluded: builtinResult.excluded,
+      scanners,
+    }),
   };
 }

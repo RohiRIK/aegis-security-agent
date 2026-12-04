@@ -1388,6 +1388,9 @@ describe("built-in regexes stay linear on pathological input", () => {
       "new Function(" + "'a'  ".repeat(80) + "x)",
       "--password=" + "a".repeat(2000),
       "/tmp/" + "a".repeat(32) + "/".repeat(1960),
+      'fetch("http://' + "a.".repeat(990),
+      "CORS(supports_credentials=True, ".repeat(60),
+      "app.listen(" + " ".repeat(1990),
     ];
     for (const rule of PATTERN_RULES) {
       for (const line of lines) {
@@ -1397,6 +1400,12 @@ describe("built-in regexes stay linear on pathological input", () => {
         }
         if (rule.pathExcludes) {
           expect(execBudget(rule.pathExcludes, line), `${rule.scanner}/${rule.id} pathExcludes`).toBeLessThan(200);
+        }
+        if (rule.requiresInFile) {
+          expect(execBudget(rule.requiresInFile, line), `${rule.scanner}/${rule.id} requiresInFile`).toBeLessThan(200);
+        }
+        if (rule.unlessInFile) {
+          expect(execBudget(rule.unlessInFile, line), `${rule.scanner}/${rule.id} unlessInFile`).toBeLessThan(200);
         }
       }
     }

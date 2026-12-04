@@ -1,7 +1,7 @@
 import { fromAegisFinding, toAegisFinding } from "../core/dedupe.ts";
 import type { AegisFinding, PathContext, Severity } from "../core/findings.ts";
 import { countsByTool, emptyCounts, type SeverityCounts, type ToolCounts } from "../core/severity.ts";
-import type { ScanReport, ScannerRun } from "./types.ts";
+import type { ScanCoverage, ScanReport, ScannerRun } from "./types.ts";
 
 export const REPORT_SCHEMA = "aegis/v2";
 
@@ -34,6 +34,8 @@ export type AegisReportDocument = {
   /** Every tool: version, status, duration, configuration, error or install hint. */
   tools: ScannerRun[];
   findings: AegisFinding[];
+  /** What was and was not examined (added in 0.3; absent in older reports). */
+  coverage?: ScanCoverage;
 };
 
 export function buildReportDocument(report: ScanReport, aegisVersion: string): AegisReportDocument {
@@ -54,6 +56,7 @@ export function buildReportDocument(report: ScanReport, aegisVersion: string): A
     skipped: report.skipped ?? [],
     tools: report.scanners.map((s) => ({ ...s, durationMs: Math.round(s.durationMs) })),
     findings: report.findings.map(toAegisFinding),
+    ...(report.coverage ? { coverage: { ...report.coverage, aegisVersion } } : {}),
   };
 }
 
@@ -95,6 +98,7 @@ export function buildSummary(doc: AegisReportDocument) {
     disabled: doc.tools.filter((t) => t.status === "skipped" && !t.installHint).map((t) => t.name),
     // Ran, but reported problems of their own (partial coverage).
     warnings: doc.tools.filter((t) => t.warning).map((t) => t.name),
+    ...(doc.coverage ? { coverage: doc.coverage } : {}),
   };
 }
 
@@ -139,6 +143,34 @@ function parseTool(raw: unknown): ScannerRun {
     ...(optStr(t.installHint) ? { installHint: optStr(t.installHint)! } : {}),
     ...(optStr(t.error) ? { error: optStr(t.error)! } : {}),
     ...(optStr(t.warning) ? { warning: optStr(t.warning)! } : {}),
+  };
+}
+
+/** Rebuilds a coverage block from untrusted JSON, or undefined when there is none. */
+function parseCoverage(raw: unknown): ScanCoverage | undefined {
+  if (!isRecord(raw)) return undefined;
+  const mode = raw.mode === "diff" ? "diff" : "full";
+  const excluded = isRecord(raw.excluded) ? raw.excluded : {};
+  const changedFiles = optCount(raw.changedFiles);
+  const skipped = Array.isArray(raw.toolsSkipped) ? raw.toolsSkipped.filter(isRecord) : [];
+  return {
+    mode,
+    ...(optStr(raw.baseRef) ? { baseRef: optStr(raw.baseRef)! } : {}),
+    ...(optStr(raw.mergeBase) ? { mergeBase: optStr(raw.mergeBase)! } : {}),
+    ...(changedFiles != null ? { changedFiles } : {}),
+    ...(optStr(raw.fallbackReason) ? { fallbackReason: optStr(raw.fallbackReason)! } : {}),
+    ...(optStr(raw.commitSha) ? { commitSha: optStr(raw.commitSha)! } : {}),
+    ...(typeof raw.dirty === "boolean" ? { dirty: raw.dirty } : {}),
+    filesScanned: count(raw.filesScanned),
+    excluded: {
+      ignoreRules: count(excluded.ignoreRules),
+      oversized: count(excluded.oversized),
+      binary: count(excluded.binary),
+      other: count(excluded.other),
+    },
+    toolsRun: strList(raw.toolsRun),
+    toolsSkipped: skipped.map((t) => ({ name: str(t.name, "unknown"), reason: str(t.reason) })),
+    ...(optStr(raw.aegisVersion) ? { aegisVersion: optStr(raw.aegisVersion)! } : {}),
   };
 }
 
@@ -198,6 +230,7 @@ export function parseReportDocument(text: string): AegisReportDocument {
   const durationMs = optCount(raw.durationMs);
   const filesScanned = optCount(raw.filesScanned);
   const findings = raw.findings.map(parseFinding);
+  const coverage = parseCoverage(raw.coverage);
   const doc: AegisReportDocument = {
     schema: REPORT_SCHEMA,
     aegisVersion: str(raw.aegisVersion, "unknown"),
@@ -214,6 +247,7 @@ export function parseReportDocument(text: string): AegisReportDocument {
     skipped: strList(raw.skipped),
     tools: raw.tools.map(parseTool),
     findings,
+    ...(coverage ? { coverage } : {}),
   };
   // Per-tool counts are derived data: recompute them from the validated
   // findings instead of trusting the file's copy.
@@ -238,5 +272,6 @@ export function reportFromDocument(doc: AegisReportDocument): ScanReport {
     toolVersion: doc.aegisVersion,
     ...(doc.durationMs != null ? { durationMs: doc.durationMs } : {}),
     ...(doc.filesScanned != null ? { filesScanned: doc.filesScanned } : {}),
+    ...(doc.coverage ? { coverage: doc.coverage } : {}),
   };
 }

@@ -80,7 +80,7 @@ export type Recommendation = {
 
 const NO_FINDING_ADVICE: Record<string, string> = {
   semgrep: "No SAST findings. Add project-specific rules (`--config .semgrep/`) to cover your own invariants.",
-  trivy: "No HIGH/CRITICAL dependency CVEs. Keep the vulnerability DB fresh — results are only as current as the last DB pull.",
+  trivy: "No HIGH/CRITICAL dependency CVEs and no MEDIUM+ IaC misconfigurations. Keep the vulnerability DB fresh — results are only as current as the last DB pull.",
   trufflehog: "No verified secrets. Verification needs network access; a fully offline run can only report unverified pattern hits.",
   gitleaks: "No gitleaks hits.",
   njsscan: "No njsscan findings.",
@@ -90,6 +90,8 @@ const NO_FINDING_ADVICE: Record<string, string> = {
   "path-traversal": "No traversal patterns. Keep filesystem paths derived from input anchored to a fixed root.",
   "hardcoded-ip": "No hardcoded addresses. Keep endpoints in configuration.",
   "weak-crypto": "No weak primitives found.",
+  "network-exposure": "No exposed listeners, debug modes, credentialed wildcard CORS, cleartext calls or request-built outbound URLs matched.",
+  "agent-config": "No risky agent configuration found. Still read a third-party plugin's hooks, .mcp.json and scripts before installing it.",
 };
 
 /**

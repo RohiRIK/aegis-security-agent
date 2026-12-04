@@ -35,7 +35,9 @@ export type InternalScannerName =
   | "gitleaks-replacement"
   | "path-traversal"
   | "hardcoded-ip"
-  | "weak-crypto";
+  | "weak-crypto"
+  | "network-exposure"
+  | "agent-config";
 
 export type ScannerName = ExternalScannerName | InternalScannerName;
 

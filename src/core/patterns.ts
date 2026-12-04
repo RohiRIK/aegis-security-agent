@@ -1,4 +1,5 @@
 import type { Severity, InternalScannerName } from "./findings.ts";
+import { AGENT_CONFIG_RULES } from "./agent-config-rules.ts";
 import { DOC_PATH, EXAMPLE_PATH, TEST_PATH } from "./path-context.ts";
 
 /**
@@ -18,6 +19,8 @@ export const BUILTIN_SCANNERS: BuiltinScannerName[] = [
   "path-traversal",
   "hardcoded-ip",
   "weak-crypto",
+  "network-exposure",
+  "agent-config",
 ];
 
 /**
@@ -25,7 +28,7 @@ export const BUILTIN_SCANNERS: BuiltinScannerName[] = [
  * run against every file; tagged rules only run when the file's language
  * matches, which keeps Python sinks from firing on TypeScript and vice versa.
  */
-export type Language = "javascript" | "python" | "powershell" | "shell" | "any";
+export type Language = "javascript" | "python" | "powershell" | "shell" | "go" | "any";
 
 const EXTENSION_LANGUAGE: Record<string, Language> = {
   js: "javascript", jsx: "javascript", mjs: "javascript", cjs: "javascript",
@@ -34,6 +37,7 @@ const EXTENSION_LANGUAGE: Record<string, Language> = {
   py: "python", pyw: "python", pyi: "python",
   ps1: "powershell", psm1: "powershell", psd1: "powershell",
   sh: "shell", bash: "shell", zsh: "shell", ksh: "shell",
+  go: "go",
 };
 
 const SHEBANG_LANGUAGE: [RegExp, Language][] = [
@@ -93,7 +97,23 @@ export type PatternRule = {
    * (see `DOC_PATH`): those are marked `context: docs` instead of skipped.
    */
   skipCommentLines?: boolean;
+  /**
+   * File-level gate: the rule runs on a file only when the *whole content*
+   * matches. For misconfigurations whose two halves usually sit on different
+   * lines (a wildcard CORS origin and `credentials: true` in the same options
+   * object). Never global, so `test()` carries no `lastIndex` state.
+   */
+  requiresInFile?: RegExp;
+  /** File-level gate: the rule does not run on a file whose content matches. */
+  unlessInFile?: RegExp;
 };
+
+/** True when a rule's file-level gates ({@link PatternRule.requiresInFile}, `unlessInFile`) let it run on this content. */
+export function fileGatePasses(rule: PatternRule, content: string): boolean {
+  if (rule.requiresInFile && !rule.requiresInFile.test(content)) return false;
+  if (rule.unlessInFile?.test(content)) return false;
+  return true;
+}
 
 /** A line that is only a comment (`//`, `/*`, ` * `, `#`, `<!--`). */
 const COMMENT_ONLY_RE = /^\s*(?:\/\/|\/\*|\*(?:\s|\/|$)|#(?!!)|<!--)/;
@@ -848,8 +868,8 @@ const PATH_TRAVERSAL_RULES: PatternRule[] = [
     regex:
       /\b(?:path\.join|path\.resolve|os\.path\.join)\s*\([^)]{0,120}\b(?:entry|zipEntry|zip_entry|member|tarinfo|archiveEntry)\b|\b(?:const|let|var)\s+\w+\s*=\s*(?:(?:zipEntry|archiveEntry)\.(?:path|fileName|entryName)|entry\.(?:fileName|entryName))\b/g,
     // `entry.path` is also a generic iterator field (fast-glob, readdirp, klaw),
-    // so it is not a zip-slip source on its own. There is no file-level content
-    // filter; `zipEntry.path` / `entry.fileName` / `entry.entryName` stay.
+    // so it is not a zip-slip source on its own. This rule has no file-level
+    // gate; `zipEntry.path` / `entry.fileName` / `entry.entryName` stay.
     fix: "Archive entries can contain `../`. Resolve each entry and skip any that escapes the extraction root.",
   },
   {
@@ -1500,6 +1520,364 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
 ];
 
 // ---------------------------------------------------------------------------
+// Network-exposure rules
+// ---------------------------------------------------------------------------
+
+/**
+ * Container and deploy files, where a server *must* bind 0.0.0.0 to be reached
+ * through the published port: Dockerfiles, compose files, entrypoint scripts,
+ * Procfiles, Kubernetes / Helm manifests, dev containers and CI definitions.
+ */
+const CONTAINER_OR_DEPLOY_PATH =
+  /(?:^|\/)(?:Dockerfile|Containerfile)(?:[.-][^/]*)?$|\.dockerfile$|(?:^|\/)(?:docker-)?compose[^/]*\.ya?ml$|(?:^|\/)[^/]*entrypoint[^/]*$|(?:^|\/)Procfile(?:\.[^/]*)?$|(?:^|\/)(?:k8s|kubernetes|helm|charts|deploy|deployments?|manifests|\.devcontainer|\.github|\.circleci)\/|(?:^|\/)\.gitlab-ci\.ya?ml$/i;
+
+/** Container / deploy files, tests, and prose docs (READMEs show `--host 0.0.0.0` run lines). */
+const BIND_ALL_PATH_EXCLUDES = new RegExp(
+  `${CONTAINER_OR_DEPLOY_PATH.source}|${TEST_PATH.source}|${DOC_PATH.source}`,
+  "i",
+);
+
+/** Settings-module name parts that mean a non-production environment. */
+const DEV_SETTINGS_NAME = "(?:local|dev|devel|develop|development|test|tests|testing|ci|debug|sandbox)";
+
+/**
+ * Django / Flask settings for a non-production environment: `settings_local.py`,
+ * `settings/dev.py`, `config/testing.py`, `local_settings.py`, and test paths.
+ * Turning debug or insecure cookies on there is the point of the file.
+ */
+const DEV_SETTINGS_PATH = new RegExp(
+  `(?:^|/)(?:settings|config)(?:[._-]|/(?:[\\w-]*[._-])?)${DEV_SETTINGS_NAME}(?:[._-][\\w-]*)?\\.py$|(?:^|/)${DEV_SETTINGS_NAME}[._-]?settings\\.py$|${TEST_PATH.source}`,
+  "i",
+);
+
+/**
+ * Everything except a production-ish Django settings module (`settings.py`,
+ * `settings_prod.py`, `settings/production.py`, `settings/base.py`). `DEBUG = True`
+ * is an ordinary assignment anywhere else.
+ */
+const NOT_PRODUCTION_SETTINGS_PATH = new RegExp(
+  `^(?!(?:.*/)?settings(?:[._-][\\w-]+)?\\.py$)(?!(?:.*/)?settings/[\\w-]+\\.py$)|${DEV_SETTINGS_PATH.source}`,
+  "i",
+);
+
+/**
+ * Hosts that are not a remote cleartext hop: reserved and documentation names
+ * (RFC 2606 / 6761), mDNS and cluster-internal suffixes. A single-label host
+ * (`http://api:8080`, compose service discovery) and an IP literal never match
+ * the host shape in the first place.
+ */
+const NON_REMOTE_HOST =
+  "(?:[a-z0-9-]+\\.)*(?:example\\.(?:com|org|net)|example|localhost|local|internal|lan|test|invalid|home\\.arpa|intranet|corp)(?=[:/\"'`\\s?#)]|$)";
+
+/** A dotted DNS name ending in an alphabetic TLD. */
+const REMOTE_HOST = "(?:[a-z0-9][a-z0-9-]{0,62}\\.)+[a-z]{2,24}(?=[:/\"'`\\s?#)]|$)";
+
+/** First argument of an HTTP client call (`fetch(`, `requests.get(`, `http.Get(`, `http.NewRequest("GET", `). */
+const HTTP_CLIENT_CALL =
+  "\\b(?:fetch|axios(?:\\.(?:get|post|put|patch|delete|head|request))?|got(?:\\.(?:get|post|put|patch|delete|head|stream))?|ky(?:\\.(?:get|post|put|patch|delete|head))?|superagent\\.(?:get|post|put|patch|delete|head)|needle|https?\\.(?:get|request)|requests\\.(?:get|post|put|patch|delete|head|request)|httpx\\.(?:get|post|put|patch|delete|head|request|stream)|(?:urllib\\.request\\.)?urlopen|http\\.(?:Get|Post|PostForm|Head|NewRequest(?:WithContext)?)|\\$\\.(?:ajax|get|post|getJSON))\\s*\\(\\s*(?:(?:[^\"'`()\\n,]{0,40}|\"[A-Z]+\"|'[A-Z]+')\\s*,\\s*){0,2}[\"'`]";
+
+/** An API base-URL / endpoint key in code or config (`baseURL:`, `API_URL=`, `"webhookUrl":`). */
+const BASE_URL_KEY =
+  "\\b[\\w-]{0,40}(?:base[_-]?url|api[_-]?url|api[_-]?base|api[_-]?host|endpoint|server[_-]?url|webhook[_-]?url|service[_-]?url)[\"']?\\s*[:=]\\s*[\"'`]?";
+
+/** Browser-style wildcard or a reflected request `Origin` header as the allowed origin. */
+const REFLECTED_ORIGIN =
+  "(?:req|request)\\.(?:get)?headers?(?:\\.get\\s*\\(\\s*|\\s*\\[\\s*|\\.|\\s*\\(\\s*)[\"'`]?origin\\b|\\$http_origin";
+
+const NETWORK_EXPOSURE_RULES: PatternRule[] = [
+  // --- Listeners ------------------------------------------------------------
+  {
+    scanner: "network-exposure",
+    id: "bind-all-interfaces",
+    title: "Server binds to all network interfaces (0.0.0.0)",
+    severity: "low",
+    // Node `server.listen(port, "0.0.0.0")` / `listen({ host: "0.0.0.0" })`,
+    // Python `app.run(host="0.0.0.0")` / `uvicorn.run(..., host="0.0.0.0")`, the
+    // uvicorn / gunicorn / hypercorn / daphne / waitress / `flask run` command
+    // line, Django `runserver 0.0.0.0:…`, and Go `ListenAndServe(":8080")`,
+    // `net.Listen("tcp", ":8080")`, gin `r.Run(":8080")` (an empty host is every
+    // interface).
+    regex:
+      /\.listen\s*\([^)\n]{0,120}["'`]0\.0\.0\.0["'`]|\.run\s*\([^)\n]{0,160}\bhost\s*=\s*["']0\.0\.0\.0["']|\b(?:uvicorn|gunicorn|hypercorn|daphne|waitress-serve|flask\s+run)\b[^\n]{0,160}?\s(?:--host|--bind|--listen|-b)(?:\s+|=)["']?0\.0\.0\.0\b|\brunserver\s+0\.0\.0\.0\b|\bListenAndServe(?:TLS)?\s*\(\s*"(?:0\.0\.0\.0)?:\d*"|\bnet\.Listen\s*\(\s*"tcp[46]?"\s*,\s*"(?:0\.0\.0\.0)?:\d*"|\.Run\s*\(\s*"(?:0\.0\.0\.0)?:\d+"/g,
+    fix: "Bind to 127.0.0.1 (or one named interface) and put a reverse proxy in front. Read the host from configuration so only the container or deploy config sets 0.0.0.0.",
+    // Inside a container 0.0.0.0 is required for the published port to work.
+    pathExcludes: BIND_ALL_PATH_EXCLUDES,
+    skipCommentLines: true,
+  },
+
+  // --- Debug modes ----------------------------------------------------------
+  {
+    scanner: "network-exposure",
+    id: "flask-debug-enabled",
+    title: "Flask / Werkzeug debug mode enabled in code",
+    severity: "medium",
+    languages: ["python"],
+    // Group 1 is the call's argument list: debug together with a 0.0.0.0 host
+    // puts the interactive debugger on the network, which is high.
+    regex:
+      /(?<!\basyncio)\.run\s*\(([^)\n]{0,160}?\bdebug\s*=\s*True\b[^)\n]{0,160})|\bapp\.(?:debug\s*=\s*True\b|config\s*\[\s*["']DEBUG["']\s*\]\s*=\s*True\b)/g,
+    classify: (value) => (value.includes("0.0.0.0") ? "high" : "medium"),
+    fix: "The Werkzeug debugger runs arbitrary Python for anyone who reaches an error page. Read debug from the environment (FLASK_DEBUG) and keep it off outside local development.",
+    pathExcludes: DEV_SETTINGS_PATH,
+    skipCommentLines: true,
+  },
+  {
+    scanner: "network-exposure",
+    id: "django-debug-true",
+    title: "Django DEBUG = True in a production settings module",
+    severity: "medium",
+    languages: ["python"],
+    regex: /^\s*DEBUG\s*=\s*True\b/g,
+    fix: "DEBUG pages leak settings, SQL and stack traces. Set `DEBUG = False` in production settings, or read it from the environment with a False default.",
+    // Only `settings.py`, `settings_<env>.py` and `settings/<env>.py`, and not
+    // local / dev / test settings, where DEBUG = True is the point of the file.
+    pathExcludes: NOT_PRODUCTION_SETTINGS_PATH,
+  },
+  {
+    scanner: "network-exposure",
+    id: "express-errorhandler-middleware",
+    title: "Express errorhandler middleware (stack traces sent to clients)",
+    severity: "low",
+    languages: ["javascript"],
+    // The lower-case npm `errorhandler` package only; a project's own
+    // `errorHandler` is not this. A file that mentions NODE_ENV or a
+    // "development" check is assumed to guard it, as the package README does.
+    regex: /\.use\s*\(\s*errorhandler\s*\(/g,
+    unlessInFile: /\bNODE_ENV\b|["'`]development["'`]|\bisDev(?:elopment)?\b/,
+    fix: "errorhandler renders full stack traces to the client. Register it only when NODE_ENV is development, and return a generic error page otherwise.",
+    pathExcludes: TEST_PATH,
+  },
+
+  // --- CORS -----------------------------------------------------------------
+  // A wildcard origin on its own is how public APIs work and is not reported.
+  // What matters is a wildcard or reflected origin *with* credentials: either
+  // the library echoes the caller's Origin (any site can read authenticated
+  // responses), or it sends `*`, which browsers refuse with credentials.
+  {
+    scanner: "network-exposure",
+    id: "cors-any-origin-with-credentials",
+    title: "CORS options allow any origin together with credentials",
+    severity: "high",
+    languages: ["javascript"],
+    // `cors({ origin: true, credentials: true })`, NestJS `enableCors`,
+    // @fastify/cors, socket.io `cors:` — the two keys often sit on separate
+    // lines of one options object, so credentials is a file-level gate.
+    // `origin: true` reflects the request Origin (high); `origin: "*"` is sent
+    // literally and rejected by browsers with credentials (medium).
+    regex: /\borigin\s*:\s*(true\b|["'`]\*["'`])/g,
+    requiresInFile: /\bcredentials\s*:\s*true\b/,
+    classify: (value) => (value === "true" ? "high" : "medium"),
+    fix: "List trusted origins explicitly (`origin: [\"https://app.example.com\"]`) when credentials are allowed; never reflect or wildcard the origin.",
+    pathExcludes: TEST_PATH,
+    skipCommentLines: true,
+  },
+  {
+    scanner: "network-exposure",
+    id: "cors-header-any-origin-with-credentials",
+    title: "Access-Control-Allow-Origin wildcard or reflected, with Allow-Credentials true",
+    severity: "high",
+    // Raw headers in any language or server config: Node `setHeader`, Flask
+    // `response.headers[...]`, nginx `add_header`. Group 1 is the origin value:
+    // a reflected request Origin is high, `*` (refused by browsers alongside
+    // credentials) is medium.
+    regex: new RegExp(
+      `Access-Control-Allow-Origin["'\`]?\\s*\\]?\\s*(?:[,:=]\\s*|\\s+)["'\`]?(\\*|${REFLECTED_ORIGIN})`,
+      "gi",
+    ),
+    requiresInFile: /Access-Control-Allow-Credentials["'`]?\s*\]?\s*(?:[,:=]\s*|\s+)["'`]?true\b/i,
+    classify: (value) => (value === "*" ? "medium" : "high"),
+    fix: "Compare the request Origin against an allowlist and echo it only on a match (with `Vary: Origin`); never send credentials with `*` or an unchecked Origin.",
+    pathExcludes: TEST_PATH,
+    skipCommentLines: true,
+  },
+  {
+    scanner: "network-exposure",
+    id: "flask-cors-any-origin-with-credentials",
+    title: "Flask-CORS supports_credentials with any origin",
+    severity: "high",
+    languages: ["python"],
+    // Flask-CORS defaults `origins` to "*" and, with supports_credentials,
+    // echoes the caller's Origin. Reported when no `origins=` / `resources=`
+    // is given, or it is "*" / ["*"].
+    regex:
+      /\b(?:CORS|cross_origin)\s*\((?=[^)\n]*\bsupports_credentials\s*=\s*True\b)(?![^)\n]*\b(?:origins|resources)\s*=\s*(?!["']\*["']|\[\s*["']\*["']\s*\]))/g,
+    fix: "Pass an explicit `origins=[\"https://app.example.com\"]` whenever supports_credentials=True.",
+    pathExcludes: TEST_PATH,
+    skipCommentLines: true,
+  },
+  {
+    scanner: "network-exposure",
+    id: "starlette-cors-any-origin-with-credentials",
+    title: "FastAPI / Starlette CORSMiddleware allow_origins=[\"*\"] with allow_credentials=True",
+    severity: "high",
+    languages: ["python"],
+    // Starlette answers a credentialed request from any origin by echoing it.
+    regex: /\ballow_origins\s*=\s*\[\s*["']\*["']\s*\]/g,
+    requiresInFile: /\ballow_credentials\s*=\s*True\b/,
+    fix: "List trusted origins in allow_origins when allow_credentials=True.",
+    pathExcludes: TEST_PATH,
+    skipCommentLines: true,
+  },
+  {
+    scanner: "network-exposure",
+    id: "django-cors-allow-all-with-credentials",
+    title: "django-cors-headers allows all origins with credentials",
+    severity: "high",
+    languages: ["python"],
+    // With both set, django-cors-headers echoes the request Origin.
+    regex: /^\s*CORS_(?:ALLOW_ALL_ORIGINS|ORIGIN_ALLOW_ALL)\s*=\s*True\b/g,
+    requiresInFile: /^\s*CORS_ALLOW_CREDENTIALS\s*=\s*True\b/m,
+    fix: "Replace CORS_ALLOW_ALL_ORIGINS with an explicit CORS_ALLOWED_ORIGINS list when CORS_ALLOW_CREDENTIALS is on.",
+    pathExcludes: DEV_SETTINGS_PATH,
+  },
+  {
+    scanner: "network-exposure",
+    id: "go-cors-any-origin-with-credentials",
+    title: "Go CORS config allows all origins with AllowCredentials",
+    severity: "high",
+    languages: ["go"],
+    // rs/cors `AllowedOrigins: []string{"*"}` echoes the Origin when
+    // credentials are on (high); gin-contrib `AllowAllOrigins: true` /
+    // `AllowOrigins: []string{"*"}` sends `*` (medium).
+    regex:
+      /\b(AllowAllOrigins\s*:\s*true\b|AllowedOrigins\s*:\s*\[\]string\s*\{\s*"\*"\s*\}|AllowOrigins\s*:\s*\[\]string\s*\{\s*"\*"\s*\})/g,
+    requiresInFile: /\bAllowCredentials\s*:\s*true\b/,
+    classify: (value) => (value.startsWith("AllowedOrigins") ? "high" : "medium"),
+    fix: "List trusted origins explicitly when AllowCredentials is true.",
+    pathExcludes: TEST_PATH,
+    skipCommentLines: true,
+  },
+
+  // --- Cleartext transport --------------------------------------------------
+  {
+    scanner: "network-exposure",
+    id: "cleartext-http-request",
+    title: "Cleartext http:// URL to a remote host in a client call or API base URL",
+    severity: "medium",
+    // Only a dotted DNS name with an alphabetic TLD counts as remote: loopback,
+    // IP literals, single-label service names, `.local` / `.internal` / `.test`
+    // and example.com are all skipped.
+    regex: new RegExp(
+      `(?:${HTTP_CLIENT_CALL}|${BASE_URL_KEY})http://(?!${NON_REMOTE_HOST})${REMOTE_HOST}`,
+      "gi",
+    ),
+    fix: "Use https://. A cleartext hop exposes request bodies, tokens and cookies to anyone on the path, and lets them alter the response.",
+    // XML namespaces, JSON-Schema ids and DTDs are identifiers, not requests.
+    lineExcludes: /xmlns|\$schema|\bschemas?\.|w3\.org|json-schema\.org|purl\.org|<!DOCTYPE/i,
+    pathExcludes: new RegExp(`${TEST_PATH.source}|${DOC_PATH.source}`, "i"),
+    skipCommentLines: true,
+  },
+
+  // --- Cookies --------------------------------------------------------------
+  {
+    scanner: "network-exposure",
+    id: "cookie-flag-disabled",
+    title: "Cookie Secure or HttpOnly flag explicitly set to false",
+    severity: "medium",
+    languages: ["javascript"],
+    // `secure: false` is also an SMTP / TLS / database option, so the file must
+    // be about cookies and the line must not be about those. Group 1 is the
+    // flag: Secure off is medium, HttpOnly off is low.
+    regex: /\b(secure|httpOnly)\s*:\s*false\b/g,
+    requiresInFile: /\bcookies?\s*[:.(=[]|\bset-?cookie\b|express-session|cookie-session/i,
+    // A CSRF / XSRF token cookie must be readable by script (httpOnly: false).
+    lineExcludes: /smtp|mail|\btls\b|\bssl\b|socket|redis|mongo|postgres|mysql|proxy|xsrf|csrf/i,
+    classify: (value) => (value === "secure" ? "medium" : "low"),
+    fix: "Set `secure: true` and `httpOnly: true` on session cookies (behind a TLS-terminating proxy, also `app.set(\"trust proxy\", 1)`).",
+    pathExcludes: TEST_PATH,
+    skipCommentLines: true,
+  },
+  {
+    scanner: "network-exposure",
+    id: "python-cookie-flag-disabled",
+    title: "Session cookie Secure or HttpOnly set to False (Django / Flask)",
+    severity: "medium",
+    languages: ["python"],
+    // Django / Flask settings, `app.config["…"] = False`, and
+    // `response.set_cookie(..., secure=False)`. Group 1 (settings name) or the
+    // whole match decides: an HttpOnly flag is low, Secure is medium.
+    // CSRF_COOKIE_HTTPONLY = False is Django's default (script reads the token).
+    regex:
+      /\b((?:SESSION|REMEMBER)_COOKIE_(?:SECURE|HTTPONLY)|CSRF_COOKIE_SECURE)["']?\s*\]?\s*[=:]\s*False\b|\bset_cookie\s*\([^)\n]*\b(?:secure|httponly)\s*=\s*False\b/g,
+    classify: (value) => (/httponly\s*=\s*False|_HTTPONLY$/i.test(value) ? "low" : "medium"),
+    fix: "Set SESSION_COOKIE_SECURE / SESSION_COOKIE_HTTPONLY to True in production settings, and pass secure=True, httponly=True to set_cookie.",
+    // Local / dev / test settings run over plain http on purpose.
+    pathExcludes: DEV_SETTINGS_PATH,
+    skipCommentLines: true,
+  },
+  {
+    scanner: "network-exposure",
+    id: "go-cookie-flag-disabled",
+    title: "Go http.Cookie Secure or HttpOnly set to false",
+    severity: "medium",
+    languages: ["go"],
+    regex: /\b(Secure|HttpOnly)\s*:\s*false\b/g,
+    requiresInFile: /\bhttp\.Cookie\b|\bsessions\.Options\b|\bCookieStore\b/,
+    classify: (value) => (value === "Secure" ? "medium" : "low"),
+    fix: "Set Secure: true and HttpOnly: true on session cookies.",
+    pathExcludes: TEST_PATH,
+    skipCommentLines: true,
+  },
+
+  // --- SSRF shape -----------------------------------------------------------
+  // The request value must be the *start* of the URL argument (bare, wrapped in
+  // `String(` / `new URL(`, or at the head of a template). A fixed host with
+  // input only in the path or query (`fetch(\`/api/${req.query.id}\`)`) is not
+  // reported. Same line only: `const u = req.query.url; fetch(u)` is a miss.
+  {
+    scanner: "network-exposure",
+    id: "ssrf-request-input-js",
+    title: "Outbound HTTP request to a URL taken from request input (SSRF)",
+    severity: "high",
+    languages: ["javascript"],
+    regex:
+      /\b(?:fetch|axios(?:\.(?:get|post|put|patch|delete|head|request))?|got(?:\.(?:get|post|put|patch|delete|head|stream))?|needle(?:\.\w+)?|superagent\.(?:get|post|put|patch|delete|head)|request(?:\.(?:get|post|put|patch|delete|head))?|https?\.(?:get|request))\s*\(\s*(?:\{\s*url\s*:\s*)?(?:(?:String|decodeURIComponent|decodeURI)\s*\(\s*|new\s+URL\s*\(\s*)?(?:`\$\{\s*)?(?:req|request|ctx(?:\.request)?)\.(?:query|body|params)\b/g,
+    fix: "Never fetch a caller-supplied URL directly. Map input to an allowlisted host, resolve it, and reject private, loopback and link-local addresses (including after redirects).",
+    pathExcludes: TEST_PATH,
+    skipCommentLines: true,
+  },
+  {
+    scanner: "network-exposure",
+    id: "ssrf-request-input-python",
+    title: "Outbound HTTP request to a URL taken from request input (SSRF)",
+    severity: "high",
+    languages: ["python"],
+    // `session.get(` / `client.get(` are left out: Flask's `session` is a dict
+    // and Django's test `client` is not an outbound request.
+    regex:
+      /\b(?:requests\.(?:get|post|put|patch|delete|head|request)|httpx\.(?:get|post|put|patch|delete|head|request|stream)|(?:urllib\.request\.)?urlopen|urllib3\.request)\s*\(\s*(?:["'][A-Z]+["']\s*,\s*)?(?:url\s*=\s*)?(?:str\s*\(\s*)?(?:f["']\{\s*)?request\.(?:args|GET|POST|form|values|json|data|query_params)\b/g,
+    fix: "Never fetch a caller-supplied URL directly. Map input to an allowlisted host, resolve it, and reject private, loopback and link-local addresses (including after redirects).",
+    pathExcludes: TEST_PATH,
+    skipCommentLines: true,
+  },
+  {
+    scanner: "network-exposure",
+    id: "ssrf-request-input-go",
+    title: "Outbound HTTP request to a URL taken from request input (SSRF)",
+    severity: "high",
+    languages: ["go"],
+    // net/http request values and gin's `c.Query(` / `c.PostForm(` / `c.Param(`.
+    regex:
+      /\b(?:http|\w*[Cc]lient)\.(?:Get|Post|PostForm|Head|NewRequest(?:WithContext)?)\s*\(\s*(?:ctx\s*,\s*|[\w.]+\(\)\s*,\s*)?(?:(?:"[A-Z]+"|http\.Method\w+)\s*,\s*)?(?:r\.(?:URL\.Query\(\)\.Get|FormValue|PostFormValue|Form\.Get|PostForm\.Get)|c\.(?:Query|DefaultQuery|PostForm|Param))\s*\(/g,
+    fix: "Never fetch a caller-supplied URL directly. Parse it, allowlist the host, and use a dialer that refuses private, loopback and link-local addresses.",
+    pathExcludes: TEST_PATH,
+    skipCommentLines: true,
+  },
+  {
+    scanner: "network-exposure",
+    id: "ssrf-request-input-dotnet",
+    title: "Outbound HttpClient request to a URL taken from request input (SSRF)",
+    severity: "high",
+    // C# is not a tagged language; the `Request.Query[` / `Request.Form[`
+    // shape is specific enough to run everywhere.
+    regex:
+      /\b\w*[Cc]lient\.(?:GetAsync|GetStringAsync|GetStreamAsync|GetByteArrayAsync|PostAsync|PutAsync|DeleteAsync)\s*\(\s*(?:new\s+Uri\s*\(\s*)?Request\.(?:Query|Form)\s*\[/g,
+    fix: "Never fetch a caller-supplied URL directly. Allowlist the host and reject private, loopback and link-local addresses before calling HttpClient.",
+    pathExcludes: TEST_PATH,
+  },
+];
+
+// ---------------------------------------------------------------------------
 // Path-based rules (matched against the file path, not the contents)
 // ---------------------------------------------------------------------------
 
@@ -1553,6 +1931,7 @@ export const PATTERN_RULES: PatternRule[] = [
   ...PATH_TRAVERSAL_RULES,
   ...HARDCODED_IP_RULES,
   ...WEAK_CRYPTO_RULES,
+  ...NETWORK_EXPOSURE_RULES,
 ];
 
 /** Rule ids owned by a scanner family, for the report's Scanner Detail section. */
@@ -1560,6 +1939,8 @@ export function rulesForScanner(scanner: BuiltinScannerName): string[] {
   return [
     ...PATTERN_RULES.filter((r) => r.scanner === scanner).map((r) => r.id),
     ...PATH_RULES.filter((r) => r.scanner === scanner).map((r) => r.id),
+    // Structural (JSON-aware) family: its checks live in agent-config.ts.
+    ...AGENT_CONFIG_RULES.filter((r) => r.scanner === scanner).map((r) => r.id),
   ];
 }
 
@@ -1567,4 +1948,5 @@ export function rulesForScanner(scanner: BuiltinScannerName): string[] {
 export const RULE_FIX_INDEX: Record<string, string> = Object.fromEntries([
   ...PATTERN_RULES.map((r) => [`${r.scanner}/${r.id}`, r.fix] as const),
   ...PATH_RULES.map((r) => [`${r.scanner}/${r.id}`, r.fix] as const),
+  ...AGENT_CONFIG_RULES.map((r) => [`${r.scanner}/${r.id}`, r.fix] as const),
 ]);

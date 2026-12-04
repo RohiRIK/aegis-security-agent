@@ -6,7 +6,7 @@
 
 Aegis is a scan-and-report orchestrator. It runs security CLI tools together, collects their findings into one JSON / HTML / Markdown / SARIF report, and never blocks, gates or approves anything.
 
-It coordinates **Semgrep**, **Trivy**, **TruffleHog** and **zizmor**, five built-in regex scanner families, and **Gitleaks** or **njsscan** if they are already on your `PATH`. Tools run in parallel, each under its own timeout. Findings are normalized into one `aegis/v2` schema (with CWE ids and OWASP Top 10 labels: from the tool's metadata, or from Aegis's own mapping for the built-in rules), de-duplicated across tools, and cataloged under `~/.aegis`. There is no server, no daemon and no container runtime.
+It coordinates **Semgrep**, **Trivy**, **TruffleHog** and **zizmor**, seven built-in scanner families (including network exposure and agent configuration), and **Gitleaks** or **njsscan** if they are already on your `PATH`. Tools run in parallel, each under its own timeout. Findings are normalized into one `aegis/v2` schema (with CWE ids and OWASP Top 10 labels: from the tool's metadata, or from Aegis's own mapping for the built-in rules), de-duplicated across tools, and cataloged under `~/.aegis`. There is no server, no daemon and no container runtime.
 
 **Still planned for 1.0.0** (later slices, not in this tree yet): a CWE → OWASP table for external tools that report only a CWE, `aegis explain` and `aegis rules update`. Do not treat those as available today. The [Claude Code plugin](#claude-code-plugin) is in the tree.
 
@@ -76,10 +76,10 @@ Until then, do not use `npm i -g aegis-security-agent` or `bunx aegis-security-a
 
 | Tool | Role | If not installed |
 |------|------|------------------|
-| **Semgrep** | SAST with registry packs `p/security-audit`, `p/secrets` and `p/javascript` (fetched at run time, never vendored), `--metrics=off`. Only `ERROR`-severity results are kept. CWE / OWASP ids come from the rule metadata. | **skipped** with an install hint |
-| **Trivy** | `trivy fs --scanners vuln --severity HIGH,CRITICAL` (lockfile CVEs; misconfig is not enabled). CWE ids from the advisory. | skipped |
+| **Semgrep** | SAST with registry packs `p/security-audit`, `p/secrets` and `p/javascript`, plus `p/python`, `p/golang`, `p/java`, `p/typescript`, `p/dockerfile`, `p/docker-compose`, `p/kubernetes` or `p/terraform` when the target holds matching files (fetched at run time, never vendored), `--metrics=off`. Only `ERROR`-severity results are kept. CWE / OWASP ids come from the rule metadata. | **skipped** with an install hint |
+| **Trivy** | `trivy fs --scanners vuln,misconfig --severity MEDIUM,HIGH,CRITICAL`: lockfile CVEs (HIGH and CRITICAL kept; CWE ids from the advisory) and IaC misconfigurations (MEDIUM and up) in Terraform, CloudFormation, Kubernetes, Helm and Dockerfiles, such as security groups open to `0.0.0.0/0`, `hostNetwork`, containers running as root and exposed ports. | skipped |
 | **TruffleHog** | `trufflehog filesystem --json --no-update --no-verification`. **Verification is off by default**: candidate secrets are never sent to their providers, and every hit is HIGH. `--verify-secrets` opts in (verified hits become CRITICAL). `--no-update` is always passed so the binary cannot replace its own pin. | skipped |
-| **Built-in families** (always available) | 96 regex rules in five families: `custom-patterns` (35), `gitleaks-replacement` (33), `path-traversal` (11), `hardcoded-ip` (2), `weak-crypto` (15). Matched secret values are not written into findings, reports or logs. | n/a |
+| **Built-in families** (always available) | 129 rules in seven families: `custom-patterns` (35), `gitleaks-replacement` (33), `path-traversal` (11), `hardcoded-ip` (2), `weak-crypto` (15), `network-exposure` (18), and `agent-config` (15: Claude Code settings, hooks, MCP servers, SKILL.md/CLAUDE.md/AGENTS.md; see [docs/TOOLS.md](docs/TOOLS.md#agent-config-ai-agent-and-claude-code-configuration)). Matched secret values are not written into findings, reports or logs. | n/a |
 | **Gitleaks**, **njsscan** (optional) | Run only if the binary is on `PATH`. Not installed by `aegis tools`. | skipped |
 | **zizmor** | GitHub Actions audit of workflows, composite actions and Dependabot files: `zizmor --format json-v1 --offline --no-exit-codes --min-severity low` (regular persona, no network). For a target whose config is not trusted (a git URL, or `--ignore-target-config`) it also gets `--no-config --no-ignores --collect=all`, so the repo cannot silence it. A repo with no workflows is a clean `ok` run; workflow files zizmor could not parse are a warning. | skipped |
 
@@ -137,6 +137,7 @@ The parser accepts this shape (unknown keys are ignored):
     "path-traversal": { "enabled": true, "severity": "critical" },
     "hardcoded-ip": { "enabled": false, "severity": "medium" },
     "weak-crypto": { "enabled": true, "severity": "high" },
+    "network-exposure": { "enabled": true },
     "njsscan": { "enabled": false }
   },
   "exclude_paths": ["node_modules/**", ".git/**", "dist/**", "*.min.js", "vendor/**"]
@@ -176,7 +177,7 @@ An optional wrapper, `deploy/cron/aegis-scan.sh`, runs `aegis scan --target` for
 | `/aegis:scan [path\|git-url] [flags]` | Runs `aegis scan … --summary`, then reads the critical and high findings and summarizes them |
 | `/aegis:report [run] [flags]` | Summarizes a catalogued scan (default `latest`) without re-running anything |
 | `aegis:guide` skill | How and when to use Aegis: flags, reading reports, triage, CI. Claude loads it when security scanning comes up; `/aegis:guide` shows it |
-| Background scan (off by default) | An `async` `Stop` hook. Turn on "Background scan after each turn" for the plugin in `/config`. When the project changed since the last scan (git `HEAD` + `git status`), it runs `aegis scan --summary` in the background and gives Claude the counts on its next turn. It always exits 0 and never waits |
+| Background scan (off by default) | An `async` `Stop` hook. Turn on "Background scan after each turn" for the plugin in `/config`. When the project changed since the last scan (git `HEAD` + `git status`), it runs `aegis scan --diff --summary` in the background (only files changed versus the default branch, plus uncommitted and untracked ones; a full scan outside git) and gives Claude the counts on its next turn. It always exits 0 and never waits |
 
 The plugin runs the CLI through `plugin/scripts/aegis`, which uses the first of: `$AEGIS_BIN` (a command line, as in the cron wrapper), `aegis` on `PATH` if it answers `--version`, `$AEGIS_SOURCE` (a checkout of this repo, run with Bun), or the marketplace clone Claude Code keeps under `~/.claude/plugins/marketplaces/`. The checkout options need Bun on `PATH`. Install the scanners once with `aegis tools install`, or the plugin's scans run the built-in rules only and say so.
 
@@ -189,7 +190,6 @@ Try a local copy without installing: `claude --plugin-dir ./plugin`.
 These are approved direction, not current behaviour:
 
 - A CWE → OWASP 2021 table for external findings that carry only a CWE (Trivy, njsscan), used by the report and by `aegis explain <CWE|OWASP|rule>`. The built-in rules already carry both (`src/core/rule-taxonomy.ts`).
-- Broader Semgrep packs and Trivy misconfig, in later slices
 - `aegis rules update`
 - Cursor skill loading for the plugin's skills (untested)
 

@@ -5,7 +5,8 @@
 #   - [,scanner...]: optional allowlist passed to `aegis scan --scanners`.
 #                    Names: semgrep, trivy, trufflehog, gitleaks, njsscan,
 #                    custom-patterns, gitleaks-replacement, path-traversal,
-#                    hardcoded-ip, weak-crypto. An unknown name is a usage
+#                    hardcoded-ip, weak-crypto, network-exposure. An unknown
+#                    name is a usage
 #                    error (exit 2) for that target.
 #                    Default (no suffix): every installed tool and every
 #                    enabled built-in family.

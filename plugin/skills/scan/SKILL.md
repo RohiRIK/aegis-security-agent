@@ -23,6 +23,10 @@ Arguments from the user: `$ARGUMENTS` (empty means the current project).
      yourself. Ask the user first, because the scanners would run over
      downloaded code on this machine.
    - Do not add `--verify-secrets` unless the user wrote it.
+   - The user asks to scan only their changes ("scan my changes", "just the
+     diff", "what I touched"): add `--diff`. It scans files changed versus the
+     default branch plus uncommitted and untracked files; `--diff=<ref>` picks
+     another base. Outside git it falls back to a full scan with a warning.
    - Semgrep can take minutes on a large repo. Let the command run; do not
      shorten `--timeout` on your own.
 
@@ -43,6 +47,9 @@ Arguments from the user: `$ARGUMENTS` (empty means the current project).
 4. Reply with:
    - the counts by severity, and which tools were degraded, skipped (with the
      install hint) or disabled. Repeat the `notice` if there is one;
+   - for a diff scan (`coverage.mode` is `diff`), say that only the changed
+     files were scanned, versus which base (`coverage.baseRef`), and which
+     tools diff mode skipped (`coverage.toolsSkipped`);
    - the critical and high findings: severity, rule, `file:line`, tool(s), and
      the fix in one line each;
    - where the full report is (`catalogPath`, with `report.html` in it);

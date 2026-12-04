@@ -14,7 +14,7 @@ and, if the targets file has a `,scanners` suffix, appends `--scanners "<list>"`
 
 It does **not** pass `--no-catalog` or `--json`. A successful scan therefore writes the normal catalog under `$AEGIS_HOME/<repo>/<YYYY-MM-DD>/<HHMMSS>/` (`report.json`, `report.html`, `report.sarif`, `summary.json`). The date and `HHMMSS` segments are **UTC**, the same as an interactive `aegis scan`.
 
-`--scanners` is an allowlist over every tool and built-in family: `semgrep`, `trivy`, `trufflehog`, `zizmor`, `gitleaks`, `njsscan`, `custom-patterns`, `gitleaks-replacement`, `path-traversal`, `hardcoded-ip`, `weak-crypto`. An unknown name makes that scan exit 2 (usage error). Without a suffix, every installed tool and every enabled built-in family runs. See the [README](../README.md#rules-configuration-aegis-rulesjson).
+`--scanners` is an allowlist over every tool and built-in family: `semgrep`, `trivy`, `trufflehog`, `zizmor`, `gitleaks`, `njsscan`, `custom-patterns`, `gitleaks-replacement`, `path-traversal`, `hardcoded-ip`, `weak-crypto`, `network-exposure`, `agent-config`. An unknown name makes that scan exit 2 (usage error). Without a suffix, every installed tool and every enabled built-in family runs. See the [README](../README.md#rules-configuration-aegis-rulesjson).
 
 The wrapper also:
 

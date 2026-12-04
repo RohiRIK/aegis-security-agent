@@ -73,6 +73,9 @@ export function applyPathContext(finding: NormalizedFinding): NormalizedFinding 
   const context = pathContext(finding.location?.file);
   if (!context) return finding;
   if (context === "docs" && isSecretFinding(finding)) return finding;
+  // SKILL.md / CLAUDE.md / AGENTS.md are instructions the agent loads and
+  // follows, not prose: an agent-config finding there keeps its severity.
+  if (context === "docs" && finding.scanner === "agent-config") return finding;
   const capped = severityRank(finding.severity) < severityRank(CONTEXT_SEVERITY_CAP);
   return {
     ...finding,
