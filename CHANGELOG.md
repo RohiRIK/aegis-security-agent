@@ -5,7 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.0.0) (2026-12-04)
+
+Aegis 1.0 is a scan-and-report tool. One command runs Semgrep, Trivy, TruffleHog and zizmor next to 129 built-in rules, and writes one de-duplicated `aegis/v2` report (JSON, HTML, Markdown, SARIF) with CWE and OWASP Top 10 labels. It never blocks, gates or approves anything: `aegis scan` exits `0` whenever the scan ran.
+
+### Upgrading from 0.x
+
+0.x was a security harness that installed hooks and plugins into your projects. 1.0 removes all of that; there is no data to migrate. Reports in `~/.aegis` stay readable and the scan cache refreshes itself.
+
+- **Removed:** `aegis install`, `aegis verdict`, SAFE / RISKY / BLOCKED verdicts and their exit codes, the Claude Code and OpenCode hooks, the OpenCode plugin, the Docker sandbox, HITL, varlock and `aegis-policy.json`.
+- **Clean up what 0.x left in a project:** remove the Aegis entry from `opencode.json` (OpenCode cannot load the removed plugin), and delete `.claude/hooks.json` if it only runs `dist/hooks/*.js`, and `aegis-policy.json`. `aegis scan` names these files when it finds them and never touches them. See "Upgrading from 0.x" in the README.
+- **Replacements:** the Claude Code plugin (`/aegis:scan`, `/aegis:report`) instead of hooks, and your own CI step on `summary.json` or SARIF instead of verdict exit codes.
+
+### Highlights
+
+- **Orchestrator:** Semgrep, Trivy, TruffleHog and zizmor in parallel (Gitleaks and njsscan when on `PATH`), each under its own timeout; tools are pinned and checksum-verified by `aegis tools install`.
+- **Built-in rules:** 129 rules in seven families, including `network-exposure` (servers on all interfaces, debug mode, credentialed wildcard CORS, cleartext HTTP, insecure cookies, SSRF) and `agent-config` (Claude Code settings, hooks, MCP servers, `SKILL.md` / `CLAUDE.md` / `AGENTS.md`).
+- **Infrastructure:** Trivy IaC misconfiguration checks (Terraform, CloudFormation, Kubernetes, Helm, Dockerfile) and Semgrep packs picked by the languages and IaC in the target.
+- **Labels:** CWE and OWASP Top 10:2021 on every built-in rule, and OWASP derived from the CWE for every external tool.
+- **`aegis scan --diff[=<ref>]`** scans only changed files, and every report has a Coverage section (mode, revision, files scanned and excluded, tools run or skipped).
+- **Claude Code plugin** (`aegis@aegis-security`): `/aegis:scan`, `/aegis:report`, the `aegis:guide` skill and an optional non-blocking background scan.
+- **CLI:** `--summary` for agents and CI, `aegis report --min-severity / --limit`, `aegis --version`, `aegis help <command>`.
+
+### All changes in this release
 
 ### ⚠ BREAKING
 Aegis is now a scan-and-report tool. It reports findings and never blocks, gates or approves anything.
@@ -38,10 +60,10 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
 - **`aegis/v2` schema and cross-tool de-duplication** (`docs/SCHEMA.md`). Findings carry `tools[]`, `cwe[]` and `owasp[]`. Findings from different tools on the same file within two lines are merged when they share a secret (compared by in-memory sha256, never written), a CWE id, or a rule id. Findings from one tool are never merged. Reports show the count before de-duplication.
 - CWE ids from Semgrep metadata, Trivy `CweIDs` and njsscan; secret detectors (TruffleHog, Gitleaks, the built-in entropy scanner) are tagged CWE-798. Trivy findings now name the package, installed version and fixed version.
 - **OWASP labels for every tool's findings** (`src/core/cwe-owasp.ts`). A finding with CWE ids but no OWASP label (Trivy, njsscan, zizmor) gets the OWASP Top 10:2021 categories of those CWEs, from the per-category CWE lists OWASP publishes. A Trivy dependency finding is labelled `A06:2021 - Vulnerable and Outdated Components` first, then its advisory's categories. Findings that already carry OWASP labels (Semgrep metadata, the built-in rule taxonomy) keep their own.
-- **CWE / OWASP mapping for every built-in rule** (`src/core/rule-taxonomy.ts`). All 96 built-in rules (93 content rules, 3 path rules) map to one or more CWE ids, and most to an OWASP Top 10:2021 category in Semgrep's own label format (`A03:2021 - Injection`). Built-in findings now carry `cwe[]` and `owasp[]` in `report.json`, SARIF and the HTML / Markdown reports. Because cross-tool de-duplication merges on a shared CWE, a built-in hit and a Semgrep hit on the same spot (for example MD5, CWE-327) now merge into one finding. CWE-798 stays reserved for the secret family, so path context treats the same findings as secrets as before. A test fails when a rule has no mapping or a mapping names a removed rule. SARIF rule `tags` now list OWASP labels after the CWE ids.
+- **CWE / OWASP mapping for every built-in rule** (`src/core/rule-taxonomy.ts`). Every built-in regex rule maps to one or more CWE ids, and most to an OWASP Top 10:2021 category in Semgrep's own label format (`A03:2021 - Injection`). Built-in findings now carry `cwe[]` and `owasp[]` in `report.json`, SARIF and the HTML / Markdown reports. Because cross-tool de-duplication merges on a shared CWE, a built-in hit and a Semgrep hit on the same spot (for example MD5, CWE-327) now merge into one finding. CWE-798 stays reserved for the secret family, so path context treats the same findings as secrets as before. A test fails when a rule has no mapping or a mapping names a removed rule. SARIF rule `tags` now list OWASP labels after the CWE ids.
 - `report.json` (the `aegis/v2` document) is written to every catalog run, and `aegis report` renders Markdown from it.
 - **Apple-platform built-in rules** (`custom-patterns`): `macos-hardened-runtime-exception` (medium; `disable-library-validation`, `allow-unsigned-executable-memory`, `allow-dyld-environment-variables`, `disable-executable-page-protection` in an entitlements or plist file), `macos-sandbox-temporary-exception` (low) and `swift-keychain-accessible-always` (medium). The family now has 31 rules; the built-ins total 90.
-- `aegis tools install zizmor` (pinned 1.33.1, via pipx or uv). zizmor is installed and reported by `tools status` but not yet run by `scan`.
+- `aegis tools install zizmor` (pinned 1.33.1, via pipx or uv).
 - Semgrep runs with `--metrics=off`.
 - `aegis scan --ignore-target-config`: skip the target's own `aegis-rules.json` and `.aegisignore` (for a local checkout you don't trust). A clone from a git URL always ignores both. Documented in `docs/CLI.md`.
 - A `WARNING: no external scanner ran` line on stderr when no external tool was installed or selected, since the result is then built-in pattern checks only.
