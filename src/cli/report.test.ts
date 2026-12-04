@@ -73,6 +73,16 @@ describe("parseReportFlags", () => {
     expect(parseReportFlags(["a", "b"]).usageErrors[0]).toContain("Unexpected argument");
   });
 
+  test("--min-severity and --limit parse, and reject bad values", () => {
+    const flags = parseReportFlags(["x", "--min-severity=high", "--limit", "5"]);
+    expect(flags.usageErrors).toEqual([]);
+    expect(flags.minSeverity).toBe("high");
+    expect(flags.limit).toBe(5);
+    expect(parseReportFlags(["x", "--min-severity", "severe"]).usageErrors[0]).toContain("Unknown severity");
+    expect(parseReportFlags(["x", "--limit", "0"]).usageErrors[0]).toContain("positive integer");
+    expect(parseReportFlags(["x", "--limit", "2x"]).usageErrors[0]).toContain("positive integer");
+  });
+
   test("--help is help, not a run", () => {
     const flags = parseReportFlags(["--help"]);
     expect(flags.help).toBe(true);
@@ -185,6 +195,20 @@ describe("aegis report <run>", () => {
     expect(html).toContain("<!doctype html>");
     expect(html).toContain("also: gitleaks-replacement");
     expect(html).toContain("Skipped (not installed): njsscan");
+  });
+
+  test("--min-severity and --limit filter the listed findings, not the counts", async () => {
+    await catalog("010000");
+    expect(await runReport(parseReportFlags(["demo", "--limit", "1"]))).toBe(0);
+    const md = out.join("");
+    expect(md).toContain("Showing 1 of 2 findings, worst first");
+    expect(md).toContain("- Findings: 2 (3 before de-duplication)");
+
+    out.length = 0;
+    expect(await runReport(parseReportFlags(["demo", "--min-severity", "critical", "--format", "json"]))).toBe(0);
+    const doc = JSON.parse(out.join(""));
+    expect(doc.findings).toHaveLength(0);
+    expect(doc.counts.high).toBe(2);
   });
 
   test("--output writes a file", async () => {

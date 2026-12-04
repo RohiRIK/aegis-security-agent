@@ -2,6 +2,7 @@ import { c, icon, printHeader, println } from "../lib/ui.ts";
 import * as manager from "../lib/provisioner/manager.ts";
 import type { ScannerName, ToolInfo } from "../lib/provisioner/types.ts";
 import { USAGE_EXIT_CODE } from "../core/severity.ts";
+import { expandEqualsFlags } from "./args.ts";
 
 /** Every tool `aegis tools` provisions, at its `scanners-manifest.json` pin. */
 export const ALL_SCANNERS: ScannerName[] = ["trivy", "trufflehog", "semgrep", "zizmor"];
@@ -22,7 +23,8 @@ function isScannerName(value: string): value is ScannerName {
  * Accepts `--tool=<name>`, `--tool <name>` or a bare `<name>`, plus `--all`,
  * `--ci` and `--help`. An unknown tool or flag is a usage error.
  */
-export function parseToolsFlags(args: string[]): ToolsFlags {
+export function parseToolsFlags(rawArgs: string[]): ToolsFlags {
+  const args = expandEqualsFlags(rawArgs);
   let tool: ScannerName | undefined;
   let all = false;
   let ci = false;
@@ -41,8 +43,7 @@ export function parseToolsFlags(args: string[]): ToolsFlags {
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg.startsWith("--tool=")) setTool(arg.slice("--tool=".length), "--tool");
-    else if (arg === "--tool") setTool(args[++i], "--tool");
+    if (arg === "--tool") setTool(args[++i], "--tool");
     else if (arg === "--all") all = true;
     else if (arg === "--ci") ci = true;
     else if (arg === "--help" || arg === "-h") help = true;

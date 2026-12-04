@@ -14,12 +14,25 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
     scan     Run the scanners on a directory or git URL and catalog the report (never blocks)
     report   Render a catalogued scan as html, md, sarif or json
     tools    Install (at pinned versions), check, or remove scanner tools
-    help     Show this help
+    help     Show this help, or aegis help <command> for one command
+
+  Flags
+    --version, -V  Print the Aegis version
+    --help, -h     Show this help
 
   Run aegis <command> --help for that command's flags.
+  Every --flag <value> also accepts --flag=<value>.
 ```
 
-`aegis` with no arguments prints the same help and exits 0. An unknown command prints an error and exits **2**. The old top-level `aegis status` alias is gone; use `aegis tools status`.
+`aegis` with no arguments prints the same help and exits 0. `aegis help <command>` is the same as `aegis <command> --help`. An unknown command (also after `help`) prints an error and exits **2**. The old top-level `aegis status` alias is gone; use `aegis tools status`.
+
+`aegis --version` (also `-V` and `aegis version`) prints the package version alone on stdout and exits 0.
+
+### Conventions for every command
+
+- Every flag that takes a value accepts both `--flag value` and `--flag=value` (split at the first `=`). Short flags (`-o`, `-t`, `-f`) take the value as the next argument only.
+- Colour: ANSI colour codes are written only when stdout is a terminal. `NO_COLOR` (any non-empty value) turns them off, and `FORCE_COLOR` (anything but empty or `0`) turns them on, for example in a CI log that renders colour.
+- Help goes to stdout and exits 0. Errors and progress go to stderr. Machine-readable output (`scan --json`, `scan --summary`, `report`) is the only thing on stdout.
 
 ## `aegis scan --help`
 
@@ -47,6 +60,7 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
     --out, -o <file>             Also write a report (mode 0600); format from extension: .html .md .sarif .json
     --no-catalog                 Skip saving the run to the ~/.aegis catalog
     --json                       Print the aegis/v2 report JSON to stdout
+    --summary                    Print a short JSON summary (counts, tool status, catalog path) to stdout
     --help, -h                   Show this help
 
   Names semgrep, trivy, trufflehog, gitleaks, njsscan, custom-patterns, gitleaks-replacement, path-traversal, hardcoded-ip, weak-crypto
@@ -81,7 +95,8 @@ TruffleHog always runs with `--no-update`, so it cannot replace its own sha256-p
 - `--out <file>` writes one more report; the format comes from the extension (`.md`/`.markdown`, `.sarif`, `.json`, anything else HTML). The file is created with mode `0600`, and an existing file is tightened to `0600`, like the catalog. `aegis report --output` does the same.
 - Findings on test, fixture, QA, benchmark, example and prose-document paths are kept but marked `context: test|example|docs` and capped at `low` (a secret in a document keeps its severity) (the tool's severity stays in `originalSeverity`); see [SCHEMA.md](SCHEMA.md#path-context).
 - A tool that ran but reported its own problems stays `ok` and gets a `warning`, printed on stderr and kept in every report. For Semgrep it names files it could only partly parse. For a built-in family it names the rules that hit the cap of 5 reported matches per rule per file, with the number of matches left out, and says when the 2000-finding cap cut the walk short (on the families whose findings filled the cap, not on every family). A run whose built-in walk read **no** file at all carries a warning on every built-in family, because an empty result is not a clean one.
-- `--json` writes the `aegis/v2` report document ([SCHEMA.md](SCHEMA.md)) to stdout. Without `--json`, a one-line summary plus one line per failed or not-installed tool goes to stderr.
+- `--json` writes the `aegis/v2` report document ([SCHEMA.md](SCHEMA.md)) to stdout. Without `--json` or `--summary`, a one-line summary plus one line per failed or not-installed tool goes to stderr.
+- `--summary` writes the content of `summary.json` (see [SCHEMA.md](SCHEMA.md)) to stdout, plus `catalogPath` (the run directory, or `null` with `--no-catalog`), `outPath` when `--out` was given, and `notice` when no external scanner ran. It is the small, stable output for agents, hooks and CI scripts (`jq '.findings.critical'`). `--json` and `--summary` together are a usage error.
 - When **no** external tool ran (none installed, or none selected), stderr gets a `WARNING: no external scanner ran` line, in both modes: the result is then built-in pattern checks only and is weak evidence of a clean tree.
 
 ### Target config trust
@@ -111,7 +126,7 @@ There is no verdict exit code and no `--fail-on`.
 
 ```
   Usage
-    aegis report <run> [--format html|md|sarif|json] [--output <file>]
+    aegis report <run> [--format html|md|sarif|json] [--output <file>] [--min-severity <sev>] [--limit <n>]
 
   <run>
     latest                    Newest catalogued scan
@@ -122,16 +137,21 @@ There is no verdict exit code and no `--fail-on`.
   Options
     --format, -f <fmt>        html | md | sarif | json (default: md)
     --output, -o <file>       Write to a file instead of stdout
+    --min-severity <sev>      List only critical | high | medium | low | info and worse
+    --limit <n>               List at most n findings, worst first
+                              (counts in the header always cover the whole scan)
     --help, -h                Show this help
 ```
 
 `aegis report` re-renders a catalogued scan from its `report.json`; it does not re-run any tool. Formats: `md` (default, GitHub-flavoured tables), `html` (the same self-contained page `scan` writes), `sarif` (SARIF 2.1.0) and `json` (the `aegis/v2` document as stored).
 
+`--min-severity` and `--limit` narrow the **listed** findings in every format: only findings at that severity or worse, worst first, at most `n`. The severity counts (`counts` in JSON, the header in Markdown and HTML) still describe the whole scan, and the Markdown says `Showing N of M findings`. `aegis report latest --min-severity high --limit 20` is the short read an agent wants after a scan.
+
 | Exit | Meaning |
 |------|---------|
 | 0 | Rendered |
 | 1 | No run matches, or the run has no readable `report.json` (runs catalogued before this change only have HTML, SARIF and `summary.json`) |
-| 2 | Usage error (missing `<run>`, unknown flag, unsupported `--format`) |
+| 2 | Usage error (missing `<run>`, unknown flag, unsupported `--format`, unknown `--min-severity`, `--limit` not a positive integer) |
 
 The old behaviour (convert `.aegis/audit.jsonl` `aegis/v1` events to SARIF, `--input`) is removed together with the `aegis/v1` event model.
 
@@ -177,7 +197,9 @@ Auto-update of provisioned tools before a scan is **off** unless `AEGIS_TOOLS_AU
 | `AEGIS_HOME` | Catalog root (default `~/.aegis`) |
 | `AEGIS_TOOLS_DIR` | Provisioned binary root (default `~/.aegis/bin`) |
 | `AEGIS_TOOLS_AUTO_UPDATE` | Set to `1` to let a scan re-install a provisioned tool that is not at its pin. Any other value, or unset, means off |
-| `AEGIS_BIN` | Used only by `deploy/cron/aegis-scan.sh`. Default: `bun $HOME/projects/aegis-security-agent/dist/cli/index.js` |
+| `AEGIS_BIN` | Used by `deploy/cron/aegis-scan.sh` (default: `bun $HOME/projects/aegis-security-agent/dist/cli/index.js`) and by the Claude Code plugin's `plugin/scripts/aegis` (first choice when set). A command line, split on spaces |
+| `AEGIS_SOURCE` | Used only by the Claude Code plugin: a checkout of this repository, run as `bun $AEGIS_SOURCE/src/cli/index.ts` |
+| `NO_COLOR` / `FORCE_COLOR` | Turn ANSI colour off / on (default: on only when stdout is a terminal) |
 | `AEGIS_NOTIFY_CMD` | Used only by the cron wrapper. Command run after the batch, with the highest scan exit code and the target count |
 
 ## Planned commands (not implemented)

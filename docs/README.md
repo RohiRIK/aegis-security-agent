@@ -14,6 +14,11 @@ Aegis is a scan-and-report orchestrator. It reports findings and never blocks. T
 - [SECURITY-HARDENING.md](SECURITY-HARDENING.md) — scan-path hardening (canonicalization, secret handling, cache and catalog permissions)
 - [examples/pre-commit-trufflehog.yaml](examples/pre-commit-trufflehog.yaml) — optional hook, pin 3.95.2, `--no-verification --no-update`
 
+## Claude Code plugin
+
+- [../plugin/](../plugin/) — report-only plugin: `/aegis:scan`, `/aegis:report`, the `aegis:guide` skill and an optional background scan (see the README's "Claude Code plugin" section)
+- [../plugin/skills/guide/SKILL.md](../plugin/skills/guide/SKILL.md) — how and when to use Aegis, written for an agent
+
 ## Agent and skill prompts
 
 Shipped with the package (`package.json` `files`):
