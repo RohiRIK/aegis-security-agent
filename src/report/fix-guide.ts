@@ -78,7 +78,7 @@ export type Recommendation = {
 
 const NO_FINDING_ADVICE: Record<string, string> = {
   semgrep: "No SAST findings. Add project-specific rules (`--config .semgrep/`) to cover your own invariants.",
-  trivy: "No HIGH/CRITICAL dependency CVEs. Keep the vulnerability DB fresh — results are only as current as the last DB pull.",
+  trivy: "No HIGH/CRITICAL dependency CVEs and no MEDIUM+ IaC misconfigurations. Keep the vulnerability DB fresh — results are only as current as the last DB pull.",
   trufflehog: "No verified secrets. Verification needs network access; a fully offline run can only report unverified pattern hits.",
   gitleaks: "No gitleaks hits.",
   njsscan: "No njsscan findings.",

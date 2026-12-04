@@ -42,6 +42,7 @@ import {
   type ScannerSelection,
 } from "./rules-config.ts";
 import { parseSemgrepFindings, semgrepToNormalized, semgrepWarnings, trivyToNormalized, trufflehogToNormalized } from "./security.ts";
+import { semgrepPacksFor } from "./semgrep-packs.ts";
 import { tallySeverities } from "./severity.ts";
 import type { ScanReport, ScannerRun } from "../report/types.ts";
 
@@ -155,21 +156,39 @@ type ExternalSpec = {
   warnings?: (stdout: string, dir: string) => string | undefined;
 };
 
-function externalSpecs(opts: { verifySecrets: boolean }): ExternalSpec[] {
+/**
+ * Trivy filesystem scan: dependency CVEs and IaC misconfigurations in one run,
+ * so the target is walked and Trivy's databases are loaded once.
+ *
+ * `--severity` is the floor for *both* scanners, so it is set to MEDIUM for the
+ * misconfiguration checks: many network-exposure checks Aegis exists to
+ * surface are MEDIUM in Trivy (a Dockerfile exposing port 22, a container that
+ * may run as root or escalate privileges), and IaC checks are specific enough
+ * per file that MEDIUM is signal rather than noise. LOW checks (mostly
+ * hygiene: missing descriptions, resource limits) stay out. Dependency CVEs
+ * stay at HIGH,CRITICAL as before: the MEDIUM CVEs this run also returns are
+ * dropped by the parser (`minVulnSeverity`), since a lockfile easily carries
+ * dozens of them.
+ */
+export function trivyFsArgs(dir: string): string[] {
+  return ["fs", "--scanners", "vuln,misconfig", "--severity", "MEDIUM,HIGH,CRITICAL", "--format", "json", dir];
+}
+
+function externalSpecs(opts: { verifySecrets: boolean; semgrepPacks: readonly string[] }): ExternalSpec[] {
   return [
     {
       tool: "semgrep",
-      detail: `rule packs: ${SEMGREP_CONFIGS.join(", ")} (fetched from the registry at run time) — ERROR-severity results only`,
-      run: (dir, timeoutMs) => wrapSemgrep(dir, { timeoutMs }),
+      detail: `rule packs: ${opts.semgrepPacks.join(", ")} (fetched from the registry at run time; language / IaC packs added for files found in the target) — ERROR-severity results only`,
+      run: (dir, timeoutMs) => wrapSemgrep(dir, { timeoutMs, configs: opts.semgrepPacks }),
       parse: (stdout, dir) => semgrepToNormalized(parseSemgrepFindings(stdout), dir, dir),
       warnings: (stdout, dir) => semgrepWarnings(stdout, dir),
     },
     {
       tool: "trivy",
-      detail: "dependency CVEs from lockfiles — severity HIGH,CRITICAL",
-      run: (dir, timeoutMs) =>
-        wrapTrivy(["fs", "--scanners", "vuln", "--severity", "HIGH,CRITICAL", "--format", "json", dir], { timeoutMs }),
-      parse: (stdout) => trivyToNormalized(stdout, ""),
+      detail:
+        "dependency CVEs from lockfiles (HIGH,CRITICAL) and IaC misconfigurations in Terraform, CloudFormation, Kubernetes, Helm and Dockerfiles (MEDIUM,HIGH,CRITICAL)",
+      run: (dir, timeoutMs) => wrapTrivy(trivyFsArgs(dir), { timeoutMs }),
+      parse: (stdout) => trivyToNormalized(stdout, "", { minVulnSeverity: "high" }),
     },
     {
       tool: "trufflehog",
@@ -365,7 +384,12 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
   const selection = options?.selection ?? emptySelection();
   const config = options?.trustTargetConfig ? await loadRulesConfig(dir) : defaultRulesConfig();
   const locate = options?.locate ?? defaultLocator;
-  const specs = externalSpecs({ verifySecrets: options?.verifySecrets ?? false });
+  // The pack walk only runs when Semgrep will; a skipped row lists the base packs.
+  const semgrepPacks =
+    isScannerEnabled("semgrep", selection, config) && locate("semgrep")
+      ? await semgrepPacksFor(dir, { excludePaths: config.exclude_paths })
+      : [...SEMGREP_CONFIGS];
+  const specs = externalSpecs({ verifySecrets: options?.verifySecrets ?? false, semgrepPacks });
 
   const [builtinResult, ...externals] = await Promise.all([
     runBuiltins(dir, selection, config, options?.trustTargetConfig ?? false),

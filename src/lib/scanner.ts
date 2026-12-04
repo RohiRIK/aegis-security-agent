@@ -402,23 +402,35 @@ export type WrapOptions = {
   timeoutMs?: number;
 };
 
-/** Semgrep rule packs fetched from the registry at runtime (never vendored). */
+/**
+ * Semgrep rule packs fetched from the registry at runtime (never vendored) and
+ * always passed. Language / IaC packs are added on top of these when the
+ * target holds matching files (see `core/semgrep-packs.ts`).
+ */
 // `p/javascript` adds the Express / Sequelize / Node rules (SQL injection via
 // `sequelize.query` template strings, code-string concatenation) that the two
 // generic packs do not carry; Semgrep only runs it on JS / TS files.
 export const SEMGREP_CONFIGS = ["p/security-audit", "p/secrets", "p/javascript"] as const;
 
-/** Pure argv for the Semgrep scan. `--metrics=off` stops Semgrep's usage telemetry. */
-const SEMGREP_SCAN_FLAGS = [...SEMGREP_CONFIGS.map((c) => `--config=${c}`), "--json", "--metrics=off"] as const;
-
-export function semgrepArgv(bin: string, filePath: string): string[] {
-  return [bin, "scan", ...SEMGREP_SCAN_FLAGS, filePath];
+/** Pure flags for the Semgrep scan. `--metrics=off` stops Semgrep's usage telemetry. */
+export function semgrepScanFlags(configs: readonly string[] = SEMGREP_CONFIGS): string[] {
+  return [...configs.map((c) => `--config=${c}`), "--json", "--metrics=off"];
 }
 
-export async function wrapSemgrep(filePath: string, options?: WrapOptions): Promise<ScannerResult> {
-  // Derived from SEMGREP_CONFIGS via SEMGREP_SCAN_FLAGS so a pack cannot drift
-  // out of the cache key (p/javascript was previously missing).
-  const config = SEMGREP_SCAN_FLAGS.join("|");
+export function semgrepArgv(bin: string, filePath: string, configs: readonly string[] = SEMGREP_CONFIGS): string[] {
+  return [bin, "scan", ...semgrepScanFlags(configs), filePath];
+}
+
+export type SemgrepWrapOptions = WrapOptions & {
+  /** Rule packs to run; defaults to `SEMGREP_CONFIGS`. */
+  configs?: readonly string[];
+};
+
+export async function wrapSemgrep(filePath: string, options?: SemgrepWrapOptions): Promise<ScannerResult> {
+  const configs = options?.configs ?? SEMGREP_CONFIGS;
+  // The cache key is built from the exact flags passed, so the packs chosen
+  // for this target (which depend on its contents) cannot drift out of it.
+  const config = semgrepScanFlags(configs).join("|");
   const { key, cached } = await readScannerCache("semgrep", config, [filePath]);
 
   if (cached) {
@@ -426,7 +438,7 @@ export async function wrapSemgrep(filePath: string, options?: WrapOptions): Prom
   }
 
   const result = await scannerRunner.runScannerWithTimeout(
-    semgrepArgv(await resolveScanner("semgrep"), filePath),
+    semgrepArgv(await resolveScanner("semgrep"), filePath, configs),
     options?.timeoutMs ?? SCANNER_BUDGETS.semgrep,
   );
 

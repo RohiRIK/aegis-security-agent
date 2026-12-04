@@ -7,7 +7,7 @@ import * as manager from "../lib/provisioner/manager.ts";
 import { scannerRunner } from "../lib/scanner.ts";
 import { gitleaksToNormalized, njsscanToNormalized } from "./external-scanners.ts";
 import { parseSemgrepFindings, semgrepToNormalized, trufflehogToNormalized } from "./security.ts";
-import { cappedWarning, classifyResult, noFilesWarning, overflowedFamilies, scanDirectory, summarizeStderr, type ToolLocator } from "./orchestrator.ts";
+import { cappedWarning, classifyResult, noFilesWarning, overflowedFamilies, scanDirectory, summarizeStderr, trivyFsArgs, type ToolLocator } from "./orchestrator.ts";
 import { emptySelection } from "./rules-config.ts";
 
 const nothingInstalled: ToolLocator = () => null;
@@ -410,5 +410,83 @@ describe("scanDirectory — round-3 fixes", () => {
     const key = report.findings.find((f) => f.ruleId === "gitleaks-replacement/private-key-block");
     expect(key?.severity).toBe("critical");
     expect(key?.context).toBeUndefined();
+  });
+});
+
+describe("scanDirectory — IaC misconfiguration and Semgrep packs", () => {
+  const trivyFixture = () => Bun.file(join(import.meta.dir, "fixtures", "trivy-fs-vuln-misconfig.json")).text();
+  const ok = (stdout: string) => ({ status: "ok" as const, exitCode: 0, stdout, stderr: "", degraded: false, durationMs: 1 });
+
+  test("Trivy runs vuln and misconfig in one run; misconfigs MEDIUM+, CVEs HIGH+", async () => {
+    const dir = await tempRepo({ "main.tf": "# placeholder\n" });
+    const ensure = spyOn(manager, "ensureLatest").mockResolvedValue(undefined);
+    const run = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue(ok(await trivyFixture()));
+    try {
+      const report = await scanDirectory(dir, {
+        locate: (tool) => (tool === "trivy" ? "/fake/trivy" : null),
+        selection: { ...emptySelection(), only: ["trivy"] },
+      });
+      const [argv] = run.mock.calls[0] as [string[], number];
+      expect(argv.slice(1)).toEqual(trivyFsArgs(dir));
+      expect(argv).toContain("vuln,misconfig");
+      expect(argv).toContain("MEDIUM,HIGH,CRITICAL");
+
+      const trivy = report.findings.filter((f) => f.scanner === "trivy");
+      expect(trivy.find((f) => f.ruleId === "AWS-0107")).toMatchObject({ location: { file: "main.tf", startLine: 7 }, severity: "high" });
+      expect(trivy.find((f) => f.ruleId === "DS-0004")?.severity).toBe("medium");
+      expect(trivy.some((f) => f.ruleId === "CVE-2099-0001")).toBe(true);
+      expect(trivy.some((f) => f.ruleId === "CVE-2099-0002")).toBe(false);
+      expect(report.scanners.find((s) => s.name === "trivy")!.detail).toContain("misconfigurations");
+    } finally {
+      run.mockRestore();
+      ensure.mockRestore();
+    }
+  });
+
+  test("exclude_paths drops misconfig findings like any other tool's", async () => {
+    const dir = await tempRepo({ "aegis-rules.json": JSON.stringify({ exclude_paths: ["k8s/"] }) });
+    const ensure = spyOn(manager, "ensureLatest").mockResolvedValue(undefined);
+    const run = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue(ok(await trivyFixture()));
+    try {
+      const report = await scanDirectory(dir, {
+        locate: (tool) => (tool === "trivy" ? "/fake/trivy" : null),
+        selection: { ...emptySelection(), only: ["trivy"] },
+        trustTargetConfig: true,
+      });
+      const files = report.findings.map((f) => f.location?.file);
+      expect(files).not.toContain("k8s/pod.yaml");
+      expect(files).toContain("main.tf");
+    } finally {
+      run.mockRestore();
+      ensure.mockRestore();
+    }
+  });
+
+  test("Semgrep gets the packs for the files in the target, and the row lists them", async () => {
+    const dir = await tempRepo({ "app.py": "print(1)\n", "main.tf": "\n", "index.js": "1\n" });
+    const ensure = spyOn(manager, "ensureLatest").mockResolvedValue(undefined);
+    const run = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue(ok(JSON.stringify({ results: [] })));
+    try {
+      const report = await scanDirectory(dir, {
+        locate: (tool) => (tool === "semgrep" ? "/fake/semgrep" : null),
+        selection: { ...emptySelection(), only: ["semgrep"] },
+      });
+      const [argv] = run.mock.calls[0] as [string[], number];
+      expect(argv.filter((a) => a.startsWith("--config="))).toEqual([
+        "--config=p/security-audit", "--config=p/secrets", "--config=p/javascript", "--config=p/python", "--config=p/terraform",
+      ]);
+      expect(report.scanners.find((s) => s.name === "semgrep")!.detail).toContain("p/python, p/terraform");
+    } finally {
+      run.mockRestore();
+      ensure.mockRestore();
+    }
+  });
+
+  test("a skipped Semgrep lists only the base packs", async () => {
+    const dir = await tempRepo({ "app.py": "print(1)\n" });
+    const report = await scanDirectory(dir, { locate: nothingInstalled });
+    const semgrep = report.scanners.find((s) => s.name === "semgrep")!;
+    expect(semgrep.detail).toContain("p/security-audit, p/secrets, p/javascript");
+    expect(semgrep.detail).not.toContain("p/python");
   });
 });

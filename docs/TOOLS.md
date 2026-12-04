@@ -13,7 +13,21 @@ A core tool that is not installed is reported as **skipped (not installed)** wit
 ### Semgrep
 
 - **What it does:** Static analysis of source code against rule packs.
-- **How Aegis runs it today:** `semgrep scan --config=p/security-audit --config=p/secrets --config=p/javascript --json --metrics=off <dir>`. Only findings with Semgrep severity `ERROR` are kept. CWE and OWASP ids are read from each rule's metadata.
+- **How Aegis runs it today:** `semgrep scan --config=p/security-audit --config=p/secrets --config=p/javascript [--config=<pack> …] --json --metrics=off <dir>`. Only findings with Semgrep severity `ERROR` are kept. CWE and OWASP ids are read from each rule's metadata.
+- **Packs added from the target's contents:** before the scan, a bounded walk of the target (at most 20,000 entries, 8 directories deep, skipping the same vendored and build directories as the built-in scan, plus `exclude_paths`; symlinks are not followed) adds a pack for each kind of file it finds:
+
+  | Files found | Pack added |
+  |-------------|------------|
+  | `*.py` | `p/python` |
+  | `*.go` | `p/golang` |
+  | `*.java` | `p/java` |
+  | `*.ts`, `*.tsx`, `*.mts`, `*.cts` (not `*.d.ts`) | `p/typescript` |
+  | `Dockerfile`, `Dockerfile.*`, `Containerfile`, `*.dockerfile` | `p/dockerfile` |
+  | `docker-compose*.yml`, `compose*.yaml` | `p/docker-compose` |
+  | A YAML file whose first 4 KB has top-level `apiVersion:` and `kind:` keys (at most 200 files are read), or a Helm `Chart.yaml` | `p/kubernetes` |
+  | `*.tf` | `p/terraform` |
+
+  The packs used are listed in the Semgrep row of the report. Many rules in the IaC packs are `WARNING` severity, which the `ERROR`-only filter drops; Trivy (below) is the main IaC check.
 - **Licence:** The Semgrep engine is LGPL. Registry rules are fetched at runtime under the Semgrep Rules License; Aegis does not vendor rule text.
 - **Network:** Downloads rule packs from the Semgrep registry when those configs are used. `--metrics=off` turns off Semgrep's usage metrics. Your source stays on the machine. Results may be cached under `<cwd>/.aegis/scan-cache` (`0700` / `0600`, TTL 10 minutes).
 - **Install:** Manifest pin **1.158.0**: `pipx install semgrep==1.158.0`, falling back to `uv tool install semgrep==1.158.0`. Python tools are pinned **by version only**: there is no archive hash to check (unlike Trivy and TruffleHog), so integrity rests on PyPI and your pip configuration.
@@ -21,12 +35,15 @@ A core tool that is not installed is reported as **skipped (not installed)** wit
 
 ### Trivy
 
-- **What it does:** Looks up known vulnerabilities in lockfiles and images, and can also check IaC / misconfig (that mode is not enabled today).
-- **How Aegis runs it today:** `trivy fs --scanners vuln --severity HIGH,CRITICAL --format json <dir>` — dependency CVEs at HIGH and CRITICAL only. Secret and misconfig scanners are not passed.
+- **What it does:** Looks up known vulnerabilities in lockfiles and images, and checks infrastructure-as-code for misconfigurations.
+- **How Aegis runs it today:** `trivy fs --scanners vuln,misconfig --severity MEDIUM,HIGH,CRITICAL --format json <dir>`, one run for both scanners. Trivy's secret scanner is not passed.
+  - **Dependency CVEs:** HIGH and CRITICAL only, as before (the MEDIUM CVEs that the shared `--severity` floor also returns are dropped). The lockfile is the finding's `file`; CWE ids come from Trivy's advisory data.
+  - **Misconfigurations:** MEDIUM and up, from Trivy's built-in checks for Terraform, CloudFormation, Kubernetes manifests, Helm charts and Dockerfiles. Examples: security groups open to `0.0.0.0/0` (`AWS-0107`), `hostNetwork: true` (`KSV-0009`), a container that runs as root or can escalate privileges (`KSV-0012`, `KSV-0001`), a Dockerfile with no non-root `USER` (`DS-0002`) or exposing port 22 (`DS-0004`). MEDIUM is included because many network-exposure and privilege checks are MEDIUM in Trivy; LOW checks (mostly hygiene) are left out. Each finding carries the file, the line Trivy blames (`CauseMetadata.StartLine`, when it gives one), Trivy's check id as `ruleId` (`ID`, or `AVDID` on older Trivy), the check title plus Trivy's message naming the resource, and Trivy's `Resolution` with the check's documentation link as the fix. Only failed checks are reported. The source lines Trivy quotes (`CauseMetadata.Code`) are never copied into a finding.
+  - **Not covered:** Docker Compose files (Trivy has no Compose checks; Semgrep's `p/docker-compose` pack is added instead), and checks that need the whole cluster, such as a namespace with no `NetworkPolicy`.
 - **Licence:** Apache-2.0.
-- **Network:** Downloads Trivy's vulnerability database. Your project is not uploaded. Stdout may be cached under `<cwd>/.aegis/scan-cache` (TTL 1 hour).
+- **Network:** Downloads Trivy's vulnerability database and its misconfiguration checks bundle (from `ghcr.io`); if the checks bundle cannot be downloaded, Trivy falls back to the checks built into the binary. Your project is not uploaded. Stdout may be cached under `<cwd>/.aegis/scan-cache` (TTL 1 hour).
 - **Install:** Manifest pin **0.70.0**, sha256-pinned GitHub release archives into `~/.aegis/bin/trivy/0.70.0/<platform>/`, on every platform (also when `brew` is present).
-- **If missing:** **skipped (not installed)**. CWE ids come from Trivy's advisory data; the lockfile is the finding's `file`.
+- **If missing:** **skipped (not installed)**; neither dependency CVEs nor IaC misconfigurations are checked.
 
 ### TruffleHog
 

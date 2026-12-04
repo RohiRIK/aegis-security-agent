@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import type { Severity, NormalizedFinding } from "./findings.ts";
+import { severityRank, type Severity, type NormalizedFinding } from "./findings.ts";
 import { toRelativePath } from "./dedupe.ts";
 
 // ---------------------------------------------------------------------------
@@ -130,11 +130,44 @@ type TrivyVulnerability = {
   CweIDs?: unknown;
 };
 
+/**
+ * One entry of `Results[].Misconfigurations[]` (`trivy fs --scanners misconfig`).
+ * Trivy 0.70 reports ids such as `KSV-0009` / `AWS-0107` / `DS-0002` in `ID`;
+ * older releases put the `AVD-…` form in `AVDID`. `CauseMetadata.Code` quotes the
+ * offending source lines and is deliberately never read.
+ */
+type TrivyMisconfiguration = {
+  ID?: string;
+  AVDID?: string;
+  Title?: string;
+  Description?: string;
+  Message?: string;
+  Resolution?: string;
+  Severity?: string;
+  PrimaryURL?: string;
+  Status?: string;
+  CauseMetadata?: {
+    Resource?: string;
+    StartLine?: number;
+    EndLine?: number;
+  };
+};
+
 type TrivyOutput = {
   Results?: Array<{
     Target?: string;
     Vulnerabilities?: TrivyVulnerability[];
+    Misconfigurations?: TrivyMisconfiguration[];
   }>;
+};
+
+export type TrivyNormalizeOptions = {
+  /**
+   * Drop dependency vulnerabilities below this severity. Used when one Trivy
+   * run asks for a lower `--severity` floor (for misconfigurations) than Aegis
+   * reports for CVEs. Misconfigurations are never filtered here.
+   */
+  minVulnSeverity?: Severity;
 };
 
 function computeFingerprint(parts: string[]): string {
@@ -191,7 +224,7 @@ export function semgrepToNormalized(findings: SemgrepFinding[], filePath: string
   });
 }
 
-export function trivyToNormalized(stdout: string, packageName: string): NormalizedFinding[] {
+export function trivyToNormalized(stdout: string, packageName: string, options?: TrivyNormalizeOptions): NormalizedFinding[] {
   let parsed: TrivyOutput;
   try {
     parsed = JSON.parse(stdout) as TrivyOutput;
@@ -202,7 +235,9 @@ export function trivyToNormalized(stdout: string, packageName: string): Normaliz
   const findings: NormalizedFinding[] = [];
   for (const result of parsed?.Results ?? []) {
     const target = typeof result.Target === "string" && result.Target.length > 0 ? result.Target : undefined;
-    for (const vuln of result.Vulnerabilities ?? []) {
+    for (const vuln of Array.isArray(result.Vulnerabilities) ? result.Vulnerabilities : []) {
+      const severity = mapTrivySeverity(vuln.Severity ?? "UNKNOWN");
+      if (options?.minVulnSeverity && severityRank(severity) > severityRank(options.minVulnSeverity)) continue;
       const ruleId = vuln.VulnerabilityID ?? "unknown";
       const pkg = vuln.PkgName ?? packageName;
       const version = vuln.InstalledVersion ? `@${vuln.InstalledVersion}` : "";
@@ -211,7 +246,7 @@ export function trivyToNormalized(stdout: string, packageName: string): Normaliz
         scanner: "trivy" as const,
         ruleId,
         message: vuln.Title || `${ruleId} in ${pkg}`,
-        severity: mapTrivySeverity(vuln.Severity ?? "UNKNOWN"),
+        severity,
         package: `${pkg}${version}`,
         ...(pkg ? { packageName: pkg } : {}),
         ...(vuln.InstalledVersion ? { installedVersion: vuln.InstalledVersion } : {}),
@@ -222,8 +257,72 @@ export function trivyToNormalized(stdout: string, packageName: string): Normaliz
         ...(cwe.length > 0 ? { cwe } : {}),
       });
     }
+    if (target) {
+      for (const misconf of Array.isArray(result.Misconfigurations) ? result.Misconfigurations : []) {
+        const finding = trivyMisconfigToNormalized(misconf, target);
+        if (finding) findings.push(finding);
+      }
+    }
   }
   return findings;
+}
+
+function nonEmpty(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function positiveLine(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
+/**
+ * One failed Trivy IaC check (Terraform, CloudFormation, Kubernetes, Helm,
+ * Dockerfile, …) as an Aegis finding. Passing checks (`Status` other than
+ * `FAIL`, only present with `--include-non-failures`) are dropped.
+ *
+ * - `ruleId` is Trivy's check id (`KSV-0009`, `AWS-0107`, `DS-0002`), falling
+ *   back to the `AVD-…` id older releases report.
+ * - `message` is the check title, plus Trivy's instance message when it says
+ *   something the title does not (it names the resource, e.g. the pod).
+ * - `fix` is the check's `Resolution`, with its documentation link.
+ * - The fingerprint covers file, line and resource but not the wording, so a
+ *   Trivy update that rewords a check keeps the finding's identity.
+ */
+function trivyMisconfigToNormalized(misconf: TrivyMisconfiguration, target: string): NormalizedFinding | undefined {
+  if (!misconf || typeof misconf !== "object") return undefined;
+  const status = nonEmpty(misconf.Status);
+  if (status && status.toUpperCase() !== "FAIL") return undefined;
+
+  const ruleId = nonEmpty(misconf.ID) ?? nonEmpty(misconf.AVDID) ?? "trivy-misconfig";
+  const title = nonEmpty(misconf.Title) ?? nonEmpty(misconf.Description) ?? ruleId;
+  const detail = nonEmpty(misconf.Message);
+  const message = detail && detail !== title ? `${title} — ${detail}` : title;
+
+  const cause = misconf.CauseMetadata && typeof misconf.CauseMetadata === "object" ? misconf.CauseMetadata : {};
+  const startLine = positiveLine(cause.StartLine);
+  const endLine = startLine != null ? positiveLine(cause.EndLine) : undefined;
+  const resource = nonEmpty(cause.Resource) ?? "";
+
+  const resolution = nonEmpty(misconf.Resolution);
+  const url = nonEmpty(misconf.PrimaryURL);
+  const fix = resolution
+    ? `${resolution}${/[.!?]$/.test(resolution) ? "" : "."}${url ? ` See ${url}` : ""}`
+    : `Review the configuration against Trivy check ${ruleId}${url ? ` (${url})` : ""}.`;
+
+  return {
+    scanner: "trivy" as const,
+    ruleId,
+    message,
+    severity: mapTrivySeverity(misconf.Severity ?? "UNKNOWN"),
+    location: {
+      file: target,
+      ...(startLine != null ? { startLine } : {}),
+      ...(endLine != null && endLine >= startLine! ? { endLine } : {}),
+    },
+    // "misconfig" keeps these apart from the vulnerability fingerprints above.
+    fingerprint: computeFingerprint(["trivy", "misconfig", ruleId, target, String(startLine ?? 0), resource]),
+    fix,
+  };
 }
 
 // ---------------------------------------------------------------------------
