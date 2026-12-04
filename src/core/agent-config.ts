@@ -45,9 +45,46 @@ const KIND_BY_PATH: [RegExp, AgentConfigKind][] = [
   [/(?:^|\/)\.claude-plugin\/marketplace\.json$/, "marketplace"],
 ];
 
-/** The kind of agent-config file at a repo-relative POSIX path, or undefined. */
-export function agentConfigKind(path: string): AgentConfigKind | undefined {
+/** A settings file outside `.claude/`, such as a dotfiles repo that mirrors `~/.claude` at its root. */
+const BARE_SETTINGS_PATH = /(?:^|\/)settings(?:\.local)?\.json$/;
+
+/** Hook events only Claude Code settings carry. */
+const CLAUDE_HOOK_EVENTS = new Set([
+  "PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SubagentStop", "SessionStart", "SessionEnd",
+  "Notification", "PreCompact",
+]);
+
+/** Top-level keys only Claude Code settings carry. */
+const CLAUDE_SETTINGS_KEYS = [
+  "skipDangerousModePermissionPrompt", "enableAllProjectMcpServers", "enabledMcpjsonServers", "enabledPlugins",
+  "apiKeyHelper",
+];
+
+/**
+ * Whether a JSON document reads as Claude Code settings: the settings schema,
+ * a key only those settings have, a `permissions` block with allow / deny / ask /
+ * defaultMode, or `hooks` keyed by Claude Code events. Used for `settings.json`
+ * files outside `.claude/`, where the path alone could be any tool's settings.
+ */
+export function looksLikeClaudeSettings(content: string): boolean {
+  const root = parseJsonc(content);
+  if (!isObject(root)) return false;
+  if (typeof root.$schema === "string" && root.$schema.includes("claude-code-settings")) return true;
+  if (CLAUDE_SETTINGS_KEYS.some((key) => key in root)) return true;
+  const permissions = root.permissions;
+  if (isObject(permissions) && ["allow", "deny", "ask", "defaultMode"].some((key) => key in permissions)) return true;
+  const hooks = root.hooks;
+  return isObject(hooks) && Object.keys(hooks).some((event) => CLAUDE_HOOK_EVENTS.has(event));
+}
+
+/**
+ * The kind of agent-config file at a repo-relative POSIX path, or undefined.
+ * With `content`, a `settings.json` outside `.claude/` counts as settings when
+ * {@link looksLikeClaudeSettings} says so; without it only the path decides.
+ */
+export function agentConfigKind(path: string, content?: string): AgentConfigKind | undefined {
   for (const [re, kind] of KIND_BY_PATH) if (re.test(path)) return kind;
+  if (content !== undefined && BARE_SETTINGS_PATH.test(path) && looksLikeClaudeSettings(content)) return "settings";
   return undefined;
 }
 
@@ -695,6 +732,7 @@ function referencedScripts(path: string, kind: AgentConfigKind, commands: string
   // .claude/settings.json one level below the project root.
   const pluginRoot = kind === "hooks" || kind === "plugin" ? posix.dirname(dir) : undefined;
   const projectRoot = kind === "settings" ? posix.dirname(dir) : ".";
+  const homeMirror = kind === "settings" && posix.basename(dir) !== ".claude" ? dir : undefined;
   const out = new Set<string>();
   const add = (base: string, sub: string) => {
     const rel = posix.normalize(posix.join(base, sub));
@@ -707,16 +745,25 @@ function referencedScripts(path: string, kind: AgentConfigKind, commands: string
       if (base != null) add(base, (m[2] as string).slice(1));
     }
     for (const m of command.matchAll(/(?:^|[\s"'])(\.claude\/hooks\/[\w.@+\/-]+)/g)) add(projectRoot, m[1] as string);
+    // A settings.json outside .claude/ is a mirror of ~/.claude (a dotfiles repo):
+    // its hooks name scripts by their home path, which maps onto the mirror.
+    if (homeMirror != null) {
+      for (const m of command.matchAll(/(?:~|\$\{?HOME\}?|\/(?:Users|home)\/[\w.-]+)\/\.claude((?:\/[\w.@+-]+)+)/g)) {
+        const sub = posix.normalize((m[1] as string).slice(1));
+        if (sub !== ".." && !sub.startsWith("../")) add(homeMirror, sub); // stays inside the mirror
+      }
+    }
   }
   return [...out];
 }
 
 /**
  * Scans one agent-config file. `path` is repo-relative (POSIX) and is only used
- * for the finding location and to decide the file kind; nothing is read here.
+ * for the finding location and, with the content, to decide the file kind;
+ * nothing is read here.
  */
 export function scanAgentConfig(path: string, content: string, options: AgentConfigScanOptions = {}): AgentConfigScan {
-  const kind = agentConfigKind(path);
+  const kind = agentConfigKind(path, content);
   if (!kind) return { findings: [], scripts: [] };
   const lines = content.split("\n");
   const emitter = new Emitter(path, lines, options);

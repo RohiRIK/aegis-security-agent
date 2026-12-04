@@ -1,6 +1,7 @@
 import { SEVERITY_ORDER, severityRank, type NormalizedFinding } from "../core/findings.ts";
 import { contextNote } from "../core/path-context.ts";
 import { coverageRows } from "./coverage.ts";
+import { projectRows } from "./project.ts";
 import { fixGuidance } from "./fix-guide.ts";
 import type { ScanReport } from "./types.ts";
 
@@ -52,6 +53,14 @@ export function renderReportMarkdown(report: ScanReport, options: MarkdownOption
   if (report.skipped && report.skipped.length > 0) lines.push(`- Skipped (not installed): ${report.skipped.map(escapeMdCell).join(", ")}`);
   lines.push("");
 
+  const project = projectRows(report);
+  if (project.length > 0) {
+    lines.push("## Project");
+    lines.push("");
+    for (const row of project) lines.push(`- **${row.label}:** ${escapeMdCell(row.value)}`);
+    lines.push("");
+  }
+
   const coverage = coverageRows(report);
   if (coverage.length > 0) {
     lines.push("## Coverage");
@@ -77,7 +86,7 @@ export function renderReportMarkdown(report: ScanReport, options: MarkdownOption
     );
     for (const f of sorted) {
       lines.push(
-        `| ${escapeMdCell(f.severity)}${contextNote(f) ? ` (${escapeMdCell(contextNote(f)!)})` : ""} | ${escapeMdCell(f.ruleId)}<br>${escapeMdCell(f.message)} | ${escapeMdCell(location(f))} | ${escapeMdCell((f.tools ?? [f.scanner]).join(", "))} | ${escapeMdCell((f.cwe ?? []).join(", ") || "—")} | ${escapeMdCell(fixGuidance(f))} |`,
+        `| ${escapeMdCell(f.severity)}${contextNote(f) ? ` (${escapeMdCell(contextNote(f)!)})` : ""}${f.projectNote ? ` (${escapeMdCell(f.projectNote)})` : ""} | ${escapeMdCell(f.ruleId)}<br>${escapeMdCell(f.message)} | ${escapeMdCell(location(f))} | ${escapeMdCell((f.tools ?? [f.scanner]).join(", "))} | ${escapeMdCell((f.cwe ?? []).join(", ") || "—")} | ${escapeMdCell(fixGuidance(f))} |`,
       );
     }
   }

@@ -9,6 +9,7 @@ import { findingsToSarif } from "../sarif/builder.ts";
 import { USAGE_EXIT_CODE } from "../core/severity.ts";
 import { SEVERITY_ORDER, severityRank, type Severity } from "../core/findings.ts";
 import { expandEqualsFlags } from "./args.ts";
+import { writeStdout } from "../lib/ui.ts";
 
 export const REPORT_FORMATS = ["html", "md", "sarif", "json"] as const;
 export type ReportFormat = (typeof REPORT_FORMATS)[number];
@@ -155,7 +156,7 @@ export async function runReport(flags: ReportFlags): Promise<number> {
     await writePrivateFile(outPath, output);
     process.stderr.write(`[AEGIS] ${flags.format} report written to ${outPath}\n`);
   } else {
-    process.stdout.write(output);
+    await writeStdout(output);
   }
   return 0;
 }

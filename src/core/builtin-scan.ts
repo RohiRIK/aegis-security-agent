@@ -317,9 +317,11 @@ function rejects(
   path: string,
   entropyGate?: number,
   inScripts = false,
+  content = "",
 ): boolean {
   if (rule.pathExcludes?.test(path)) return true;
   if (rule.lineExcludes?.test(line)) return true;
+  if (rule.rejectInFile?.(line, content)) return true;
   if (skipsCommentLine(rule, line, path, inScripts)) return true;
   // A configured gate replaces the rule default only where the rule has one;
   // rules without an entropy gate are shape-exact and must not gain one.
@@ -393,7 +395,7 @@ export function scanContent(
           if (match[0].length === 0) rule.regex.lastIndex++;
 
           const value = matchValue(match);
-          const matched = rejects(rule, value, line, path, entropyGate, scriptLines?.[i] ?? false)
+          const matched = rejects(rule, value, line, path, entropyGate, scriptLines?.[i] ?? false, content)
             ? null
             : rule.classify
               ? rule.classify(value)
@@ -460,7 +462,7 @@ export function scanAgentConfigFile(
   asHookScript = false,
 ): { findings: NormalizedFinding[]; scripts: string[] } {
   if (options?.scanners && !options.scanners.includes("agent-config")) return { findings: [], scripts: [] };
-  if (!asHookScript && !agentConfigKind(path)) return { findings: [], scripts: [] };
+  if (!asHookScript && !agentConfigKind(path, content)) return { findings: [], scripts: [] };
   const startedAt = timings ? performance.now() : 0;
   const scanOptions: AgentConfigScanOptions = {
     severityPin: options?.severityOverrides?.["agent-config"],

@@ -49,6 +49,7 @@ import {
 } from "./rules-config.ts";
 import { parseSemgrepFindings, semgrepToNormalized, semgrepWarnings, trivyToNormalized, trufflehogToNormalized } from "./security.ts";
 import { semgrepPacksFor } from "./semgrep-packs.ts";
+import { applyProjectProfile, detectProjectProfile } from "./project-profile.ts";
 import { tallySeverities } from "./severity.ts";
 import type { CoverageExclusions, ScanReport, ScannerRun } from "../report/types.ts";
 
@@ -473,6 +474,9 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
     ? { changed, scannable: await scannableFiles(dir, changed, isExcluded), verifySecrets: options?.verifySecrets ?? false, semgrepPacks }
     : undefined;
 
+  // What the project is and ships, read before any finding is judged.
+  const project = await detectProjectProfile(dir);
+
   const [builtinResult, ...externals] = await Promise.all([
     runBuiltins(dir, selection, config, options?.trustTargetConfig ?? false, changed),
     ...specs.map((spec) => runExternal(spec, dir, { selection, config, timeoutMs: options?.timeoutMs, locate, diff: diffTargets })),
@@ -485,7 +489,7 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
     ...o,
     findings: o.findings
       .filter((f) => !isExcluded(f.location?.file))
-      .map((f) => withOwaspFromCwe(applyPathContext(relativizeFinding(f, dir, realDir)))),
+      .map((f) => applyProjectProfile(withOwaspFromCwe(applyPathContext(relativizeFinding(f, dir, realDir))), project)),
   }));
 
   const raw = outcomes.flatMap((o) => o.findings);
@@ -514,5 +518,6 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
       excluded: builtinResult.excluded,
       scanners,
     }),
+    project,
   };
 }

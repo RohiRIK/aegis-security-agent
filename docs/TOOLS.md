@@ -13,7 +13,7 @@ A core tool that is not installed is reported as **skipped (not installed)** wit
 ### Semgrep
 
 - **What it does:** Static analysis of source code against rule packs.
-- **How Aegis runs it today:** `semgrep scan --config=p/security-audit --config=p/secrets --config=p/javascript [--config=<pack> …] --json --metrics=off <dir>`. Only findings with Semgrep severity `ERROR` are kept. CWE and OWASP ids are read from each rule's metadata.
+- **How Aegis runs it today:** `semgrep scan --config=p/security-audit --config=p/secrets --config=p/javascript [--config=<pack> …] --json --metrics=off <dir>`. Only findings with Semgrep severity `ERROR` are kept. Aegis sets `SEMGREP_ENABLE_VERSION_CHECK=0` for it (unless you set it yourself) so Semgrep does not ask semgrep.dev for a newer release on every run; the rule packs still come from the registry, so Semgrep needs semgrep.dev at scan time. CWE and OWASP ids are read from each rule's metadata.
 - **Packs added from the target's contents:** before the scan, a bounded walk of the target (at most 20,000 entries, 8 directories deep, skipping the same vendored and build directories as the built-in scan, plus `exclude_paths`; symlinks are not followed) adds a pack for each kind of file it finds:
 
   | Files found | Pack added |
@@ -62,7 +62,7 @@ Seven in-process families, 129 rules in this tree: six regex families, `custom-p
 
 Checks the files that tell a coding agent what to run and what to believe, following the categories of Hermes Agent's Skills Guard (data exfiltration, prompt injection, destructive commands, persistence) and Anthropic's advice to read a plugin's `hooks/hooks.json`, `.mcp.json` and scripts before trusting it. JSON files are parsed (JSONC comments and trailing commas allowed), so a hook `command` is told apart from a `description`. Source: `src/core/agent-config.ts`, rule catalog `src/core/agent-config-rules.ts`.
 
-- **Files:** `**/SKILL.md`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` (any depth), `.claude/settings.json`, `.claude/settings.local.json`, `**/hooks/hooks.json`, `.mcp.json`, `**/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, plus any script a hook runs through `${CLAUDE_PLUGIN_ROOT}/…`, `$CLAUDE_PROJECT_DIR/…` or `.claude/hooks/…` (only if the walk reached it, so `exclude_paths`, `.aegisignore` and `.gitignore` still apply).
+- **Files:** `**/SKILL.md`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` (any depth), `.claude/settings.json`, `.claude/settings.local.json`, any other `settings.json` / `settings.local.json` whose content is Claude Code settings (a dotfiles repo that mirrors `~/.claude`), `**/hooks/hooks.json`, `.mcp.json`, `**/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, plus any script a hook runs through `${CLAUDE_PLUGIN_ROOT}/…`, `$CLAUDE_PROJECT_DIR/…`, `.claude/hooks/…`, or, in such a mirror, `~/.claude/…` (only if the walk reached it, so `exclude_paths`, `.aegisignore` and `.gitignore` still apply).
 
 | Rule | Severity | Fires on |
 |------|----------|----------|

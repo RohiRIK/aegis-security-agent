@@ -189,6 +189,7 @@ export function toAegisFinding(f: NormalizedFinding): AegisFinding {
     ...(f.fixedVersion ? { fixedVersion: f.fixedVersion } : {}),
     ...(f.context ? { context: f.context } : {}),
     ...(f.originalSeverity ? { originalSeverity: f.originalSeverity } : {}),
+    ...(f.projectNote ? { projectNote: f.projectNote } : {}),
   };
 }
 
@@ -206,6 +207,7 @@ export function fromAegisFinding(a: AegisFinding): NormalizedFinding {
     ...(a.fixedVersion ? { fixedVersion: a.fixedVersion } : {}),
     ...(a.context ? { context: a.context } : {}),
     ...(a.originalSeverity ? { originalSeverity: a.originalSeverity } : {}),
+    ...(a.projectNote ? { projectNote: a.projectNote } : {}),
     fingerprint: a.fingerprint,
     ...(a.fix ? { fix: a.fix } : {}),
     ...(a.cwe.length > 0 ? { cwe: a.cwe } : {}),

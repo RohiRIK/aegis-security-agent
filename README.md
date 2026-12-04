@@ -149,7 +149,7 @@ Each scan is saved (unless you pass `--no-catalog`) to:
   summary.json    # counts, tool status, and degraded/skipped tools
 ```
 
-Reports include a **Coverage** section: full or `--diff` mode, the git revision, files scanned and excluded, and which tools ran or were skipped. Set `AEGIS_HOME` to move the catalog. Directories are created `0700` and files `0600`.
+Reports open with a **Project** section (what the repository is and what it publishes, each statement tied to a file and line; "not identified" when the files do not say) and a **Coverage** section: full or `--diff` mode, the git revision, files scanned and excluded, and which tools ran or were skipped. Set `AEGIS_HOME` to move the catalog. Directories are created `0700` and files `0600`.
 
 **Exit codes**
 

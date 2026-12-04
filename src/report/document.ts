@@ -2,6 +2,7 @@ import { fromAegisFinding, toAegisFinding } from "../core/dedupe.ts";
 import type { AegisFinding, PathContext, Severity } from "../core/findings.ts";
 import { countsByTool, emptyCounts, type SeverityCounts, type ToolCounts } from "../core/severity.ts";
 import type { ScanCoverage, ScanReport, ScannerRun } from "./types.ts";
+import type { ProfileEvidence, ProfileFact, ProjectProfile, ReleaseKind, ReleaseTarget, WorkflowProfile } from "../core/project-profile.ts";
 
 export const REPORT_SCHEMA = "aegis/v2";
 
@@ -36,6 +37,8 @@ export type AegisReportDocument = {
   findings: AegisFinding[];
   /** What was and was not examined (added in 0.3; absent in older reports). */
   coverage?: ScanCoverage;
+  /** What the project is and ships, each statement with its evidence (absent in older reports). */
+  project?: ProjectProfile;
 };
 
 export function buildReportDocument(report: ScanReport, aegisVersion: string): AegisReportDocument {
@@ -57,6 +60,7 @@ export function buildReportDocument(report: ScanReport, aegisVersion: string): A
     tools: report.scanners.map((s) => ({ ...s, durationMs: Math.round(s.durationMs) })),
     findings: report.findings.map(toAegisFinding),
     ...(report.coverage ? { coverage: { ...report.coverage, aegisVersion } } : {}),
+    ...(report.project ? { project: report.project } : {}),
   };
 }
 
@@ -99,6 +103,7 @@ export function buildSummary(doc: AegisReportDocument) {
     // Ran, but reported problems of their own (partial coverage).
     warnings: doc.tools.filter((t) => t.warning).map((t) => t.name),
     ...(doc.coverage ? { coverage: doc.coverage } : {}),
+    ...(doc.project ? { project: doc.project } : {}),
   };
 }
 
@@ -174,6 +179,41 @@ function parseCoverage(raw: unknown): ScanCoverage | undefined {
   };
 }
 
+const RELEASE_KINDS: readonly ReleaseKind[] = ["npm", "container", "pypi", "crates", "github-release"];
+
+function parseEvidence(raw: unknown): ProfileEvidence[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(isRecord).map((e) => {
+    const line = optCount(e.line);
+    return { file: str(e.file), ...(line != null ? { line } : {}), text: str(e.text) };
+  });
+}
+
+function parseFacts(raw: unknown): ProfileFact[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(isRecord).map((f) => ({ label: str(f.label), evidence: parseEvidence(f.evidence) }));
+}
+
+/** Rebuilds a project profile from untrusted JSON, or undefined when there is none. */
+function parseProject(raw: unknown): ProjectProfile | undefined {
+  if (!isRecord(raw)) return undefined;
+  const ships: ReleaseTarget[] = (Array.isArray(raw.ships) ? raw.ships.filter(isRecord) : [])
+    .filter((s) => (RELEASE_KINDS as readonly unknown[]).includes(s.kind))
+    .map((s) => ({
+      kind: s.kind as ReleaseKind,
+      ...(optStr(s.name) ? { name: optStr(s.name)! } : {}),
+      workflow: str(s.workflow),
+      evidence: parseEvidence(s.evidence),
+    }));
+  const workflows: WorkflowProfile[] = (Array.isArray(raw.workflows) ? raw.workflows.filter(isRecord) : []).map((w) => ({
+    file: str(w.file),
+    publishes: strList(w.publishes).filter((k): k is ReleaseKind => (RELEASE_KINDS as readonly string[]).includes(k)),
+    writePermissions: strList(w.writePermissions),
+    readOnly: w.readOnly === true,
+  }));
+  return { kinds: parseFacts(raw.kinds), ships, notShipped: parseFacts(raw.notShipped), workflows };
+}
+
 const PATH_CONTEXTS: readonly PathContext[] = ["test", "example", "docs"];
 
 function parseFinding(raw: unknown, index: number): AegisFinding {
@@ -200,6 +240,7 @@ function parseFinding(raw: unknown, index: number): AegisFinding {
       ? { context: raw.context as PathContext }
       : {}),
     ...(raw.originalSeverity != null ? { originalSeverity: severityOf(raw.originalSeverity, `finding ${index} originalSeverity`) } : {}),
+    ...(optStr(raw.projectNote) ? { projectNote: optStr(raw.projectNote)! } : {}),
   };
 }
 
@@ -231,6 +272,7 @@ export function parseReportDocument(text: string): AegisReportDocument {
   const filesScanned = optCount(raw.filesScanned);
   const findings = raw.findings.map(parseFinding);
   const coverage = parseCoverage(raw.coverage);
+  const project = parseProject(raw.project);
   const doc: AegisReportDocument = {
     schema: REPORT_SCHEMA,
     aegisVersion: str(raw.aegisVersion, "unknown"),
@@ -248,6 +290,7 @@ export function parseReportDocument(text: string): AegisReportDocument {
     tools: raw.tools.map(parseTool),
     findings,
     ...(coverage ? { coverage } : {}),
+    ...(project ? { project } : {}),
   };
   // Per-tool counts are derived data: recompute them from the validated
   // findings instead of trusting the file's copy.
@@ -273,5 +316,6 @@ export function reportFromDocument(doc: AegisReportDocument): ScanReport {
     ...(doc.durationMs != null ? { durationMs: doc.durationMs } : {}),
     ...(doc.filesScanned != null ? { filesScanned: doc.filesScanned } : {}),
     ...(doc.coverage ? { coverage: doc.coverage } : {}),
+    ...(doc.project ? { project: doc.project } : {}),
   };
 }

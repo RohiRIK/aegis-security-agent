@@ -1,5 +1,6 @@
 import type { Severity, NormalizedFinding } from "../core/findings.ts";
 import { contextNote } from "../core/path-context.ts";
+import { projectRows } from "./project.ts";
 import { coverageRows } from "./coverage.ts";
 import { buildRecommendations, fixGuidance } from "./fix-guide.ts";
 import type { ScanReport, ScannerRun } from "./types.ts";
@@ -74,6 +75,7 @@ function renderTags(f: NormalizedFinding): string {
   if (others.length > 0) parts.push(`also: ${others.join(", ")}`);
   const note = contextNote(f);
   if (note) parts.push(note);
+  if (f.projectNote) parts.push(f.projectNote);
   return parts.length > 0 ? `<div class="msg">${escapeHtml(parts.join(" · "))}</div>` : "";
 }
 
@@ -217,6 +219,18 @@ function renderScannerRows(report: ScanReport): string {
       </tr>`;
     })
     .join("\n");
+}
+
+/** What the project is and ships, with evidence; nothing for an older report without a profile. */
+function renderProject(report: ScanReport): string {
+  const rows = projectRows(report);
+  if (rows.length === 0) return "";
+  return `  <h2>Project</h2>
+  <table class="coverage">
+    <tbody>
+${rows.map((r) => `      <tr><th scope="row">${escapeHtml(r.label)}</th><td>${escapeHtml(r.value)}</td></tr>`).join("\n")}
+    </tbody>
+  </table>`;
 }
 
 /** What was and was not examined; nothing for an older report without coverage data. */
@@ -376,6 +390,7 @@ export function renderReportHtml(report: ScanReport): string {
     <span class="pill">low ${c.low}</span>
     <span class="pill">info ${c.info}</span>
   </div>
+${renderProject(report)}
 ${renderCoverage(report)}
 ${renderHeatmapMatrix(report)}
   <h2>Findings (${report.findings.length})</h2>
