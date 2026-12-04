@@ -745,7 +745,10 @@ const SECRET_RULES: PatternRule[] = [
     // A 256-bit key written next to `privateKey` / `private_key`. The name plus
     // the exact length keep this off public hex identifiers; a 40-hex Ethereum
     // address does not match.
-    regex: /\b(?:private_?key|privateKey)\s*[:=]\s*["'`]((?:0x)?[0-9a-fA-F]{64})["'`]/g,
+    // Case-insensitive; a \w* prefix covers `myPrivateKey` / `PRIVATE_KEY`.
+    // An optional quote before the separator covers JSON `{"privateKey": "…"}`.
+    // `[:=](?!=)` rejects `==`. `privateKeyHash` fails the separator check.
+    regex: /\b\w*private_?key["']?\s*[:=](?!=)\s*["'`]((?:0x)?[0-9a-fA-F]{64})["'`]/gi,
     fix: "Load the key from a secret store and rotate it; a 256-bit key in source is a private key.",
   },
   {
@@ -1075,7 +1078,9 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     severity: "medium",
     // `weak-hash-md5` only knows the JS/Python/Ruby/Go constructors. This covers
     // Java MessageDigest, PHP's md5 builtin, C# MD5.Create and Rust's Md5 type.
-    regex: /(?:["'`]MD5["'`]|\.getInstance\s*\(\s*["'`]MD5["'`]|\bmd5\s*\(|MD5\.Create\s*\(|Md5::new\s*\()/gi,
+    // `(?<![A-Za-z0-9])` (not `\b`) so `hash_md5(` and `_md5(` report; `filemd5(`
+    // still does not (`e` precedes `md5`). `getMd5(` is an explicit camelCase form.
+    regex: /(?:["'`]MD5["'`]|\.getInstance\s*\(\s*["'`]MD5["'`]|(?:(?<![A-Za-z0-9])md5|getMd5)\s*\(|MD5\.Create\s*\(|Md5::new\s*\()/gi,
     fix: "MD5 is collision-broken. Use SHA-256 for integrity, argon2id/bcrypt for passwords.",
     // One finding per line: leave lines the language-specific rule already reports.
     lineExcludes: new RegExp(MD5_CONSTRUCTOR_RE.source, "i"),
@@ -1087,12 +1092,13 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     id: "weak-hash-sha1-broad",
     title: "SHA-1 hash construction (language-agnostic)",
     severity: "medium",
-    regex: /(?:["'`]SHA-?1["'`]|\.getInstance\s*\(\s*["'`]SHA-?1["'`]|\bsha1\s*\(|SHA1\.Create\s*\(|Sha1::new\s*\()/gi,
+    // Quoted `"sha1"` is skipped when it is the first argument of `createHmac(`
+    // (HMAC-SHA1 is not a weak hash). The skip is a lookbehind on the match, so
+    // a separate `sha1(pw)` on the same line still reports.
+    regex:
+      /(?:(?<!createHmac\s*\(\s*)["'`]SHA-?1["'`]|\.getInstance\s*\(\s*["'`]SHA-?1["'`]|(?:(?<![A-Za-z0-9])sha-?1|getSha-?1)\s*\(|SHA1\.Create\s*\(|Sha1::new\s*\()/gi,
     fix: "SHA-1 is collision-broken. Move to SHA-256 or SHA-3.",
-    // One finding per line: leave lines the language-specific rule already
-    // reports. HMAC-SHA1 (`createHmac("sha1", …)`) does not rely on collision
-    // resistance and is not a weak hash.
-    lineExcludes: new RegExp(`${SHA1_CONSTRUCTOR_RE.source}|createHmac\\s*\\(\\s*["'\`]sha-?1["'\`]`, "i"),
+    lineExcludes: new RegExp(SHA1_CONSTRUCTOR_RE.source, "i"),
     // `.d.ts` only declares types (`createHash(a: "sha256" | "md5")`); it constructs nothing.
     pathExcludes: /(?:^|\/)node_modules\/|\.d\.ts$/,
   },
@@ -1272,7 +1278,7 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     // `new Function(\`return \${userInput}\`)`). Plain strings and backtick
     // literals with no `$` still count as constant.
     regex:
-      /\beval\s*\((?!\s*\)|\s*(?:"[^"\n]*"|'[^'\n]*'|`[^`$\n]*`)\s*\))|\bnew\s+Function\s*\((?!\s*\)|(?:\s*(?:"[^"\n]*"|'[^'\n]*'|`[^`$\n]*`)\s*,?)+\s*\))/g,
+      /\beval\s*\((?!\s*\)|\s*(?:"[^"\n]*"|'[^'\n]*'|`[^`$\n]*`)\s*\))|\bnew\s+Function\s*\((?!\s*\)|\s*(?:(?:"[^"\n]*"|'[^'\n]*'|`[^`$\n]*`)\s*,\s*)*(?:"[^"\n]*"|'[^'\n]*'|`[^`$\n]*`)\s*,?\s*\))/g,
     fix: "eval and new Function compile whatever string reaches them. Use a dispatch object or JSON.parse for data.",
   },
   {
@@ -1404,7 +1410,7 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     // errors and removes nothing — so it is not flagged, and neither is
     // `"$var/sub"` (that reaches `/sub`, not the root).
     regex:
-      /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/(?!var\/lib\/apt\/lists\/(?:\*|["']?(?:\s|;|&|\||$))|var\/cache\/(?:apt|apk|yum|dnf)\/(?:\*|["']?(?:\s|;|&|\||$)))|\$\{?\w+|"\$\{?\w+\}?(?:\/"?\*?|"\/\*?|\/\*"|\/\$\{?\w+\}?")(?=[\s;&|)]|$))/g,
+      /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/(?!var\/lib\/apt\/lists\/(?:\*(?=[\s;&|)"']|$)|["']?(?=[\s;&|)|$]))|var\/cache\/(?:apt|apk|yum|dnf)\/(?:\*(?=[\s;&|)"']|$)|["']?(?=[\s;&|)|$])))|\$\{?\w+|"\$\{?\w+\}?(?:\/"?\*?|"\/\*?|\/\*"|\/\$\{?\w+\}?")(?=[\s;&|)]|$)|\/(?:var\/lib\/apt\/lists\/(?:\*(?=[\s;&|)"']|$)|["']?(?=[\s;&|)|$]))|var\/cache\/(?:apt|apk|yum|dnf)\/(?:\*(?=[\s;&|)"']|$)|["']?(?=[\s;&|)|$])))\s+(?:\/|\S*\.\.))/g,
     classify: (flags) => (isRecursiveForce(flags) ? "high" : null),
     skipCommentLines: true,
     fix: "Quote the variable and guard it: `[ -n \"$dir\" ] && [ -d \"$dir\" ] || exit 1`. An empty variable in `$dir/` or `$dir/*` turns this into `rm -rf /`.",

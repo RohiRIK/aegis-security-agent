@@ -14,7 +14,7 @@ import {
   scanContent,
   scanPath,
 } from "./builtin-scan.ts";
-import { BUILTIN_SCANNERS, isCommentLine, isRecursiveForce, looksLikeIdentifier, scriptsObjectLines } from "./patterns.ts";
+import { BUILTIN_SCANNERS, isCommentLine, isRecursiveForce, looksLikeIdentifier, PATH_RULES, PATTERN_RULES, scriptsObjectLines } from "./patterns.ts";
 
 /**
  * Fixture credentials. These are syntactically valid *shapes* that no provider
@@ -1238,6 +1238,22 @@ describe("scanContent — round-5 recall and noise (intentionally vulnerable web
     expect(rules("a.php", "$h = sha1($pw);")).toContain("weak-crypto/weak-hash-sha1-broad");
   });
 
+  test("hash_md5, _md5 and getMd5 report; filemd5 does not", () => {
+    const MD5 = "weak-crypto/weak-hash-md5-broad";
+    expect(rules("src/a.ts", "const h = hash_md5(buf)")).toContain(MD5);
+    expect(rules("src/a.ts", "const h = _md5(buf)")).toContain(MD5);
+    expect(rules("src/a.ts", "const h = getMd5(buf)")).toContain(MD5);
+    expect(rules("main.tf", 'dockerfile_hash = filemd5("${path.module}/Dockerfile")')).not.toContain(MD5);
+  });
+
+  test("createHmac('sha1') does not hide a separate sha1() on the same line", () => {
+    const SHA = "weak-crypto/weak-hash-sha1-broad";
+    expect(rules("src/a.ts", "return crypto.createHmac('sha1', secret).update(d).digest('hex')")).not.toContain(SHA);
+    expect(rules("src/a.ts", "createHmac('sha1', k); const h = sha1(pw)")).toContain(SHA);
+    expect(rules("src/a.ts", "const h = hash_sha1(pw)")).toContain(SHA);
+    expect(rules("src/a.ts", "const h = getSha1(pw)")).toContain(SHA);
+  });
+
   test("new Function with only string-literal arguments is constant code", () => {
     expect(rules("lib/x.ts", "const f = new Function('specifier', 'return import(specifier)')")).not.toContain(
       "custom-patterns/js-eval-on-runtime-value",
@@ -1258,6 +1274,11 @@ describe("scanContent — round-5 recall and noise (intentionally vulnerable web
     expect(rules("Dockerfile", "RUN rm -rf /var/cache/apk/*")).not.toContain(RM);
     expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/../../..")).toContain(RM);
     expect(rules("scripts/clean.sh", "rm -rf /var/cache/apt/../../etc")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/*/../../..")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/* /")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/* /etc")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/lib/apt/lists/ /")).toContain(RM);
+    expect(rules("scripts/clean.sh", "rm -rf /var/cache/apt/*/..")).toContain(RM);
     expect(rules("scripts/clean.sh", "rm -rf /var/lib/app")).toContain(RM);
     expect(rules("scripts/clean.sh", "rm -rf /")).toContain(RM);
   });
@@ -1278,7 +1299,12 @@ describe("scanContent — round-5 recall and noise (intentionally vulnerable web
     const k = "c4f8d21e9a70b365c4f8d21e9a70b365c4f8d21e9a70b365c4f8d21e9a70b365";
     expect(rules("src/keys.ts", `privateKey = "0x${k}"`)).toContain(RULE);
     expect(rules("src/keys.ts", `private_key: "${k}"`)).toContain(RULE);
+    expect(rules("src/keys.ts", `PRIVATE_KEY = "0x${k}"`)).toContain(RULE);
+    expect(rules("src/keys.ts", `myPrivateKey = "${k}"`)).toContain(RULE);
+    expect(rules("src/keys.ts", `{"privateKey": "${k}"}`)).toContain(RULE);
     expect(rules("src/keys.ts", `const publicKey = "0x${k}"`)).not.toContain(RULE);
+    expect(rules("src/keys.ts", `privateKeyHash = "${k}"`)).not.toContain(RULE);
+    expect(rules("src/keys.ts", `privateKey == "0x${k}"`)).not.toContain(RULE);
     expect(rules("src/keys.ts", `privateKey = process.env.PRIVATE_KEY`)).not.toContain(RULE);
     expect(rules("src/keys.ts", `privateKey = "0x0123456789abcdef0123456789abcdef01234567"`)).not.toContain(RULE);
   });
@@ -1286,8 +1312,54 @@ describe("scanContent — round-5 recall and noise (intentionally vulnerable web
   test("a 64-hex private key is not an address, and a flag with a long value is not a flag name", () => {
     // 64 hex chars top out at 4 bits/char, so the rule's 4.0 gate (not the
     // identifier check) decides it; the identifier check must not hide it.
-    expect(looksLikeIdentifier("0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318")).toBe(false);
+    expect(looksLikeIdentifier("0xc4f8d21e9a70b365c4f8d21e9a70b365c4f8d21e9a70b365c4f8d21e9a70b365")).toBe(false);
     expect(looksLikeIdentifier("--token=Zq8vT2mKwRnLyHbC5dFgJsXa")).toBe(false); // aegis:ignore
     expect(rules("src/a.ts", 'opt = "--token=Zq8vT2mKwRnLyHbC5dFgJsXa"')).toContain(ENTROPY); // aegis:ignore
+  });
+});
+
+describe("built-in regexes stay linear on pathological input", () => {
+  const EVAL = "custom-patterns/js-eval-on-runtime-value";
+
+  test("new Function with many space-separated literals still reports and finishes quickly", () => {
+    const lits = Array.from({ length: 40 }, () => "'a'").join("  ");
+    const line = `new Function(${lits}  x)`;
+    const started = performance.now();
+    const found = scanContent("src/a.ts", line).map((f) => f.ruleId);
+    expect(performance.now() - started).toBeLessThan(100);
+    expect(found).toContain(EVAL);
+  });
+
+  test("every built-in rule finishes a 2000-character pathological line in under 200 ms", () => {
+    const lines = [
+      '"'.repeat(2000),
+      "'".repeat(2000),
+      " ".repeat(2000),
+      ",".repeat(2000),
+      "/".repeat(2000),
+      ".".repeat(2000),
+      "${".repeat(1000),
+      "`".repeat(2000),
+      "'a', ".repeat(400),
+      "../".repeat(700),
+      "* ".repeat(1000),
+      "new Function(" + "'a'  ".repeat(80) + "x)",
+    ];
+    for (const rule of [...PATTERN_RULES, ...PATH_RULES]) {
+      for (const line of lines) {
+        const re = rule.regex;
+        re.lastIndex = 0;
+        const started = performance.now();
+        let guard = 0;
+        let match: RegExpExecArray | null;
+        while ((match = re.exec(line)) !== null) {
+          if (match[0].length === 0) re.lastIndex++;
+          if (++guard > line.length + 2) break;
+        }
+        const elapsed = performance.now() - started;
+        re.lastIndex = 0;
+        expect(elapsed, `${rule.scanner}/${rule.id} on ${JSON.stringify(line.slice(0, 24))}…`).toBeLessThan(200);
+      }
+    }
   });
 });
