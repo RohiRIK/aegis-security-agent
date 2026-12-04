@@ -151,7 +151,7 @@ Every publish step is guarded with `if: ${{ steps.release.outputs.release_create
 
 ### Manual fallback (`publish-tag`)
 
-If the automatic publish fails after the release and tag exist (for example an expired `NPM_TOKEN`), re-running that run does not help: Release Please reports `release_created` only once. Instead, run the workflow from the Actions tab (**Run workflow**) with the tag, such as `aegis-security-agent-v1.0.0`. The `publish-tag` job checks the tag name, checks out that tag with read-only permissions, confirms it matches `package.json`, then runs the same version sync, tests, build and publish-if-missing steps.
+If the automatic publish fails after the release and tag exist (for example an expired `NPM_TOKEN`), re-running that run does not help: Release Please reports `release_created` only once. Instead, run the workflow from the Actions tab (**Run workflow**) with the version (`1.0.0`, `v1.0.0` or the full tag `aegis-security-agent-v1.0.0`). The `publish-tag` job turns it into the release tag, checks out that tag with read-only permissions, confirms it matches `package.json`, then runs the same version sync, tests, build and publish-if-missing steps.
 
 `bun run build` compiles `src/cli/index.ts` → `dist/cli/index.js` (ESM, Bun target) and emits TypeScript declarations via `tsc --emitDeclarationOnly`. `dist/` is not committed; `prepack` and `prepublishOnly` both build it.
 

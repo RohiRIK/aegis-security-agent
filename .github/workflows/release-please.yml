@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (e.g. aegis-security-agent-v1.0.0)"
+        description: "Version or release tag to publish (1.0.0, v1.0.0 or aegis-security-agent-v1.0.0)"
         required: true
         type: string
 
@@ -85,19 +85,24 @@ jobs:
       contents: read
 
     steps:
-      - name: Check tag name
+      - name: Resolve tag
+        id: tag
         env:
-          TAG: ${{ inputs.tag }}
+          INPUT: ${{ inputs.tag }}
         run: |
-          if ! [[ "$TAG" =~ ^aegis-security-agent-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Tag must look like aegis-security-agent-vX.Y.Z, got: $TAG" >&2
+          # Accept a bare version, a v-prefixed version or the full release tag.
+          VERSION="${INPUT#aegis-security-agent-}"
+          VERSION="${VERSION#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a version like 1.0.0 (or aegis-security-agent-v1.0.0), got: $INPUT" >&2
             exit 1
           fi
+          echo "tag=aegis-security-agent-v${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: refs/tags/${{ inputs.tag }}
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
           persist-credentials: false
 
       - name: Setup Bun
@@ -108,7 +113,7 @@ jobs:
 
       - name: Check tag matches package.json
         env:
-          TAG: ${{ inputs.tag }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           VERSION=$(node -p "require('./package.json').version")
           if [ "$TAG" != "aegis-security-agent-v${VERSION}" ]; then
