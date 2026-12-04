@@ -190,7 +190,7 @@ describe("scanner wrappers", () => {
       await wrapSemgrep(targetPath);
 
       expect(runnerSpy).toHaveBeenCalledWith(
-        [await resolveScanner("semgrep"), "scan", "--config=p/security-audit", "--config=p/secrets", "--json", "--metrics=off", targetPath],
+        [await resolveScanner("semgrep"), "scan", "--config=p/security-audit", "--config=p/secrets", "--config=p/javascript", "--json", "--metrics=off", targetPath],
         SCANNER_BUDGETS.semgrep,
       );
     } finally {

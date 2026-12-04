@@ -403,7 +403,10 @@ export type WrapOptions = {
 };
 
 /** Semgrep rule packs fetched from the registry at runtime (never vendored). */
-export const SEMGREP_CONFIGS = ["p/security-audit", "p/secrets"] as const;
+// `p/javascript` adds the Express / Sequelize / Node rules (SQL injection via
+// `sequelize.query` template strings, code-string concatenation) that the two
+// generic packs do not carry; Semgrep only runs it on JS / TS files.
+export const SEMGREP_CONFIGS = ["p/security-audit", "p/secrets", "p/javascript"] as const;
 
 /** Pure argv for the Semgrep scan. `--metrics=off` stops Semgrep's usage telemetry. */
 export function semgrepArgv(bin: string, filePath: string): string[] {

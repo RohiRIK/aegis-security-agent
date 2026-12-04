@@ -239,6 +239,11 @@ function isCharacterSetLiteral(value: string): boolean {
  * that spell out an alphabet run (`abcdef…`, `ABCDE…`, `23456…`).
  */
 export function looksLikeIdentifier(value: string): boolean {
+  // A secret-like path segment (hex / UUID, a mixed-case+digit run, a run that
+  // is not words) wins over every shape below, so `/tmp/<hex32>` or
+  // `/nix/store/<hex32>-name` is not hidden by the lower-case path check.
+  if (value.includes("/") && value.split("/").some((seg) => isHighEntropyPathSegment(seg))) return false;
+  if (isPublicValue(value)) return true;
   // Every segment must hold a non-hex letter: a UUID or hex key split by
   // dashes (some providers issue UUID API keys) is not an identifier.
   if (/^[a-z0-9]+(?:[-_.][a-z0-9]+)+$/.test(value) && value.split(/[-_.]/).every((seg) => /[g-z]/.test(seg))) {
@@ -246,6 +251,22 @@ export function looksLikeIdentifier(value: string): boolean {
   }
   if (/^\/[a-z0-9_\-./{}:]*$/.test(value)) return true;
   return isFilesystemPath(value) || isCamelIdentifier(value) || isDelimitedName(value) || isCharacterSetLiteral(value);
+}
+
+/**
+ * Values that are long and random-looking but public by design, so a
+ * hard-coded copy is not a leak: an Ethereum address (`0x` + 40 hex; a private
+ * key is 64 hex), an IPFS CIDv0 (`Qm…`, a content hash), a Google OAuth client
+ * id (`<digits>-<32>.apps.googleusercontent.com`; client ids ship in every web
+ * page), and a command-line flag with a short value (`--max_old_space_size=4096`).
+ */
+function isPublicValue(value: string): boolean {
+  return (
+    /^0x[0-9a-fA-F]{40}$/.test(value) ||
+    /^Qm[1-9A-HJ-NP-Za-km-z]{44}$/.test(value) ||
+    /^\d+-[a-z0-9]{32}\.apps\.googleusercontent\.com$/.test(value) ||
+    /^--?[a-z][a-z0-9_-]{2,}=[\w.]{0,12}$/.test(value)
+  );
 }
 
 /** Roots of the macOS / Linux filesystem: a value that starts with one is a path. */
@@ -358,7 +379,13 @@ function isDelimitedName(value: string): boolean {
   if (!/^[A-Za-z0-9._\-/]+$/.test(value)) return false;
   const tokens = value.split(/[-_./]+/).filter((t) => t.length > 0);
   if (tokens.length < 4) return false;
-  if (!tokens.every((t) => t.length <= 12 && NAME_TOKEN_RE.test(t))) return false;
+  // A long token is still a name when it is made of words
+  // (`ELBSecurityPolicy`), and a 13-digit run is a millisecond timestamp.
+  const nameToken = (t: string) =>
+    (t.length <= 12 && NAME_TOKEN_RE.test(t)) ||
+    (/^[A-Za-z]{13,24}$/.test(t) && wordShare(t) >= 0.7) ||
+    /^\d{13}$/.test(t);
+  if (!tokens.every(nameToken)) return false;
   // A name has the odd versioned word (`Qwen3`, `v2`), not a run of them: three
   // or more `Word1-Word2-Word3` tokens is the shape of a generated key.
   if (tokens.filter((t) => /^[A-Za-z]{3,}\d+$/.test(t)).length >= 3) return false;
@@ -701,6 +728,17 @@ const SECRET_RULES: PatternRule[] = [
   },
   {
     scanner: "gitleaks-replacement",
+    id: "hardcoded-hmac-key",
+    title: "Hard-coded HMAC key",
+    severity: "high",
+    // Node `createHmac(alg, "<key>")` and Python `hmac.new(b"<key>", …)`: a key
+    // in source lets anyone who reads it forge the MAC.
+    regex: /(?:\bcreateHmac\s*\(\s*["'`][\w-]+["'`]\s*,\s*|\bhmac\.new\s*\(\s*b?)["'`]([^"'`\n]{8,})["'`]/g,
+    fix: "Load the HMAC key from a secret store and rotate it; anyone with the source can forge tokens signed with it.",
+    minEntropy: 3.0,
+  },
+  {
+    scanner: "gitleaks-replacement",
     id: "generic-password-assignment",
     title: "Literal password assignment",
     severity: "medium",
@@ -777,7 +815,10 @@ const PATH_TRAVERSAL_RULES: PatternRule[] = [
     severity: "medium",
     regex: /["'`][^"'`\n]*(?:\.\.[\\/]){3,}[^"'`\n]*["'`]/g,
     fix: "Deep relative paths break when the working directory moves. Anchor to a module-relative or configured root.",
-    lineExcludes: /(?:^\s*(?:\/\/|#|\*))|(?:import|require|from)\s|@(?:executable_path|loader_path|rpath)\//,
+    // Module imports are resolved by the bundler, not opened as files:
+    // `import … from`, `require(`, dynamic `import(`, Sass `@use` / `@forward` / `@import`.
+    lineExcludes:
+      /(?:^\s*(?:\/\/|#|\*))|(?:import|require|from)\s|\b(?:import|require)\s*\(|@(?:use|forward|import)\s|@(?:executable_path|loader_path|rpath)\//,
   },
   {
     scanner: "path-traversal",
@@ -785,7 +826,9 @@ const PATH_TRAVERSAL_RULES: PatternRule[] = [
     title: "Archive entry name joined onto a path (zip-slip)",
     severity: "medium",
     regex:
-      /\b(?:path\.join|path\.resolve|os\.path\.join)\s*\([^)]{0,120}\b(?:entry|zipEntry|zip_entry|member|tarinfo|archiveEntry)\b/g,
+      /\b(?:path\.join|path\.resolve|os\.path\.join)\s*\([^)]{0,120}\b(?:entry|zipEntry|zip_entry|member|tarinfo|archiveEntry)\b|\b(?:const|let|var)\s+\w+\s*=\s*(?:entry|zipEntry|archiveEntry)\.(?:path|fileName|entryName)\b/g,
+    // Also the entry name copied into a variable (`const fileName = entry.path`,
+    // unzipper / yauzl / adm-zip), which is how the join usually happens a line later.
     fix: "Archive entries can contain `../`. Resolve each entry and skip any that escapes the extraction root.",
   },
   {
@@ -918,10 +961,12 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     severity: "high",
     // A bare quoted "des" is also a French word ("les", "des", "pour" in a
     // language-detection list), so it only counts on a line that talks about
-    // ciphers, anywhere on the line (not only in a lookbehind). A suffixed
-    // name (`des3`, `des-ede3`, `des-cbc`) is unambiguous.
+    // ciphers, anywhere on the line (not only in a lookbehind). Unambiguous
+    // forms always match: `des3`, `des-ede3`, `des-cbc`, Java `"DES/CBC/…"` and
+    // `"DESede"`, Python `DES.new(` / `DES3.new(` / `from Crypto.Cipher import DES`,
+    // Go `des.NewCipher(` / `des.NewTripleDESCipher(` / `"crypto/des"`.
     regex:
-      /(?:["'`](?:des3(?:-[a-z0-9-]+)?|des-[a-z0-9-]+)["'`]|\bDES\.new\s*\(|\btriple.?des\b|(?:(?<=^.*\b(?:cipher|crypto|algorithm|encrypt|decrypt|key|mode|getInstance|SecretKeyFactory|SecretKeySpec)\b.*)|(?=["'`]des["'`].*\b(?:cipher|crypto|algorithm|encrypt|decrypt|key|mode|getInstance|SecretKeyFactory|SecretKeySpec)\b))["'`]des["'`])/gi,
+      /(?:["'`](?:des3(?:-[a-z0-9-]+)?|des-[a-z0-9-]+|desede(?:\/[\w]+)*|des\/[\w]+(?:\/[\w]+)*|crypto\/des)["'`]|\bDES3?\.new\s*\(|\bdes\.New(?:TripleDES)?Cipher\s*\(|\bfrom\s+Crypto(?:dome)?\.Cipher\s+import\s+(?:[\w, ]*?\b)?DES3?\b|\btriple.?des\b|(?:(?<=^.*\b(?:cipher|crypto|algorithm|encrypt|decrypt|key|mode|getInstance|SecretKeyFactory|SecretKeySpec|createCipheriv|createDecipheriv|createCipher|createDecipher)\b.*)|(?=["'`]des["'`].*\b(?:cipher|crypto|algorithm|encrypt|decrypt|key|mode|getInstance|SecretKeyFactory|SecretKeySpec|createCipheriv|createDecipheriv|createCipher|createDecipher)\b))["'`]des["'`])/gi,
     fix: "DES and 3DES are retired (64-bit blocks, Sweet32). Use AES-256-GCM.",
   },
   {
@@ -1015,7 +1060,7 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     severity: "medium",
     // `weak-hash-md5` only knows the JS/Python/Ruby/Go constructors. This covers
     // Java MessageDigest, PHP's md5 builtin, C# MD5.Create and Rust's Md5 type.
-    regex: /(?:["'`]MD5["'`]|\.getInstance\s*\(\s*["'`]MD5["'`]|md5\s*\(|MD5\.Create\s*\(|Md5::new\s*\()/gi,
+    regex: /(?:["'`]MD5["'`]|\.getInstance\s*\(\s*["'`]MD5["'`]|\bmd5\s*\(|MD5\.Create\s*\(|Md5::new\s*\()/gi,
     fix: "MD5 is collision-broken. Use SHA-256 for integrity, argon2id/bcrypt for passwords.",
     // One finding per line: leave lines the language-specific rule already reports.
     lineExcludes: new RegExp(MD5_CONSTRUCTOR_RE.source, "i"),
@@ -1027,10 +1072,12 @@ const WEAK_CRYPTO_RULES: PatternRule[] = [
     id: "weak-hash-sha1-broad",
     title: "SHA-1 hash construction (language-agnostic)",
     severity: "medium",
-    regex: /(?:["'`]SHA-?1["'`]|\.getInstance\s*\(\s*["'`]SHA-?1["'`]|sha1\s*\(|SHA1\.Create\s*\(|Sha1::new\s*\()/gi,
+    regex: /(?:["'`]SHA-?1["'`]|\.getInstance\s*\(\s*["'`]SHA-?1["'`]|\bsha1\s*\(|SHA1\.Create\s*\(|Sha1::new\s*\()/gi,
     fix: "SHA-1 is collision-broken. Move to SHA-256 or SHA-3.",
-    // One finding per line: leave lines the language-specific rule already reports.
-    lineExcludes: new RegExp(SHA1_CONSTRUCTOR_RE.source, "i"),
+    // One finding per line: leave lines the language-specific rule already
+    // reports. HMAC-SHA1 (`createHmac("sha1", …)`) does not rely on collision
+    // resistance and is not a weak hash.
+    lineExcludes: new RegExp(`${SHA1_CONSTRUCTOR_RE.source}|createHmac\\s*\\(\\s*["'\`]sha-?1["'\`]`, "i"),
     // `.d.ts` only declares types (`createHash(a: "sha256" | "md5")`); it constructs nothing.
     pathExcludes: /(?:^|\/)node_modules\/|\.d\.ts$/,
   },
@@ -1148,6 +1195,48 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
   },
   {
     scanner: "custom-patterns",
+    id: "angular-bypass-security-trust",
+    title: "Angular DomSanitizer bypassSecurityTrust* on a runtime value",
+    severity: "medium",
+    languages: ["javascript"],
+    // A constant string argument is known markup; anything else turns off
+    // Angular's XSS sanitizer for whatever reaches it.
+    regex: /\bbypassSecurityTrust(?:Html|Script|Style|Url|ResourceUrl)\s*\((?!\s*["'][^"'`]*["']\s*\))/g,
+    fix: "Let Angular sanitize the value, or sanitize it (DOMPurify) before bypassing and note why raw HTML is required.",
+  },
+  {
+    scanner: "custom-patterns",
+    id: "nosql-where-injection",
+    title: "MongoDB $where built from a runtime value",
+    severity: "high",
+    // `$where` runs JavaScript on the server; concatenating or interpolating
+    // input into it is NoSQL (and JS) injection.
+    regex: /\$where["']?\s*:\s*(?:["'][^"'\n]*["']\s*\+|`[^`\n]*\$\{)/g,
+    fix: "Drop $where; express the filter with query operators ($eq, $in) on typed values.",
+  },
+  {
+    scanner: "custom-patterns",
+    id: "express-serve-index",
+    title: "Directory listing (serve-index)",
+    severity: "low",
+    languages: ["javascript"],
+    regex: /\bserveIndex\s*\(/g,
+    fix: "Directory listings expose every file in the folder. Serve known files only, or restrict the route.",
+  },
+  {
+    scanner: "custom-patterns",
+    id: "xml-external-entities-enabled",
+    title: "XML parser with entity substitution or DTD loading enabled (XXE)",
+    severity: "high",
+    // libxml2 / libxmljs (`XML_PARSE_NOENT`, `XML_PARSE_DTDLOAD`, `noent: true`),
+    // PHP `LIBXML_NOENT`, lxml `resolve_entities=True`, Java
+    // `setExpandEntityReferences(true)`.
+    regex:
+      /\b(?:XML_PARSE_NOENT|XML_PARSE_DTDLOAD|LIBXML_NOENT|LIBXML_DTDLOAD)\b|\bnoent\s*:\s*true\b|\bresolve_entities\s*=\s*True\b|\bsetExpandEntityReferences\s*\(\s*true\s*\)/g,
+    fix: "Parse untrusted XML with entity substitution and DTD loading off (the parser default).",
+  },
+  {
+    scanner: "custom-patterns",
     id: "react-dangerously-set-inner-html",
     title: "React dangerouslySetInnerHTML",
     severity: "medium",
@@ -1163,7 +1252,7 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     languages: ["javascript"],
     // Skips a constant-string argument (already-known code) and empty parens,
     // which is how both appear in documentation and in rule titles.
-    regex: /\beval\s*\((?!\s*\)|\s*["'`][^"'`]*["'`]\s*\))|\bnew\s+Function\s*\((?!\s*\))/g,
+    regex: /\beval\s*\((?!\s*\)|\s*["'`][^"'`]*["'`]\s*\))|\bnew\s+Function\s*\((?!\s*\)|(?:\s*["'`][^"'`]*["'`]\s*,?)+\s*\))/g,
     fix: "eval and new Function compile whatever string reaches them. Use a dispatch object or JSON.parse for data.",
   },
   {
@@ -1295,7 +1384,7 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     // errors and removes nothing — so it is not flagged, and neither is
     // `"$var/sub"` (that reaches `/sub`, not the root).
     regex:
-      /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/|\$\{?\w+|"\$\{?\w+\}?(?:\/"?\*?|"\/\*?|\/\*"|\/\$\{?\w+\}?")(?=[\s;&|)]|$))/g,
+      /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/(?!var\/lib\/apt\/lists\/|var\/cache\/(?:apt|apk|yum|dnf)\/)|\$\{?\w+|"\$\{?\w+\}?(?:\/"?\*?|"\/\*?|\/\*"|\/\$\{?\w+\}?")(?=[\s;&|)]|$))/g,
     classify: (flags) => (isRecursiveForce(flags) ? "high" : null),
     skipCommentLines: true,
     fix: "Quote the variable and guard it: `[ -n \"$dir\" ] && [ -d \"$dir\" ] || exit 1`. An empty variable in `$dir/` or `$dir/*` turns this into `rm -rf /`.",
