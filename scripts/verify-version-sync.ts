@@ -13,6 +13,7 @@
  * Checked locations:
  *   - README.md               → "The current version is X.Y.Z"
  *   - docs/ARCHITECTURE.md    → "> Version X.Y.Z" header line
+ *   - hermes-plugin/plugin.yaml → "version: X.Y.Z" (Hermes plugin manifest)
  */
 
 import { resolve, join } from "node:path";
@@ -39,6 +40,14 @@ const checks: VersionCheck[] = [
     description: "header version line",
     extract: (content) => {
       const match = content.match(/^> Version (\d+\.\d+\.\d+)/m);
+      return match?.[1] ?? null;
+    },
+  },
+  {
+    file: "hermes-plugin/plugin.yaml",
+    description: "Hermes plugin manifest version",
+    extract: (content) => {
+      const match = content.match(/^version: (\d+\.\d+\.\d+)/m);
       return match?.[1] ?? null;
     },
   },
