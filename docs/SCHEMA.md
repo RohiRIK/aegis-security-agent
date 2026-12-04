@@ -49,8 +49,8 @@ No field ever holds a plaintext secret. Secret scanners hash the matched value (
 | `severity` | string | `critical`, `high`, `medium`, `low` or `info`. Capped at `low` on test, example and docs paths (see `context`) |
 | `file` | string? | Path relative to the scan root (for Trivy: the lockfile) |
 | `line` | number? | 1-based start line, when the tool reports one |
-| `cwe` | string[] | `CWE-<n>` ids from the tool's own metadata (Semgrep rule metadata, Trivy advisories, njsscan), a fixed id for some zizmor audits (see TOOLS.md), `CWE-798` for secret hits. Empty when the tool gives none. A mapping table for the built-in rules lands in a later slice |
-| `owasp` | string[] | OWASP labels as the tool reported them (Semgrep metadata today). Normalisation to OWASP 2021 lands in a later slice |
+| `cwe` | string[] | `CWE-<n>` ids from the tool's own metadata (Semgrep rule metadata, Trivy advisories, njsscan), a fixed id for some zizmor audits (see TOOLS.md), `CWE-798` for secret hits. Built-in rules take theirs from `src/core/rule-taxonomy.ts` (every built-in rule has at least one; `CWE-798` only for the secret family). Empty when an external tool gives none |
+| `owasp` | string[] | OWASP labels as the tool reported them (Semgrep metadata), or for built-in rules the OWASP Top 10:2021 category from `src/core/rule-taxonomy.ts`, in Semgrep's format (`A03:2021 - Injection`). Empty when the tool gives none or a built-in rule has no fitting category. A CWE → OWASP table for other external tools lands in a later slice |
 | `fix` | string? | Remediation text from the tool or rule, when there is one |
 | `fingerprint` | string | 12 hex chars: a hash of the tool, rule id and **repo-relative** path and line (Trivy: package, installed version and lockfile). It does not depend on where the tree is checked out, and TruffleHog's `verified` flag is not part of it, so `--verify-secrets` does not change it. Stable across runs for the same tool, rule and location |
 | `tools` | string[] | Every tool that reported this finding, sorted |
@@ -115,4 +115,4 @@ There is one result per de-duplicated finding, in its primary tool's run. Each r
 - `properties.context` and `properties.originalSeverity` for test / example paths;
 - `properties.cwe`, `properties.owasp`, `properties.package`, `properties.packageName`, `properties.installedVersion` and `properties.fixedVersion` when set.
 
-Each rule carries its CWE ids as `properties.tags`, and its `defaultConfiguration.level` and `properties["security-severity"]` follow the worst result of that rule.
+Each rule carries its CWE ids, then its OWASP labels, as `properties.tags`, and its `defaultConfiguration.level` and `properties["security-severity"]` follow the worst result of that rule.

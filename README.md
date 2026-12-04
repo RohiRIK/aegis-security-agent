@@ -6,9 +6,9 @@
 
 Aegis is a scan-and-report orchestrator. It runs security CLI tools together, collects their findings into one JSON / HTML / Markdown / SARIF report, and never blocks, gates or approves anything.
 
-It coordinates **Semgrep**, **Trivy**, **TruffleHog** and **zizmor**, five built-in regex scanner families, and **Gitleaks** or **njsscan** if they are already on your `PATH`. Tools run in parallel, each under its own timeout. Findings are normalized into one `aegis/v2` schema (with CWE ids where the tool supplies them), de-duplicated across tools, and cataloged under `~/.aegis`. There is no server, no daemon and no container runtime.
+It coordinates **Semgrep**, **Trivy**, **TruffleHog** and **zizmor**, five built-in regex scanner families, and **Gitleaks** or **njsscan** if they are already on your `PATH`. Tools run in parallel, each under its own timeout. Findings are normalized into one `aegis/v2` schema (with CWE ids and OWASP Top 10 labels: from the tool's metadata, or from Aegis's own mapping for the built-in rules), de-duplicated across tools, and cataloged under `~/.aegis`. There is no server, no daemon and no container runtime.
 
-**Still planned for 1.0.0** (later slices, not in this tree yet): OWASP / CWE mapping tables, `aegis explain` and `aegis rules update`. Do not treat those as available today. The [Claude Code plugin](#claude-code-plugin) is in the tree.
+**Still planned for 1.0.0** (later slices, not in this tree yet): a CWE → OWASP table for external tools that report only a CWE, `aegis explain` and `aegis rules update`. Do not treat those as available today. The [Claude Code plugin](#claude-code-plugin) is in the tree.
 
 The package version in this repository is **0.3.0**, which has not been published. npm latest is **0.2.1** (published 2026-05-09) and **does not include `aegis scan`**. Install from source until 1.0.0 is on npm.
 
@@ -188,7 +188,7 @@ Try a local copy without installing: `claude --plugin-dir ./plugin`.
 
 These are approved direction, not current behaviour:
 
-- OWASP / CWE mapping tables (CWE ids from built-in rules, CWE → OWASP 2021), used by the report and by `aegis explain <CWE|OWASP|rule>`
+- A CWE → OWASP 2021 table for external findings that carry only a CWE (Trivy, njsscan), used by the report and by `aegis explain <CWE|OWASP|rule>`. The built-in rules already carry both (`src/core/rule-taxonomy.ts`).
 - Broader Semgrep packs and Trivy misconfig, in later slices
 - `aegis rules update`
 - Cursor skill loading for the plugin's skills (untested)

@@ -847,7 +847,7 @@ describe("scanContent — round-3 rule noise (SummonOS)", () => {
   test("every built-in secret finding carries CWE-798", () => {
     const [finding] = scanContent("src/k.pem", `${FAKE.pemHeader}\n`);
     expect(finding?.ruleId).toBe("gitleaks-replacement/private-key-block");
-    expect(finding?.cwe).toEqual(["CWE-798"]);
+    expect(finding?.cwe).toContain("CWE-798");
   });
 });
 
