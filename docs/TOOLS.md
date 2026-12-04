@@ -39,7 +39,7 @@ A core tool that is not installed is reported as **skipped (not installed)** wit
 
 ## Built-in scanners (no extra install)
 
-Five in-process regex families, 87 rules in this tree: `custom-patterns` (28), `gitleaks-replacement` (31), `path-traversal` (11), `hardcoded-ip` (2), `weak-crypto` (15). Configurable via `aegis-rules.json` (see [README](../README.md#rules-configuration-aegis-rulesjson)). No network. Matched values are not persisted in findings or reports.
+Five in-process regex families, 90 rules in this tree: `custom-patterns` (31), `gitleaks-replacement` (31), `path-traversal` (11), `hardcoded-ip` (2), `weak-crypto` (15). The `custom-patterns` family includes three Apple-platform rules: hardened-runtime and App Sandbox temporary-exception entitlements (matched on the `<key>` line of an `.entitlements` or `.plist` file) and a Swift keychain item readable while the device is locked (`kSecAttrAccessibleAlways`). Configurable via `aegis-rules.json` (see [README](../README.md#rules-configuration-aegis-rulesjson)). No network. Matched values are not persisted in findings or reports.
 
 ## Optional tools already wired (not provisioned)
 

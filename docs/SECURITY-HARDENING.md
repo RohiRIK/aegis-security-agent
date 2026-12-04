@@ -37,4 +37,4 @@ A Semgrep, Trivy, TruffleHog, Gitleaks or njsscan run that times out or exits wi
 
 ## Untrusted config
 
-`aegis-rules.json` and `.aegisignore` are honoured only for a local target the operator pointed at. A cloned remote's files cannot disable scanners (external tools included), widen `exclude_paths` or hide paths from the built-in scan. For a local checkout you do not trust, `aegis scan --ignore-target-config` applies the same rule. See [CLI.md](CLI.md#target-config-trust).
+`aegis-rules.json`, `.aegisignore` and `.gitignore` are honoured only for a local target the operator pointed at. A cloned remote's files cannot disable scanners (external tools included), widen `exclude_paths` or hide paths from the built-in scan. For a local checkout you do not trust, `aegis scan --ignore-target-config` applies the same rule. See [CLI.md](CLI.md#target-config-trust).

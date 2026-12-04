@@ -101,6 +101,13 @@ describe("applyPathContext — docs", () => {
     expect(applyPathContext(tagged)).toBe(tagged);
   });
 
+  test("a built-in private-key hit (no hash, no CWE) in a document is a secret too", () => {
+    const key = docFinding({ scanner: "gitleaks-replacement", ruleId: "gitleaks-replacement/private-key-block", severity: "critical" });
+    expect(key.cwe).toBeUndefined();
+    expect(key.secretHash).toBeUndefined();
+    expect(applyPathContext(key)).toBe(key);
+  });
+
   test("a secret in a test file is still capped (only docs is exempt)", () => {
     const out = applyPathContext(docFinding({ severity: "critical", cwe: ["CWE-798"], location: { file: "tests/a.test.ts", startLine: 1 } }));
     expect(out).toMatchObject({ severity: "low", context: "test" });

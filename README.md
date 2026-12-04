@@ -79,7 +79,7 @@ Until then, do not use `npm i -g aegis-security-agent` or `bunx aegis-security-a
 | **Semgrep** | SAST with registry packs `p/security-audit` and `p/secrets` (fetched at run time, never vendored), `--metrics=off`. Only `ERROR`-severity results are kept. CWE / OWASP ids come from the rule metadata. | **skipped** with an install hint |
 | **Trivy** | `trivy fs --scanners vuln --severity HIGH,CRITICAL` (lockfile CVEs; misconfig is not enabled). CWE ids from the advisory. | skipped |
 | **TruffleHog** | `trufflehog filesystem --json --no-update --no-verification`. **Verification is off by default**: candidate secrets are never sent to their providers, and every hit is HIGH. `--verify-secrets` opts in (verified hits become CRITICAL). `--no-update` is always passed so the binary cannot replace its own pin. | skipped |
-| **Built-in families** (always available) | 87 regex rules in five families: `custom-patterns` (28), `gitleaks-replacement` (31), `path-traversal` (11), `hardcoded-ip` (2), `weak-crypto` (15). Matched secret values are not written into findings, reports or logs. | n/a |
+| **Built-in families** (always available) | 90 regex rules in five families: `custom-patterns` (31), `gitleaks-replacement` (31), `path-traversal` (11), `hardcoded-ip` (2), `weak-crypto` (15). Matched secret values are not written into findings, reports or logs. | n/a |
 | **Gitleaks**, **njsscan** (optional) | Run only if the binary is on `PATH`. Not installed by `aegis tools`. | skipped |
 | **zizmor** | Installed by `aegis tools install`, **not yet run by `aegis scan`** (planned for a later 1.0 slice). | n/a |
 
@@ -124,7 +124,7 @@ Full command reference: [`docs/CLI.md`](docs/CLI.md). Report schema: [`docs/SCHE
 
 ## Rules configuration (`aegis-rules.json`)
 
-For a **local** target, Aegis reads `aegis-rules.json` at the scan root if present. A cloned git URL is untrusted, so that file (and the clone's `.aegisignore`) is ignored and defaults apply. For a local checkout you don't trust, pass `--ignore-target-config` to do the same.
+For a **local** target, Aegis reads `aegis-rules.json` at the scan root if present. A cloned git URL is untrusted, so that file (and the clone's `.aegisignore` and `.gitignore`) is ignored and defaults apply. For a local checkout you don't trust, pass `--ignore-target-config` to do the same.
 
 The parser accepts this shape (unknown keys are ignored):
 

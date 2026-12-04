@@ -1,16 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { gitArgv } from "../lib/git.ts";
 import { join } from "node:path";
 
 import {
   compileIgnorePatterns,
+  compileIgnoreRules,
   createPathExcluder,
+  isIgnoredBy,
   runBuiltinScan,
   scanContent,
   scanPath,
 } from "./builtin-scan.ts";
-import { BUILTIN_SCANNERS, isCommentLine, isRecursiveForce, looksLikeIdentifier } from "./patterns.ts";
+import { BUILTIN_SCANNERS, isCommentLine, isRecursiveForce, looksLikeIdentifier, scriptsObjectLines } from "./patterns.ts";
 
 /**
  * Fixture credentials. These are syntactically valid *shapes* that no provider
@@ -546,7 +550,7 @@ describe("scanContent — round-1 rule noise (Argus)", () => {
     expect(rules("scripts/clean.sh", line)).not.toContain(RM);
   });
 
-  test.each(["rm -rf /", 'rm -rf "$stage"', "rm -fr $DIR", "rm -r -f /var/x", "rm --recursive --force ${ROOT}", "rm -Rf /opt"])(
+  test.each(["rm -rf /", 'rm -rf "$stage/"', 'rm -rf "$stage"/*', 'rm -rf "${stage}/"*', 'rm -rf "$stage/*"', "rm -fr $DIR", "rm -r -f /var/x", "rm --recursive --force ${ROOT}", "rm -Rf /opt"])(
     "recursive forced removal still fires: %s",
     (line) => {
       expect(rules("scripts/clean.sh", line)).toContain(RM);
@@ -727,6 +731,270 @@ describe("scanContent — the per-rule, per-file cap says so", () => {
       expect(outcome.capped).toEqual([{ ruleId: "hardcoded-ip/hardcoded-ipv4", file: "net.ts", omitted: 3 }]);
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("scanContent — round-3 rule noise (SummonOS)", () => {
+  const rules = (path: string, content: string) => scanContent(path, content).map((f) => f.ruleId);
+  const RM = "custom-patterns/shell-recursive-force-remove-root";
+  const SUPPRESS = "custom-patterns/disabled-security-control";
+  const ENTROPY = "gitleaks-replacement/high-entropy-string-assignment";
+
+  test.each(['rm -rf "$APP"', 'rm -rf "$dest/.build" "$dest/.swiftpm"', 'trap \'/bin/rm -rf "$WORK"\' EXIT', 'rm -rf "$STAGE/Summon.app"', 'rm -rf "$HOME/Library/Screen Savers/Starter.saver"'])(
+    "a bare quoted variable, or one with a named tail, cannot reach the root: %s",
+    (line) => {
+      expect(rules("scripts/bundle.sh", line)).not.toContain(RM);
+    },
+  );
+
+  test.each(['rm -rf $APP', 'rm -rf $DIR/', 'rm -rf ${BUILD}/x', 'rm -rf "$APP/"', 'rm -rf "$APP"/*', 'rm -rf "${APP}/"*', 'rm -rf "$APP/*"', 'rm -rf "$A/$B"', 'rm -rf "${A}/${B}"', 'rm -rf "$A/${B}"', "rm -rf /"])(
+    "an unquoted variable or a root-reaching tail still fires: %s",
+    (line) => {
+      expect(rules("scripts/bundle.sh", line)).toContain(RM);
+    },
+  );
+
+  test.each(["let begin = DispatchTime.now().uptimeNanoseconds", "let changedNanoseconds: Int", "try? await Task.sleep(nanoseconds: 30_000_000_000)", "durations.append(int(x) / 1_000_000)  # nanoseconds"])(
+    "nanoseconds is not a nosec marker: %s",
+    (line) => {
+      expect(rules("src/Clock.swift", line)).not.toContain(SUPPRESS);
+    },
+  );
+
+  test.each(["x = run(cmd)  # nosec", "x = run(cmd)  #nosec B602", "foo() // nosec G104", "run() # nosemgrep: rule-id"])(
+    "a real suppression marker still fires: %s",
+    (line) => {
+      expect(rules("src/run.py", line)).toContain(SUPPRESS);
+    },
+  );
+
+  test.each([
+    'fw="/Library/Developer/CommandLineTools/Library/Developer/Frameworks"',
+    'MACROS="/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib"',
+    'FONT_BOLD = "/usr/share/fonts/opentype/inter/InterDisplay-Bold.otf"',
+    'file: "/Library/Logs/DiagnosticReports/Ghostty-2026-10-20-100700.ips",',
+    'INFOPLIST_FILE = "Config/StarterWidget-Info.plist";',
+    "- Reference implementation: `plugins/mac-network/Sources/MacNetworkCore/Shell.swift`.",
+    "backend: .defaults(domain: Backend.globalDomain, key: \"NSAutomaticSpellingCorrectionEnabled\", type: .bool),",
+    'selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"',
+    "- Prefer notifications: `NSWorkspace.didActivateApplicationNotification`, `SCDynamicStore`",
+    'public static let reloadOnLaunchKey = "reloadWidgetsOnLaunch"',
+  ])("a filesystem path or an API name is not a high-entropy secret: %s", (line) => {
+    expect(rules("src/App.swift", line)).not.toContain(ENTROPY);
+  });
+
+  test("paths and camel-case names are identifiers; random tokens and secrets are not", () => {
+    expect(looksLikeIdentifier("/Library/Developer/CommandLineTools/Library/Developer")).toBe(true);
+    expect(looksLikeIdentifier("@executable_path/../../../../Frameworks")).toBe(true);
+    expect(looksLikeIdentifier("Config/StarterWidget-Info.plist")).toBe(true);
+    expect(looksLikeIdentifier("plugins/mac-network/Sources/MacNetworkUI/")).toBe(true);
+    expect(looksLikeIdentifier("NSMenuEnableActionImages")).toBe(true);
+    expect(looksLikeIdentifier("EnableStandardClickToShowDesktop")).toBe(true);
+    // Random mixed-case letters never tile into words; one long lower-case run is one word.
+    expect(looksLikeIdentifier("ZqvTmKwRnLyHbCdFgJsXaPeUi")).toBe(false); // aegis:ignore
+    expect(looksLikeIdentifier("qzvtmkwrnlyhbcdfgjsxapeui")).toBe(false); // aegis:ignore
+    // Slashes in base64 are not a path: no known root, no `..`, no `.ext` tail.
+    expect(looksLikeIdentifier("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")).toBe(false); // aegis:ignore
+    expect(looksLikeIdentifier("Zq8vT2mKwR/nLyHbC5dFgJ/sXaPeUiOwQrTvZm")).toBe(false); // aegis:ignore
+    expect(looksLikeIdentifier("kZ8vQ2mLw7R/nT4xBc5dFg9J/aE6hYp3S/")).toBe(false); // aegis:ignore
+    // A random key with a path-shaped prefix, `.ext` tail or `..` is still a secret.
+    expect(looksLikeIdentifier("kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S/a.sh")).toBe(false); // aegis:ignore
+    expect(looksLikeIdentifier("/Users/kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S")).toBe(false); // aegis:ignore
+    expect(looksLikeIdentifier("kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S/../x")).toBe(false); // aegis:ignore
+    expect(looksLikeIdentifier("foo/../kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S")).toBe(false); // aegis:ignore
+  });
+
+  test("a path-shaped random key is reported; SummonOS path FPs still skip", () => {
+    expect(rules("src/a.ts", 'secret = "kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S/a.sh";')).toContain(ENTROPY); // aegis:ignore
+    expect(rules("src/a.ts", 'secret = "/Users/kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S";')).toContain(ENTROPY); // aegis:ignore
+    expect(rules("src/a.ts", 'secret = "kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S/../x";')).toContain(ENTROPY); // aegis:ignore
+    expect(rules("src/a.ts", 'fw="/Library/Developer/CommandLineTools/Library/Developer/Frameworks"')).not.toContain(ENTROPY);
+    expect(rules("src/a.ts", 'MACROS="/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib"')).not.toContain(ENTROPY);
+    expect(rules("src/a.ts", 'file: "/Library/Logs/DiagnosticReports/Ghostty-2026-10-20-100700.ips",')).not.toContain(ENTROPY);
+  });
+
+  test("a run of Word1-Word2-Word3 tokens is a generated key, not a name", () => {
+    expect(looksLikeIdentifier("Abc1-Def2-Ghi3-Jkl4-Mno5")).toBe(false); // aegis:ignore
+    // The odd versioned word in a model name is still a name.
+    expect(looksLikeIdentifier("unsloth/Qwen3.5-0.8B-GGUF")).toBe(true);
+    expect(looksLikeIdentifier("Llama-3.2-1B-Instruct-Q4_0.gguf")).toBe(true);
+  });
+
+  test("a dyld rpath hop in an Xcode project is not a traversal; a literal ../../../ path still is", () => {
+    const TRAVERSAL = "path-traversal/literal-traversal-path";
+    expect(rules("Starter.xcodeproj/project.pbxproj", '"@executable_path/../../../../Frameworks",')).not.toContain(TRAVERSAL);
+    expect(rules("Starter.xcodeproj/project.pbxproj", '"@rpath/../../../x",')).not.toContain(TRAVERSAL);
+    expect(rules("src/a.ts", 'const p = "../../../etc/passwd";')).toContain(TRAVERSAL);
+  });
+
+  test("entitlements: hardened-runtime exceptions and sandbox exceptions are reported; the sandbox itself is not", () => {
+    const HARDENED = "custom-patterns/macos-hardened-runtime-exception";
+    const TEMP = "custom-patterns/macos-sandbox-temporary-exception";
+    for (const key of ["disable-library-validation", "allow-unsigned-executable-memory", "allow-dyld-environment-variables", "disable-executable-page-protection"]) {
+      expect(rules("App.entitlements", `    <key>com.apple.security.cs.${key}</key>`)).toContain(HARDENED);
+    }
+    expect(rules("App.entitlements", "    <key>com.apple.security.temporary-exception.mach-lookup.global-name</key>")).toContain(TEMP);
+    expect(rules("App.entitlements", "    <key>com.apple.security.app-sandbox</key><true/>")).toEqual([]);
+    expect(rules("App.entitlements", "    <key>com.apple.security.cs.allow-jit</key>")).toEqual([]);
+  });
+
+  test("Swift: a keychain item readable while locked is reported; the first-unlock class is not", () => {
+    expect(rules("Store.swift", "kSecAttrAccessible: kSecAttrAccessibleAlways,")).toContain("custom-patterns/swift-keychain-accessible-always");
+    expect(rules("Store.swift", "kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock,")).toEqual([]);
+  });
+
+  test("every built-in secret finding carries CWE-798", () => {
+    const [finding] = scanContent("src/k.pem", `${FAKE.pemHeader}\n`);
+    expect(finding?.ruleId).toBe("gitleaks-replacement/private-key-block");
+    expect(finding?.cwe).toEqual(["CWE-798"]);
+  });
+});
+
+describe("package.json scripts keep their prose-looking keys", () => {
+  const rules = (path: string, content: string) => scanContent(path, content).map((f) => f.ruleId);
+  const RM = "custom-patterns/shell-recursive-force-remove-root";
+  const manifest = [
+    "{",
+    '  "name": "x",',
+    '  "description": "cleans up: rm -rf /var/cache/x",',
+    '  "scripts": {',
+    '    "description": "rm -rf /var/lib/x",',
+    '    "comment": "rm -rf /var/lib/y",',
+    '    "build": "tsc"',
+    "  },",
+    '  "comment": "rm -rf /var/lib/z"',
+    "}",
+  ].join("\n");
+
+  test("scriptsObjectLines flags the scripts object, its body and its closing line only", () => {
+    expect(scriptsObjectLines(manifest.split("\n"))).toEqual([false, false, false, true, true, true, true, true, false, false]);
+    expect(scriptsObjectLines(['{ "scripts": { "a": "b" }, "c": "d" }', '"description": "x"'])).toEqual([true, false]);
+    // Nested objects inside scripts do not end it early; a brace inside a string is ignored.
+    expect(scriptsObjectLines(['{ "scripts": {', '"a": "echo {",', '"n": { "b": "c" },', '"description": "x"', "}", "}"])).toEqual([true, true, true, true, true, false]);
+  });
+
+  test("a prose-looking key inside scripts is a command and fires; outside it is prose and is skipped", () => {
+    const found = scanContent("package.json", manifest).filter((f) => f.ruleId === RM).map((f) => f.location?.startLine);
+    expect(found).toEqual([5, 6]); // the two scripts entries; the top-level description and comment are skipped
+  });
+
+  test("the same keys in a non-scripts JSON file stay skipped", () => {
+    expect(rules("data.json", '{\n  "description": "rm -rf /var/lib/x"\n}')).not.toContain(RM);
+  });
+});
+
+describe("ignore files: negation and anchoring", () => {
+  test("a negated line re-includes; the last matching rule wins", () => {
+    const rules = compileIgnoreRules("/*\n!/src/\n!/docs/\n/docs/private/\n");
+    expect(isIgnoredBy(rules, "build")).toBe(true);
+    expect(isIgnoredBy(rules, "src")).toBe(false);
+    expect(isIgnoredBy(rules, "src/core/a.ts")).toBe(false);
+    expect(isIgnoredBy(rules, "docs/guide.md")).toBe(false);
+    expect(isIgnoredBy(rules, "docs/private/key.md")).toBe(true);
+  });
+
+  test("a leading slash anchors to the root: /* is the top level only", () => {
+    const [re] = compileIgnorePatterns("/build");
+    expect(re?.test("build/out.js")).toBe(true);
+    expect(re?.test("src/build/out.js")).toBe(false);
+  });
+
+  test("compileIgnorePatterns still drops negations (exclude_paths can only exclude)", () => {
+    expect(compileIgnorePatterns("!keep\n/*\n")).toHaveLength(1);
+  });
+
+  async function allowlistRepo(init: boolean): Promise<string> {
+    const root = await mkdtemp(join(tmpdir(), "aegis-ignore-"));
+    const secret = `const id = "${FAKE.awsKeyId}";\n`;
+    await mkdir(join(root, "src"), { recursive: true });
+    await mkdir(join(root, "incubator"), { recursive: true });
+    await mkdir(join(root, "scratch"), { recursive: true });
+    await writeFile(join(root, ".gitignore"), "# allowlist\n/*\n!/src/\n!/.gitignore\n");
+    await writeFile(join(root, "src", "a.ts"), secret);
+    await writeFile(join(root, "incubator", "b.ts"), secret);
+    await writeFile(join(root, "scratch", "c.ts"), secret);
+    if (init) {
+      const git = (...args: string[]) => Bun.spawnSync(["git", "-C", root, ...args], { stdout: "ignore", stderr: "ignore" });
+      git("init", "-q");
+      git("add", "-f", "src", "incubator", ".gitignore"); // incubator is tracked despite the allowlist
+    }
+    return root;
+  }
+
+  test("an allowlist .gitignore no longer hides the whole tree; tracked files stay visible", async () => {
+    const root = await allowlistRepo(true);
+    try {
+      const outcome = await runBuiltinScan(root);
+      const files = new Set(outcome.findings.map((f) => f.location?.file));
+      expect(files.has("src/a.ts")).toBe(true);
+      expect(files.has("incubator/b.ts")).toBe(true); // tracked, so .gitignore does not hide it
+      expect(files.has("scratch/c.ts")).toBe(false); // untracked and ignored
+      expect(outcome.filesScanned).toBeGreaterThan(0);
+      expect(outcome.ignoredByRules).toBeGreaterThan(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("outside a git checkout the negation still re-includes src/", async () => {
+    const root = await allowlistRepo(false);
+    try {
+      const files = new Set((await runBuiltinScan(root)).findings.map((f) => f.location?.file));
+      expect(files.has("src/a.ts")).toBe(true);
+      expect(files.has("scratch/c.ts")).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an untrusted target's .gitignore hides nothing", async () => {
+    const root = await allowlistRepo(true);
+    try {
+      const outcome = await runBuiltinScan(root, { useTargetIgnoreFile: false });
+      const files = new Set(outcome.findings.map((f) => f.location?.file));
+      expect(files.has("scratch/c.ts")).toBe(true);
+      expect(files.has("incubator/b.ts")).toBe(true);
+      expect(outcome.ignoredByRules).toBe(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("exclude_paths still wins over a .gitignore negation", async () => {
+    const root = await allowlistRepo(false);
+    try {
+      const files = new Set((await runBuiltinScan(root, { extraIgnorePatterns: ["src"] })).findings.map((f) => f.location?.file));
+      expect(files.has("src/a.ts")).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("git ls-files does not run the repo's core.fsmonitor helper", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aegis-fsm-"));
+    const marker = join(root, "FSM_RAN");
+    const helper = join(root, "fsm.sh");
+    try {
+      await writeFile(
+        helper,
+        `#!/bin/sh\nprintf '%s\\n' ran >> ${JSON.stringify(marker)}\nprintf '1\\n0\\n'\n`,
+      );
+      await chmod(helper, 0o755);
+      const git = (...args: string[]) =>
+        Bun.spawnSync(gitArgv("-C", root, ...args), { stdout: "ignore", stderr: "ignore" });
+      expect(git("init", "-q").exitCode).toBe(0);
+      await writeFile(join(root, ".gitignore"), "scratch/\n");
+      await mkdir(join(root, "src"), { recursive: true });
+      await writeFile(join(root, "src", "a.ts"), `const id = "${FAKE.awsKeyId}";\n`);
+      expect(git("add", "-f", "src", ".gitignore").exitCode).toBe(0);
+      // Set after add so setup itself is not what we are measuring.
+      expect(git("config", "core.fsmonitor", helper).exitCode).toBe(0);
+      const outcome = await runBuiltinScan(root);
+      expect(existsSync(marker)).toBe(false);
+      expect(outcome.findings.some((f) => f.location?.file === "src/a.ts")).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 });

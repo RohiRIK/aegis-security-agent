@@ -109,7 +109,7 @@ Aegis does not write into `.opencode/`, hook directories, or a Docker sandbox. T
 
 ## 5. Built-in scanners and rules
 
-`src/core/patterns.ts` defines 87 rules in five families (counts from this tree): `custom-patterns` 28, `gitleaks-replacement` 31, `path-traversal` 11, `hardcoded-ip` 2, `weak-crypto` 15. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
+`src/core/patterns.ts` defines 90 rules in five families (counts from this tree): `custom-patterns` 31, `gitleaks-replacement` 31, `path-traversal` 11, `hardcoded-ip` 2, `weak-crypto` 15. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
 
 ---
 

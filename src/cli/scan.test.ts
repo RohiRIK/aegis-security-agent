@@ -280,7 +280,9 @@ describe("SIGINT/SIGTERM during git clone", () => {
     await Bun.write(
       gitBin,
       `#!/usr/bin/env bash
-if [[ "\${1-}" == "clone" ]]; then
+clone=
+for arg in "$@"; do [[ "$arg" == clone ]] && clone=1; done
+if [[ -n "$clone" ]]; then
   dest="\${!#}"
   mkdir -p "$dest"
   echo $$ > ${JSON.stringify(pidFile)}

@@ -39,7 +39,7 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
     --scanner-disable <a,b>      Do not run these tools/built-in families
     --scanner-enable-all         Override enabled:false in aegis-rules.json
     --timeout <seconds>          Per-tool timeout (default: semgrep 120, trivy 60, trufflehog 90; max 86400)
-    --ignore-target-config       Ignore the target's aegis-rules.json and .aegisignore (always ignored for git URLs)
+    --ignore-target-config       Ignore the target's aegis-rules.json, .aegisignore and .gitignore (always ignored for git URLs)
     --verify-secrets             Opt in: let TruffleHog check candidate secrets with their providers (off by default)
     --strict-tools               Exit 3 if any tool timed out or crashed
 
@@ -80,19 +80,19 @@ TruffleHog always runs with `--no-update`, so it cannot replace its own sha256-p
 - Catalog (unless `--no-catalog`): `~/.aegis/<repo>/<YYYY-MM-DD>/<HHMMSS>/` containing `report.json`, `report.html`, `report.sarif` and `summary.json`. The date and `HHMMSS` segments are **UTC**. Override the root with `AEGIS_HOME`.
 - `--out <file>` writes one more report; the format comes from the extension (`.md`/`.markdown`, `.sarif`, `.json`, anything else HTML). The file is created with mode `0600`, and an existing file is tightened to `0600`, like the catalog. `aegis report --output` does the same.
 - Findings on test, fixture, QA, benchmark, example and prose-document paths are kept but marked `context: test|example|docs` and capped at `low` (a secret in a document keeps its severity) (the tool's severity stays in `originalSeverity`); see [SCHEMA.md](SCHEMA.md#path-context).
-- A tool that ran but reported its own problems stays `ok` and gets a `warning`, printed on stderr and kept in every report. For Semgrep it names files it could only partly parse. For a built-in family it names the rules that hit the cap of 5 reported matches per rule per file, with the number of matches left out, and says when the 2000-finding cap cut the walk short.
+- A tool that ran but reported its own problems stays `ok` and gets a `warning`, printed on stderr and kept in every report. For Semgrep it names files it could only partly parse. For a built-in family it names the rules that hit the cap of 5 reported matches per rule per file, with the number of matches left out, and says when the 2000-finding cap cut the walk short (on the families whose findings filled the cap, not on every family). A run whose built-in walk read **no** file at all carries a warning on every built-in family, because an empty result is not a clean one.
 - `--json` writes the `aegis/v2` report document ([SCHEMA.md](SCHEMA.md)) to stdout. Without `--json`, a one-line summary plus one line per failed or not-installed tool goes to stderr.
 - When **no** external tool ran (none installed, or none selected), stderr gets a `WARNING: no external scanner ran` line, in both modes: the result is then built-in pattern checks only and is weak evidence of a clean tree.
 
 ### Target config trust
 
-A scan target is attacker-controlled input whenever you scan code you did not write, and two files inside it can change what Aegis reports: `aegis-rules.json` (can disable tools and built-in families, pin severities, widen `exclude_paths`) and `.aegisignore` (hides paths from the built-in scanners). `.gitignore` is also read by the built-in walker, as a build-output filter; it is not covered by this switch.
+A scan target is attacker-controlled input whenever you scan code you did not write, and two files inside it can change what Aegis reports: `aegis-rules.json` (can disable tools and built-in families, pin severities, widen `exclude_paths`) and `.aegisignore` (hides paths from the built-in scanners). The target's `.gitignore` is read by the built-in walker too, as a build-output filter, under the same rule: it is honoured only for a trusted local target. There, `!` negation and a leading `/` work as in git, and a file git tracks (`git ls-files`) is never hidden by it, so an allowlist `.gitignore` (`/*` then `!/src/`) does not hide a committed tree. If the built-in walk still reads no file, every built-in family carries a warning that says so and how many paths the ignore rules hid.
 
-| Target | `aegis-rules.json` | `.aegisignore` |
-|--------|--------------------|----------------|
-| Local path | honoured | honoured |
-| Local path with `--ignore-target-config` | ignored | ignored |
-| Git URL (`--allow-untrusted`) | always ignored | always ignored |
+| Target | `aegis-rules.json` | `.aegisignore` | `.gitignore` |
+|--------|--------------------|----------------|--------------|
+| Local path | honoured | honoured | honoured |
+| Local path with `--ignore-target-config` | ignored | ignored | ignored |
+| Git URL (`--allow-untrusted`) | always ignored | always ignored | always ignored |
 
 Use `--ignore-target-config` for a local checkout of a repo you do not trust (a PR from a fork, a vendor drop), so the repo cannot silence the scan that judges it. The flags (`--scanners`, `--scanner-disable`) are not affected: they come from you, not from the target.
 
