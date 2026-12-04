@@ -36,7 +36,8 @@ export type InternalScannerName =
   | "path-traversal"
   | "hardcoded-ip"
   | "weak-crypto"
-  | "network-exposure";
+  | "network-exposure"
+  | "agent-config";
 
 export type ScannerName = ExternalScannerName | InternalScannerName;
 

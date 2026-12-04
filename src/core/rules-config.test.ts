@@ -274,6 +274,7 @@ describe("enabledBuiltins", () => {
       "hardcoded-ip",
       "weak-crypto",
       "network-exposure",
+      "agent-config",
     ]);
   });
 
@@ -287,6 +288,7 @@ describe("enabledBuiltins", () => {
       "custom-patterns",
       "weak-crypto",
       "network-exposure",
+      "agent-config",
     ]);
   });
 
@@ -312,6 +314,7 @@ describe("enabledBuiltins", () => {
       "hardcoded-ip",
       "weak-crypto",
       "network-exposure",
+      "agent-config",
     ]);
   });
 
@@ -329,6 +332,7 @@ describe("enabledBuiltins", () => {
       "path-traversal",
       "hardcoded-ip",
       "network-exposure",
+      "agent-config",
     ]);
   });
 
@@ -342,6 +346,7 @@ describe("enabledBuiltins", () => {
         "hardcoded-ip": { enabled: false },
         "weak-crypto": { enabled: false },
         "network-exposure": { enabled: false },
+        "agent-config": { enabled: false },
       },
     };
     expect(enabledBuiltins(selection({}), cfg)).toEqual([]);

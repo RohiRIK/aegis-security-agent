@@ -88,6 +88,7 @@ const NO_FINDING_ADVICE: Record<string, string> = {
   "hardcoded-ip": "No hardcoded addresses. Keep endpoints in configuration.",
   "weak-crypto": "No weak primitives found.",
   "network-exposure": "No exposed listeners, debug modes, credentialed wildcard CORS, cleartext calls or request-built outbound URLs matched.",
+  "agent-config": "No risky agent configuration found. Still read a third-party plugin's hooks, .mcp.json and scripts before installing it.",
 };
 
 /**

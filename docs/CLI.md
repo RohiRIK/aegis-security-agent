@@ -64,7 +64,7 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
     --summary                    Print a short JSON summary (counts, tool status, catalog path) to stdout
     --help, -h                   Show this help
 
-  Names semgrep, trivy, trufflehog, gitleaks, njsscan, custom-patterns, gitleaks-replacement, path-traversal, hardcoded-ip, weak-crypto, network-exposure
+  Names semgrep, trivy, trufflehog, gitleaks, njsscan, custom-patterns, gitleaks-replacement, path-traversal, hardcoded-ip, weak-crypto, network-exposure, agent-config
   Exit  0 scan ran (whatever it found) · 2 usage error · 3 could not run, or a tool failed with --strict-tools · 130/143 interrupted
 ```
 
@@ -88,7 +88,7 @@ A skipped tool shows `skipped` with a reason starting `diff mode:`, and the repo
 
 ### Scanner selection
 
-`--scanners`, `--scanner-disable` and `--scanner-enable-all` apply to **every** tool and built-in family by name: `semgrep`, `trivy`, `trufflehog`, `gitleaks`, `njsscan`, `custom-patterns`, `gitleaks-replacement`, `path-traversal`, `hardcoded-ip`, `weak-crypto`, `network-exposure`. A disabled tool is shown as `skipped` with "disabled by …".
+`--scanners`, `--scanner-disable` and `--scanner-enable-all` apply to **every** tool and built-in family by name: `semgrep`, `trivy`, `trufflehog`, `gitleaks`, `njsscan`, `custom-patterns`, `gitleaks-replacement`, `path-traversal`, `hardcoded-ip`, `weak-crypto`, `network-exposure`, `agent-config`. A disabled tool is shown as `skipped` with "disabled by …".
 
 Precedence: `--scanner-disable` > `--scanners` > `--scanner-enable-all` > `aegis-rules.json` `enabled` > default on.
 
