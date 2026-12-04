@@ -16,7 +16,7 @@ No field ever holds a plaintext secret. Secret scanners hash the matched value (
 | `date` | string | UTC date `YYYY-MM-DD` |
 | `startedAt` | string | ISO-8601 UTC start time |
 | `durationMs` | number | Wall-clock time for the whole scan |
-| `filesScanned` | number | Files read by the built-in walker |
+| `filesScanned` | number | Files read by the built-in walker. `0` with built-in families enabled means the walk found nothing to read: each family then carries a `warning` (see [CLI](CLI.md#scan-behaviour)) |
 | `counts` | object | `{ critical, high, medium, low, info }` after de-duplication |
 | `countsByTool` | object | Per tool name: `{ critical, high, medium, low, info, total, reported }`. `total` counts findings this tool is the primary for (the totals add up to `findings.length`); `reported` also counts findings it reported that merged under another tool. Every tool in `tools[]` appears, with zeros when it found nothing. Recomputed from `findings` when a `report.json` is loaded |
 | `rawFindingCount` | number | Findings before cross-tool de-duplication |
@@ -71,9 +71,11 @@ A finding whose `file` is a test, fixture, QA, benchmark, example or prose-docum
 | `example` | an `example(s)/` or `sample(s)/` directory (including `docs/examples/`); files named `*.example` / `*.sample` (optionally with a further extension, `config.sample.json`) |
 | `docs` | a prose document: `*.md`, `*.mdx`, `*.markdown`, `*.rst`, `*.adoc` (not `.txt`). Documents describe commands (`rm -rf /`, `curl … \| sh`) rather than run them |
 
+Every hit from the built-in secret family (`gitleaks-replacement`, including `private-key-block`) is a secret finding and carries `CWE-798` from the scan itself, so no path context can cap it.
+
 A real credential committed to a fixture is still a leaked credential, which is why these findings stay in the report (at `low`) instead of disappearing. The one exception is a **secret in a prose document** (a hard-coded credential finding: CWE-798, from any tool): a token pasted into a README leaks whether or not the file is code, so it keeps its severity and gets no `docs` mark. A path that is both (`docs/examples/x.md`, `tests/fixtures/x.md`) takes the `example` / `test` mark. Source: `src/core/path-context.ts`.
 
-Separately, a built-in **shell-command rule** (`shell-*`) skips a line that is only a comment (`//`, `/*`, ` * `, `#`, `<!--`) or a JSON prose field (`"comment":`, `"description":`), outside prose documents: such a line cannot run, so a command it quotes is documentation. Prose documents are marked `docs` instead of skipped.
+Separately, a built-in **shell-command rule** (`shell-*`) skips a line that is only a comment (`//`, `/*`, ` * `, `#`, `<!--`) or a JSON prose field (`"comment":`, `"description":`), outside prose documents and outside a `"scripts"` object (in `package.json`, every value under `scripts` is a command, whatever its key is called): such a line cannot run, so a command it quotes is documentation. Prose documents are marked `docs` instead of skipped.
 
 ## De-duplication
 

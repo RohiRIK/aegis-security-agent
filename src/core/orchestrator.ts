@@ -249,6 +249,28 @@ export function cappedWarning(family: string, capped: CappedMatches[]): string |
 }
 
 /**
+ * The families to blame for the shared finding cap: those whose findings fill
+ * the capped result. A family with no findings in it did not overflow anything,
+ * so its run carries no cap warning.
+ */
+export function overflowedFamilies(truncated: boolean, findings: { scanner: string }[]): Set<string> {
+  return new Set(truncated ? findings.map((f) => f.scanner) : []);
+}
+
+/**
+ * Warns when the built-in walk read no files at all: the built-in families then
+ * reported nothing, which is not the same as a clean result. Names the number of
+ * paths ignore rules hid, since a `.gitignore` or `.aegisignore` that excludes
+ * the tree is the usual cause.
+ */
+export function noFilesWarning(filesScanned: number, ignoredByRules: number): string | undefined {
+  if (filesScanned > 0) return undefined;
+  return ignoredByRules > 0
+    ? `no files were scanned: ${ignoredByRules} path(s) were hidden by exclude_paths, .aegisignore or .gitignore, so these rules found nothing`
+    : "no files were scanned (the directory is empty or holds only binary, lockfile, vendored or oversized files), so these rules found nothing";
+}
+
+/**
  * Built-in regex scanners. One filesystem pass feeds every enabled family; each
  * is reported separately with the match time attributable to its own rules.
  */
@@ -276,7 +298,7 @@ async function runBuiltins(
         entropyOverrides,
         useTargetIgnoreFile: trustTargetConfig,
       })
-    : { findings: [], filesScanned: 0, durationByScanner: {} as Record<string, number>, truncated: false, capped: [] };
+    : { findings: [], filesScanned: 0, ignoredByRules: 0, durationByScanner: {} as Record<string, number>, truncated: false, capped: [] };
 
   const byScanner = new Map<BuiltinScannerName, NormalizedFinding[]>(active.map((s) => [s, []]));
   for (const finding of outcome.findings) {
@@ -286,10 +308,9 @@ async function runBuiltins(
     byScanner.get(finding.scanner as BuiltinScannerName)?.push(tagged);
   }
 
-  const truncated = outcome.truncated ? " (finding cap reached — results truncated)" : "";
-  const truncationWarning = outcome.truncated
-    ? `finding cap reached (${MAX_BUILTIN_FINDINGS}): files after the cap were not scanned and results are truncated`
-    : undefined;
+  const overflowed = overflowedFamilies(outcome.truncated, outcome.findings);
+  const truncationWarning = `finding cap reached (${MAX_BUILTIN_FINDINGS}): files after the cap were not scanned and results are truncated`;
+  const emptyWalkWarning = noFilesWarning(outcome.filesScanned, outcome.ignoredByRules);
   const outcomes = BUILTIN_SCANNERS.map((name): ScannerOutcome => {
     const rules = rulesForScanner(name);
     if (!active.includes(name)) {
@@ -305,9 +326,11 @@ async function runBuiltins(
         status: "ok",
         durationMs: (outcome.durationByScanner as Record<string, number>)[name] ?? 0,
         ruleCount: rules.length,
-        detail: `${outcome.filesScanned} files, rules: ${rules.join(", ")}${truncated}`,
+        detail: `${outcome.filesScanned} files, rules: ${rules.join(", ")}${overflowed.has(name) ? " (finding cap reached — results truncated)" : ""}`,
         ...(() => {
-          const warning = [cappedWarning(name, outcome.capped), truncationWarning].filter(Boolean).join("; ");
+          const warning = [cappedWarning(name, outcome.capped), overflowed.has(name) ? truncationWarning : undefined, emptyWalkWarning]
+            .filter(Boolean)
+            .join("; ");
           return warning ? { warning } : {};
         })(),
       },

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 
+import { runTrackedCommandCapture } from "../lib/scanner.ts";
 import type { Severity, NormalizedFinding } from "./findings.ts";
 import {
   BUILTIN_SCANNERS,
@@ -13,6 +14,7 @@ import {
   PATTERN_RULES,
   ruleAppliesTo,
   shannonEntropy,
+  scriptsObjectLines,
   skipsCommentLine,
   type BuiltinScannerName,
   type PatternRule,
@@ -47,9 +49,10 @@ export type BuiltinScanOptions = {
   /** Replaces the per-rule entropy gate for a family. */
   entropyOverrides?: Partial<Record<BuiltinScannerName, number>>;
   /**
-   * Read the target's own `.aegisignore` (default true). Off for an untrusted
-   * clone or `--ignore-target-config`: the file is written by whoever owns the
-   * scanned tree and could otherwise hide files from the scan.
+   * Read the target's own `.aegisignore` and `.gitignore` (default true). Off
+   * for an untrusted clone or `--ignore-target-config`: the files are written
+   * by whoever owns the scanned tree and could otherwise hide files from the
+   * scan.
    */
   useTargetIgnoreFile?: boolean;
 };
@@ -150,21 +153,29 @@ function fingerprint(parts: string[]): string {
 // Ignore files
 // ---------------------------------------------------------------------------
 
+/** One compiled ignore line: a path matcher and whether it re-includes (`!`). */
+export type IgnoreRule = { re: RegExp; negate: boolean };
+
 /**
- * Compiles gitignore-style lines into path matchers. Supports comments, plain
- * names, directory prefixes, `?`, `*` and `**` globs — not the full gitignore
- * grammar (no negation); anything unsupported is treated literally.
+ * Compiles gitignore-style lines into ordered rules. Supports comments, plain
+ * names, directory prefixes, `?`, `*`, `**`, a leading `/` (anchored to the
+ * root) and `!` negation — not the full gitignore grammar; anything
+ * unsupported is treated literally. Use {@link isIgnoredBy} to evaluate them:
+ * the last matching rule wins, as in git.
  *
  * Globs and regex metacharacters are translated in a single pass: a two-step
  * escape-then-substitute would have to smuggle the glob placeholders through
  * `String.replace`, where `$` sequences in the replacement string are
  * themselves interpreted.
  */
-export function compileIgnorePatterns(text: string): RegExp[] {
-  const patterns: RegExp[] = [];
+export function compileIgnoreRules(text: string): IgnoreRule[] {
+  const rules: IgnoreRule[] = [];
   for (const raw of text.split("\n")) {
-    const line = raw.trim();
-    if (line.length === 0 || line.startsWith("#") || line.startsWith("!")) continue;
+    let line = raw.trim();
+    if (line.length === 0 || line.startsWith("#")) continue;
+    const negate = line.startsWith("!");
+    if (negate) line = line.slice(1);
+    const anchored = line.startsWith("/");
     // A trailing `/**` is redundant: the emitted suffix already matches both the
     // path itself and everything below it.
     const body = line.replace(/^\/+/, "").replace(/\/+$/, "").replace(/\/\*\*$/, "");
@@ -178,10 +189,28 @@ export function compileIgnorePatterns(text: string): RegExp[] {
         default: return `\\${token}`;
       }
     });
-    // Match the path itself, anything under it, or the same name at any depth.
-    patterns.push(new RegExp(`(?:^|/)${resolved}(?:/|$)`));
+    // Match the path itself, anything under it, or (unless the line starts with
+    // `/`, which pins it to the root) the same name at any depth.
+    rules.push({ re: new RegExp(`${anchored ? "^" : "(?:^|/)"}${resolved}(?:/|$)`), negate });
   }
-  return patterns;
+  return rules;
+}
+
+/** True when the last rule that matches `rel` is not a negation. */
+export function isIgnoredBy(rules: IgnoreRule[], rel: string): boolean {
+  let ignored = false;
+  for (const rule of rules) {
+    if (rule.re.test(rel)) ignored = !rule.negate;
+  }
+  return ignored;
+}
+
+/**
+ * Compiles gitignore-style lines into plain exclusion matchers (negations are
+ * dropped). Used where a list can only exclude, such as `exclude_paths`.
+ */
+export function compileIgnorePatterns(text: string): RegExp[] {
+  return compileIgnoreRules(text).filter((rule) => !rule.negate).map((rule) => rule.re);
 }
 
 /**
@@ -203,16 +232,63 @@ export function createPathExcluder(root: string, patterns: string[]): (file?: st
   };
 }
 
-async function readIgnorePatterns(root: string, extra?: string[], useAegisIgnore = true): Promise<RegExp[]> {
-  const patterns: RegExp[] = extra?.length ? compileIgnorePatterns(extra.join("\n")) : [];
-  for (const name of useAegisIgnore ? [".aegisignore", ".gitignore"] : [".gitignore"]) {
+/** Rules from one ignore file or list, and whether git-tracked paths escape them. */
+type IgnoreSource = { rules: IgnoreRule[]; tracked?: TrackedPaths };
+
+/** Files git tracks under the scan root, plus every directory that contains one. */
+type TrackedPaths = { files: Set<string>; dirs: Set<string> };
+
+/**
+ * `git ls-files` for the scan root, or undefined when it is not a git checkout
+ * (or git is missing). Only called for a trusted local target: running git in
+ * an untrusted tree would hand its `.git/config` a say in what we execute.
+ */
+async function listTrackedPaths(root: string): Promise<TrackedPaths | undefined> {
+  try {
+    const result = await runTrackedCommandCapture(["git", "-C", root, "ls-files", "-z"]);
+    if (result.exitCode !== 0 || result.stdout.length === 0) return undefined;
+    const files = new Set<string>();
+    const dirs = new Set<string>();
+    for (const path of result.stdout.split("\0")) {
+      if (path.length === 0) continue;
+      files.add(path);
+      for (let i = path.indexOf("/"); i !== -1; i = path.indexOf("/", i + 1)) dirs.add(path.slice(0, i));
+    }
+    return { files, dirs };
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when `source` hides `rel` (a file, or a directory when `isDir`). */
+function hides(source: IgnoreSource, rel: string, isDir: boolean): boolean {
+  if (!isIgnoredBy(source.rules, rel)) return false;
+  // Like git, `.gitignore` never hides a file git tracks: a force-added file, or
+  // a repo whose allowlist `.gitignore` (`/*` then `!/src/`) leaves most of the
+  // tree "ignored" while it is all committed.
+  if (source.tracked) return !(isDir ? source.tracked.dirs.has(rel) : source.tracked.files.has(rel));
+  return true;
+}
+
+/**
+ * Ignore sources, each evaluated on its own (a `!` in `.gitignore` must never
+ * re-include what `exclude_paths` or `.aegisignore` excluded). A path is hidden
+ * when any source hides it.
+ */
+async function readIgnoreSources(root: string, extra?: string[], useTargetFiles = true): Promise<IgnoreSource[]> {
+  const sources: IgnoreSource[] = [];
+  if (extra?.length) sources.push({ rules: compileIgnoreRules(extra.join("\n")) });
+  if (!useTargetFiles) return sources;
+  for (const name of [".aegisignore", ".gitignore"]) {
     try {
-      patterns.push(...compileIgnorePatterns(await readFile(join(root, name), "utf8")));
+      const rules = compileIgnoreRules(await readFile(join(root, name), "utf8"));
+      if (rules.length === 0) continue;
+      sources.push({ rules, tracked: name === ".gitignore" ? await listTrackedPaths(root) : undefined });
     } catch {
       // absent or unreadable — nothing to add
     }
   }
-  return patterns;
+  return sources;
 }
 
 // ---------------------------------------------------------------------------
@@ -230,10 +306,11 @@ function rejects(
   line: string,
   path: string,
   entropyGate?: number,
+  inScripts = false,
 ): boolean {
   if (rule.pathExcludes?.test(path)) return true;
   if (rule.lineExcludes?.test(line)) return true;
-  if (skipsCommentLine(rule, line, path)) return true;
+  if (skipsCommentLine(rule, line, path, inScripts)) return true;
   // A configured gate replaces the rule default only where the rule has one;
   // rules without an entropy gate are shape-exact and must not gain one.
   const minEntropy = rule.minEntropy != null ? (entropyGate ?? rule.minEntropy) : undefined;
@@ -279,6 +356,8 @@ export function scanContent(
   // Language gates the tagged rules: Python sinks must not fire on TypeScript,
   // and PowerShell cmdlet names are ordinary words in prose.
   const language = detectLanguage(path, lines[0]);
+  // Inside a package.json `scripts` object every value is a command, prose-looking key or not.
+  const scriptLines = /\.json$/i.test(path) ? scriptsObjectLines(lines) : undefined;
 
   for (const scanner of options?.scanners ?? BUILTIN_SCANNERS) {
     const startedAt = timings ? performance.now() : 0;
@@ -299,7 +378,7 @@ export function scanContent(
           if (match[0].length === 0) rule.regex.lastIndex++;
 
           const value = matchValue(match);
-          const matched = rejects(rule, value, line, path, entropyGate)
+          const matched = rejects(rule, value, line, path, entropyGate, scriptLines?.[i] ?? false)
             ? null
             : rule.classify
               ? rule.classify(value)
@@ -324,6 +403,9 @@ export function scanContent(
               // In-memory only (never serialized): lets the cross-tool dedupe tell two
               // different credentials on nearby lines apart. The private-key block rule
               // matches only the BEGIN header, not the secret itself, so it carries none.
+              // Every rule in this family is a hard-coded credential: the CWE lets
+              // path context and the cross-tool de-duplication treat it as a secret.
+              ...(rule.scanner === "gitleaks-replacement" ? { cwe: ["CWE-798"] } : {}),
               ...(rule.scanner === "gitleaks-replacement" && rule.id !== "private-key-block" && value.length > 0
                 ? { secretHash: crypto.createHash("sha256").update(value).digest("hex") }
                 : {}),
@@ -376,6 +458,8 @@ export function scanPath(path: string): NormalizedFinding[] {
 export type BuiltinScanOutcome = {
   findings: NormalizedFinding[];
   filesScanned: number;
+  /** Files and directories hidden by ignore rules (`exclude_paths`, `.aegisignore`, `.gitignore`). */
+  ignoredByRules: number;
   truncated: boolean;
   /** Rules that hit the per-file match cap, with the matches left out. */
   capped: CappedMatches[];
@@ -386,10 +470,11 @@ export type BuiltinScanOutcome = {
 
 async function collectFiles(
   root: string,
-  ignore: RegExp[],
+  ignore: IgnoreSource[],
   maxFileBytes: number,
-): Promise<string[]> {
+): Promise<{ files: string[]; ignored: number }> {
   const files: string[] = [];
+  let ignored = 0;
   const queue: string[] = [root];
 
   while (queue.length > 0) {
@@ -405,7 +490,10 @@ async function collectFiles(
       const full = join(dir, entry.name);
       const rel = relative(root, full).split(sep).join("/");
       if (rel.length === 0) continue;
-      if (ignore.some((re) => re.test(rel))) continue;
+      if (ignore.some((source) => hides(source, rel, entry.isDirectory()))) {
+        ignored++;
+        continue;
+      }
 
       // Symlinks are never followed: they can leave the target root entirely
       // and can form cycles. isDirectory() is false for links, so an explicit
@@ -431,7 +519,7 @@ async function collectFiles(
     }
   }
 
-  return files.sort();
+  return { files: files.sort(), ignored };
 }
 
 /**
@@ -443,8 +531,8 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
   const maxFileBytes = options?.maxFileBytes ?? DEFAULTS.maxFileBytes;
   const maxFindings = options?.maxFindings ?? DEFAULTS.maxFindings;
 
-  const ignore = await readIgnorePatterns(root, options?.extraIgnorePatterns, options?.useTargetIgnoreFile ?? true);
-  const files = await collectFiles(root, ignore, maxFileBytes);
+  const ignore = await readIgnoreSources(root, options?.extraIgnorePatterns, options?.useTargetIgnoreFile ?? true);
+  const { files, ignored } = await collectFiles(root, ignore, maxFileBytes);
 
   const findings: NormalizedFinding[] = [];
   const timings: ScannerTimings = new Map();
@@ -477,6 +565,7 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
   return {
     findings: findings.slice(0, maxFindings),
     filesScanned,
+    ignoredByRules: ignored,
     truncated: truncated || findings.length > maxFindings,
     capped,
     durationMs: performance.now() - startedAt,

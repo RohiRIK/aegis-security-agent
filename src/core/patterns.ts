@@ -93,17 +93,64 @@ export type PatternRule = {
   skipCommentLines?: boolean;
 };
 
-/** A line that is only a comment, or a JSON field that holds prose. */
-const COMMENT_LINE_RE =
-  /^\s*(?:\/\/|\/\*|\*(?:\s|\/|$)|#(?!!)|<!--|"(?:comment|\$comment|_comment|description)"\s*:)/i;
+/** A line that is only a comment (`//`, `/*`, ` * `, `#`, `<!--`). */
+const COMMENT_ONLY_RE = /^\s*(?:\/\/|\/\*|\*(?:\s|\/|$)|#(?!!)|<!--)/;
 
-export function isCommentLine(line: string): boolean {
-  return COMMENT_LINE_RE.test(line);
+/** A JSON field that holds prose: `"description": …`, `"comment": …`. */
+const JSON_PROSE_RE = /^\s*"(?:comment|\$comment|_comment|description)"\s*:/i;
+
+/**
+ * A line that is only a comment, or a JSON field that holds prose. `inScripts`
+ * marks a line inside a `"scripts": { … }` object: there every value is a shell
+ * command, so a key that merely *looks* like prose (`"description": "rm -rf …"`)
+ * still runs and is not skipped.
+ */
+export function isCommentLine(line: string, inScripts = false): boolean {
+  if (COMMENT_ONLY_RE.test(line)) return true;
+  return !inScripts && JSON_PROSE_RE.test(line);
+}
+
+/**
+ * For each line of a JSON file, whether it lies inside a `"scripts"` object
+ * (`package.json`, `composer.json`): the opening line, the body and the closing
+ * line. Tracks `{`/`}` depth outside strings; JSON strings never span lines.
+ */
+export function scriptsObjectLines(lines: string[]): boolean[] {
+  const result: boolean[] = [];
+  let depth = 0;
+  let scriptsDepth = -1; // object depth inside `scripts`, or -1 when outside
+  for (const line of lines) {
+    let inside = scriptsDepth >= 0;
+    let i = 0;
+    while (i < line.length) {
+      const ch = line[i] as string;
+      if (ch === '"') {
+        let j = i + 1;
+        while (j < line.length && line[j] !== '"') j += line[j] === "\\" ? 2 : 1;
+        const key = line.slice(i + 1, j);
+        const afterKey = line.slice(j + 1);
+        if (scriptsDepth < 0 && key === "scripts" && /^\s*:\s*\{/.test(afterKey)) {
+          scriptsDepth = depth + 1;
+          inside = true;
+        }
+        i = j + 1;
+        continue;
+      }
+      if (ch === "{") depth++;
+      else if (ch === "}") {
+        if (scriptsDepth >= 0 && depth === scriptsDepth) scriptsDepth = -1;
+        depth--;
+      }
+      i++;
+    }
+    result.push(inside);
+  }
+  return result;
 }
 
 /** True when a comment-only line in this file should be skipped (not in prose docs). */
-export function skipsCommentLine(rule: PatternRule, line: string, path: string): boolean {
-  return rule.skipCommentLines === true && isCommentLine(line) && !DOC_PATH.test(path);
+export function skipsCommentLine(rule: PatternRule, line: string, path: string, inScripts = false): boolean {
+  return rule.skipCommentLines === true && isCommentLine(line, inScripts) && !DOC_PATH.test(path);
 }
 
 /**
@@ -196,7 +243,51 @@ export function looksLikeIdentifier(value: string): boolean {
     return true;
   }
   if (/^\/[a-z0-9_\-./{}:]*$/.test(value)) return true;
-  return isDelimitedName(value) || isCharacterSetLiteral(value);
+  return isFilesystemPath(value) || isCamelIdentifier(value) || isDelimitedName(value) || isCharacterSetLiteral(value);
+}
+
+/** Roots of the macOS / Linux filesystem: a value that starts with one is a path. */
+const FS_ROOT_RE =
+  /^\/(?:Library|Applications|Users|System|Volumes|private|opt|usr|var|etc|bin|sbin|tmp|home|dev|proc|sys|mnt|srv|lib|lib64|root|nix|snap)(?:\/|$)/;
+
+/**
+ * True for a filesystem path: an absolute path under a well-known root
+ * (`/Library/Developer/CommandLineTools/…`, `/usr/share/fonts/…`), a path whose
+ * last segment is a named file (`Config/Widget-Info.plist`, `Sources/App.swift`),
+ * a directory (`plugins/mac-network/Sources/MacNetworkUI/`), or a dyld / relative hop (`@executable_path/../Frameworks`, `../../lib`).
+ * Slashes in a base64 secret do not look like this: it has no `.ext` tail, no
+ * known root and no `..` segment.
+ */
+function isFilesystemPath(value: string): boolean {
+  if (!/^[A-Za-z0-9_\-./{}:+@~ ]+$/.test(value) || !value.includes("/")) return false;
+  if (FS_ROOT_RE.test(value)) return true;
+  if (/^(?:@(?:executable_path|loader_path|rpath)|~|\.{1,2})\//.test(value)) return true;
+  if (/(?:^|\/)\.\.\//.test(value)) return true;
+  // A directory: three or more letters-only segments and a trailing slash.
+  if (/^[A-Za-z][A-Za-z_.-]*(?:\/[A-Za-z][A-Za-z_.-]*){2,}\/$/.test(value)) return true;
+  return /\/[^/]*[A-Za-z][^/]*\.[a-z][a-z0-9]{1,5}$/.test(value);
+}
+
+/**
+ * True for a camel/Pascal-case API or key name built only from letters and
+ * dots: `NSAutomaticSpellingCorrectionEnabled`,
+ * `Xcode.DebuggerFoundation.Launcher.LLDB`, `reloadWidgetsOnLaunch`. It must
+ * tile into words — at least three of three or more letters, at most two short
+ * ones — which random mixed-case letters (many one- and two-letter runs) and a
+ * single long lower-case run never do. Digits make it not a name.
+ */
+function isCamelIdentifier(value: string): boolean {
+  if (!/^[A-Za-z][A-Za-z.]*[A-Za-z]$/.test(value)) return false;
+  const words: string[] = [];
+  for (const part of value.split(".")) {
+    if (part.length === 0) return false;
+    const found = part.match(/[A-Z]{2,}(?![a-z])|[A-Z][a-z]+|[a-z]+|[A-Z]/g) ?? [];
+    if (found.join("") !== part) return false;
+    words.push(...found);
+  }
+  const long = words.filter((w) => w.length >= 3).length;
+  const short = words.length - long;
+  return long >= 3 && short <= 2;
 }
 
 /** One piece of a delimited name: a word, a version, or a size/quant tag. */
@@ -217,6 +308,9 @@ function isDelimitedName(value: string): boolean {
   const tokens = value.split(/[-_./]+/).filter((t) => t.length > 0);
   if (tokens.length < 4) return false;
   if (!tokens.every((t) => t.length <= 12 && NAME_TOKEN_RE.test(t))) return false;
+  // A name has the odd versioned word (`Qwen3`, `v2`), not a run of them: three
+  // or more `Word1-Word2-Word3` tokens is the shape of a generated key.
+  if (tokens.filter((t) => /^[A-Za-z]{3,}\d+$/.test(t)).length >= 3) return false;
   return tokens.filter((t) => (t.match(/[A-Za-z]/g) ?? []).length >= 3).length >= 2;
 }
 
@@ -628,7 +722,7 @@ const PATH_TRAVERSAL_RULES: PatternRule[] = [
     severity: "medium",
     regex: /["'`][^"'`\n]*(?:\.\.[\\/]){3,}[^"'`\n]*["'`]/g,
     fix: "Deep relative paths break when the working directory moves. Anchor to a module-relative or configured root.",
-    lineExcludes: /(?:^\s*(?:\/\/|#|\*))|(?:import|require|from)\s/,
+    lineExcludes: /(?:^\s*(?:\/\/|#|\*))|(?:import|require|from)\s|@(?:executable_path|loader_path|rpath)\//,
   },
   {
     scanner: "path-traversal",
@@ -1123,15 +1217,22 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
   {
     scanner: "custom-patterns",
     id: "shell-recursive-force-remove-root",
-    title: "rm -rf against a root-anchored or unquoted path",
+    title: "rm -rf against a root-anchored, unquoted or root-reaching path",
     severity: "high",
     languages: ["shell", "any"],
     // Group 1 is the option list; `classifyRmFlags` keeps only recursive *and*
     // forced removals, so `rm -f "$pidfile"` and `rm -r dir` do not match.
-    regex: /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/|"?\$\{?\w+)/g,
+    // A target is risky when it is a literal `/…`, an unquoted `$var` (an empty
+    // or spaced value changes what is removed), or a quoted `"$var"` that is
+    // *followed by a root-reaching tail* (`"$var/"`, `"$var"/*`, `"$var/*"`): an
+    // empty variable then removes `/`. A bare quoted `"$var"` is one empty
+    // argument when unset — `rm` errors and removes nothing — so it is not
+    // flagged, and neither is `"$var/sub"` (that reaches `/sub`, not the root).
+    regex:
+      /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/|\$\{?\w+|"\$\{?\w+\}?(?:\/"?\*?|"\/\*?|\/\*")(?=[\s;&|)]|$))/g,
     classify: (flags) => (isRecursiveForce(flags) ? "high" : null),
     skipCommentLines: true,
-    fix: "Guard the target: `[ -n \"$dir\" ] && [ -d \"$dir\" ] || exit 1`. An empty variable turns this into `rm -rf /`.",
+    fix: "Quote the variable and guard it: `[ -n \"$dir\" ] && [ -d \"$dir\" ] || exit 1`. An empty variable in `$dir/` or `$dir/*` turns this into `rm -rf /`.",
   },
   {
     scanner: "custom-patterns",
@@ -1179,8 +1280,38 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     title: "Security control disabled inline",
     severity: "medium",
     regex:
-      /(?:nosec|nosemgrep|eslint-disable(?:-next)?-line\s+security|type:\s*ignore\[.*security|#\s*noqa:\s*S\d|SkipSecurity|disableSecurity|allow_insecure\s*=\s*(?:true|True))/g,
+      /(?:\bnosec\b|\bnosemgrep\b|eslint-disable(?:-next)?-line\s+security|type:\s*ignore\[.*security|#\s*noqa:\s*S\d|SkipSecurity|disableSecurity|allow_insecure\s*=\s*(?:true|True))/g,
     fix: "Suppressions need a written justification next to them, or they outlive the reason they were added.",
+  },
+  // --- Apple platform (entitlements, Info.plist, Swift) ---------------------
+  // Plists and entitlement files are scanned as plain text; `<key>` makes these
+  // match only there. The first two are properties of a code signature, so they
+  // are worth a line in a report even though many apps legitimately need them.
+  {
+    scanner: "custom-patterns",
+    id: "macos-hardened-runtime-exception",
+    title: "Hardened-runtime exception entitlement",
+    severity: "medium",
+    regex:
+      /<key>com\.apple\.security\.cs\.(?:disable-library-validation|allow-unsigned-executable-memory|allow-dyld-environment-variables|disable-executable-page-protection)<\/key>/g,
+    fix: "Each of these lets unsigned or injected code run inside the signed app. Keep one only if the app cannot work without it, and say why next to it.",
+  },
+  {
+    scanner: "custom-patterns",
+    id: "macos-sandbox-temporary-exception",
+    title: "App Sandbox temporary-exception entitlement",
+    severity: "low",
+    regex: /<key>com\.apple\.security\.temporary-exception\.[\w.-]+<\/key>/g,
+    fix: "Temporary exceptions widen the sandbox and Apple reviews them case by case. Prefer a scoped entitlement or a user-granted bookmark.",
+  },
+  {
+    scanner: "custom-patterns",
+    id: "swift-keychain-accessible-always",
+    title: "Keychain item readable while the device is locked",
+    severity: "medium",
+    languages: ["any"],
+    regex: /\bkSecAttrAccessible(?:Always|AlwaysThisDeviceOnly)\b/g,
+    fix: "kSecAttrAccessibleAlways is deprecated and exposes the item on a locked device. Use kSecAttrAccessibleAfterFirstUnlock (or WhenUnlocked) instead.",
   },
 ];
 

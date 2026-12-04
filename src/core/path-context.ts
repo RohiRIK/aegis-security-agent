@@ -50,9 +50,17 @@ export function pathContext(file: string | undefined): PathContext | undefined {
   return undefined;
 }
 
-/** A hard-coded credential finding (CWE-798, or carrying a secret hash). */
+/**
+ * A hard-coded credential finding: CWE-798, a secret hash, or any hit from the
+ * built-in secret family (its private-key-block rule carries neither a hash nor,
+ * before the orchestrator tags it, a CWE).
+ */
 function isSecretFinding(finding: NormalizedFinding): boolean {
-  return finding.secretHash !== undefined || (finding.cwe ?? []).includes("CWE-798");
+  return (
+    finding.secretHash !== undefined ||
+    finding.scanner === "gitleaks-replacement" ||
+    (finding.cwe ?? []).includes("CWE-798")
+  );
 }
 
 /**

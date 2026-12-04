@@ -7,7 +7,7 @@ import * as manager from "../lib/provisioner/manager.ts";
 import { scannerRunner } from "../lib/scanner.ts";
 import { gitleaksToNormalized, njsscanToNormalized } from "./external-scanners.ts";
 import { parseSemgrepFindings, semgrepToNormalized, trufflehogToNormalized } from "./security.ts";
-import { cappedWarning, classifyResult, scanDirectory, summarizeStderr, type ToolLocator } from "./orchestrator.ts";
+import { cappedWarning, classifyResult, noFilesWarning, overflowedFamilies, scanDirectory, summarizeStderr, type ToolLocator } from "./orchestrator.ts";
 import { emptySelection } from "./rules-config.ts";
 
 const nothingInstalled: ToolLocator = () => null;
@@ -369,5 +369,46 @@ describe("scanDirectory — round-2 fixes", () => {
     } finally {
       run.mockRestore();
     }
+  });
+});
+
+describe("scanDirectory — round-3 fixes", () => {
+  test("an allowlist .gitignore that hides everything produces a warning, not a silent clean scan", async () => {
+    const dir = await tempRepo({ ".gitignore": "/*\n", "src/a.ts": 'const host = "8.8.8.8";\n' });
+    const report = await scanDirectory(dir, { locate: nothingInstalled, trustTargetConfig: true });
+    const run = report.scanners.find((s) => s.name === "hardcoded-ip")!;
+    expect(report.filesScanned).toBe(0);
+    expect(run.warning).toContain("no files were scanned");
+    expect(run.warning).toContain(".gitignore");
+  });
+
+  test("the same repo with a negation scans its files and carries no empty-walk warning", async () => {
+    const dir = await tempRepo({ ".gitignore": "/*\n!/src/\n!/.gitignore\n", "src/a.ts": 'const host = "8.8.8.8";\n' });
+    const report = await scanDirectory(dir, { locate: nothingInstalled, trustTargetConfig: true });
+    expect(report.filesScanned).toBeGreaterThan(0);
+    expect(report.scanners.find((s) => s.name === "hardcoded-ip")?.warning).toBeUndefined();
+    expect(report.findings.some((f) => f.location?.file === "src/a.ts")).toBe(true);
+  });
+
+  test("noFilesWarning names the cause, and is silent once any file was read", () => {
+    expect(noFilesWarning(3, 9)).toBeUndefined();
+    expect(noFilesWarning(0, 9)).toContain("9 path(s)");
+    expect(noFilesWarning(0, 0)).toContain("empty or holds only");
+  });
+
+  test("the finding-cap warning goes to the families whose findings overflowed, not to every family", () => {
+    const findings = [{ scanner: "custom-patterns" }, { scanner: "custom-patterns" }, { scanner: "hardcoded-ip" }];
+    expect([...overflowedFamilies(true, findings)].sort()).toEqual(["custom-patterns", "hardcoded-ip"]);
+    expect(overflowedFamilies(true, findings).has("weak-crypto")).toBe(false);
+    expect(overflowedFamilies(false, findings).size).toBe(0);
+  });
+
+  test("a private key in a prose document keeps its severity and carries no docs mark", async () => {
+    const header = "-----BEGIN RSA PRIVATE KEY-----"; // aegis:ignore
+    const dir = await tempRepo({ "docs/NOTES.md": `${header}\n` });
+    const report = await scanDirectory(dir, { locate: nothingInstalled });
+    const key = report.findings.find((f) => f.ruleId === "gitleaks-replacement/private-key-block");
+    expect(key?.severity).toBe("critical");
+    expect(key?.context).toBeUndefined();
   });
 });
