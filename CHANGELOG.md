@@ -59,6 +59,7 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
 - Every value flag of `scan`, `report` and `tools` accepts `--flag=value` as well as `--flag value` (only `--format=` and `--tool=` did before).
 
 ### Changed
+- CI and Release Please workflows pin every action to a commit SHA (with the version in a comment), check out with `persist-credentials: false`, and the publishing job runs `setup-bun` with `no-cache: true` so a poisoned dependency cache cannot reach the npm package. `aegis scan` (zizmor) now reports no findings on this repo's own workflows.
 - **Path context has a third mark, `docs`.** A finding on a prose document (`*.md`, `*.mdx`, `*.markdown`, `*.rst`, `*.adoc`) is kept, marked `context: docs` and capped at `low`, with `originalSeverity`, like test and example paths. A secret finding (CWE-798, any tool) in a document is exempt: it keeps its severity and gets no mark. `bench/`, `benches/` and `benchmark(s)/` directories now count as `test`. `report.json` readers must accept `context: "docs"`.
 - `docs/agents/aegis.md` and `docs/agents/AGENTS-security-section.md` rewritten as report-only; the AgentTrustBoundaries and SecretSafeHandling skills no longer hand off for verdicts.
 - `CLAUDE.md` directives drop the varlock, PostToolUse-hook and Docker sandbox sections.
