@@ -87,6 +87,7 @@ const NO_FINDING_ADVICE: Record<string, string> = {
   "path-traversal": "No traversal patterns. Keep filesystem paths derived from input anchored to a fixed root.",
   "hardcoded-ip": "No hardcoded addresses. Keep endpoints in configuration.",
   "weak-crypto": "No weak primitives found.",
+  "network-exposure": "No exposed listeners, debug modes, credentialed wildcard CORS, cleartext calls or request-built outbound URLs matched.",
 };
 
 /**

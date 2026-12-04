@@ -17,6 +17,7 @@ describe("detectLanguage", () => {
     ["main.py", "python"],
     ["Deploy.ps1", "powershell"],
     ["scripts/install.sh", "shell"],
+    ["cmd/server/main.go", "go"],
     ["README.md", "any"],
     ["Makefile", "any"],
     ["archive.tar.gz", "any"],

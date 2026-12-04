@@ -7,6 +7,7 @@ import type { Severity, NormalizedFinding } from "./findings.ts";
 import {
   BUILTIN_SCANNERS,
   detectLanguage,
+  fileGatePasses,
   IGNORE_MARKER,
   looksLikePlaceholder,
   PATH_RULE_EXCLUDE,
@@ -362,7 +363,10 @@ export function scanContent(
 
   for (const scanner of options?.scanners ?? BUILTIN_SCANNERS) {
     const startedAt = timings ? performance.now() : 0;
-    const rules = RULES_BY_SCANNER[scanner].filter((rule) => ruleAppliesTo(rule, language));
+    // File-level gates (`requiresInFile` / `unlessInFile`) are checked once per file.
+    const rules = RULES_BY_SCANNER[scanner].filter(
+      (rule) => ruleAppliesTo(rule, language) && fileGatePasses(rule, content),
+    );
     const entropyGate = options?.entropyOverrides?.[scanner];
     const severityPin = options?.severityOverrides?.[scanner];
 
