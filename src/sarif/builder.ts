@@ -25,6 +25,7 @@ const TOOL_URIS: Record<string, string> = {
   semgrep: "https://semgrep.dev",
   trivy: "https://trivy.dev",
   trufflehog: "https://github.com/trufflesecurity/trufflehog",
+  zizmor: "https://docs.zizmor.sh",
   gitleaks: "https://github.com/gitleaks/gitleaks",
   njsscan: "https://github.com/ajinabraham/njsscan",
 };
