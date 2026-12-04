@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { basename } from "node:path";
 
-import { runCommandCapture } from "../lib/base.ts";
+import { runGit } from "../lib/git.ts";
 import {
   SCANNER_BUDGETS,
   SEMGREP_CONFIGS,
@@ -344,7 +344,7 @@ async function runBuiltins(
 
 async function getCommit(dir: string): Promise<string> {
   try {
-    const result = await runCommandCapture(["git", "-C", dir, "rev-parse", "--short", "HEAD"]);
+    const result = await runGit(["-C", dir, "rev-parse", "--short", "HEAD"]);
     return result.exitCode === 0 && result.stdout.trim() ? result.stdout.trim() : "no-git";
   } catch {
     return "no-git";

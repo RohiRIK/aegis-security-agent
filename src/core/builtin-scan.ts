@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 
-import { runTrackedCommandCapture } from "../lib/scanner.ts";
+import { runGit } from "../lib/git.ts";
 import type { Severity, NormalizedFinding } from "./findings.ts";
 import {
   BUILTIN_SCANNERS,
@@ -240,12 +240,13 @@ type TrackedPaths = { files: Set<string>; dirs: Set<string> };
 
 /**
  * `git ls-files` for the scan root, or undefined when it is not a git checkout
- * (or git is missing). Only called for a trusted local target: running git in
- * an untrusted tree would hand its `.git/config` a say in what we execute.
+ * (or git is missing). Only called for a trusted local target, and always
+ * through {@link runGit}, so the repo's `.git/config` cannot run an fsmonitor
+ * helper or a hook.
  */
 async function listTrackedPaths(root: string): Promise<TrackedPaths | undefined> {
   try {
-    const result = await runTrackedCommandCapture(["git", "-C", root, "ls-files", "-z"]);
+    const result = await runGit(["-C", root, "ls-files", "-z"]);
     if (result.exitCode !== 0 || result.stdout.length === 0) return undefined;
     const files = new Set<string>();
     const dirs = new Set<string>();

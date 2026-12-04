@@ -101,9 +101,20 @@ const inFlight = new Set<GroupLeader>();
  * SIGTERM (and {@link killInFlightScanners}) can stop it and its children.
  * Used for scanner tools, `git clone`, and `--version` probes.
  */
-export function spawnTracked(argv: string[], options?: { cwd?: string }) {
+function envForSpawn(extra?: Record<string, string | undefined>): Record<string, string> | undefined {
+  if (!extra) return undefined;
+  const merged = { ...process.env, ...extra };
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(merged)) {
+    if (typeof value === "string") env[key] = value;
+  }
+  return env;
+}
+
+export function spawnTracked(argv: string[], options?: { cwd?: string; env?: Record<string, string | undefined> }) {
   const proc = Bun.spawn(argv, {
     cwd: options?.cwd,
+    env: envForSpawn(options?.env),
     stdout: "pipe",
     stderr: "pipe",
     detached: true,
@@ -116,9 +127,9 @@ export function spawnTracked(argv: string[], options?: { cwd?: string }) {
 /** Like `runCommandCapture`, but the child is process-group tracked. */
 export async function runTrackedCommandCapture(
   argv: string[],
-  options?: { cwd?: string },
+  options?: { cwd?: string; env?: Record<string, string | undefined> },
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const proc = spawnTracked(argv, { cwd: options?.cwd });
+  const proc = spawnTracked(argv, { cwd: options?.cwd, env: options?.env });
   const [exitCode, stdout, stderr] = await Promise.all([
     proc.exited,
     new Response(proc.stdout).text(),

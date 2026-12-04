@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { gitArgv } from "../lib/git.ts";
 import { join } from "node:path";
 
 import {
@@ -746,7 +748,7 @@ describe("scanContent — round-3 rule noise (SummonOS)", () => {
     },
   );
 
-  test.each(['rm -rf $APP', 'rm -rf $DIR/', 'rm -rf ${BUILD}/x', 'rm -rf "$APP/"', 'rm -rf "$APP"/*', 'rm -rf "${APP}/"*', 'rm -rf "$APP/*"', "rm -rf /"])(
+  test.each(['rm -rf $APP', 'rm -rf $DIR/', 'rm -rf ${BUILD}/x', 'rm -rf "$APP/"', 'rm -rf "$APP"/*', 'rm -rf "${APP}/"*', 'rm -rf "$APP/*"', 'rm -rf "$A/$B"', 'rm -rf "${A}/${B}"', 'rm -rf "$A/${B}"', "rm -rf /"])(
     "an unquoted variable or a root-reaching tail still fires: %s",
     (line) => {
       expect(rules("scripts/bundle.sh", line)).toContain(RM);
@@ -796,6 +798,20 @@ describe("scanContent — round-3 rule noise (SummonOS)", () => {
     expect(looksLikeIdentifier("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")).toBe(false); // aegis:ignore
     expect(looksLikeIdentifier("Zq8vT2mKwR/nLyHbC5dFgJ/sXaPeUiOwQrTvZm")).toBe(false); // aegis:ignore
     expect(looksLikeIdentifier("kZ8vQ2mLw7R/nT4xBc5dFg9J/aE6hYp3S/")).toBe(false); // aegis:ignore
+    // A random key with a path-shaped prefix, `.ext` tail or `..` is still a secret.
+    expect(looksLikeIdentifier("kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S/a.sh")).toBe(false); // aegis:ignore
+    expect(looksLikeIdentifier("/Users/kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S")).toBe(false); // aegis:ignore
+    expect(looksLikeIdentifier("kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S/../x")).toBe(false); // aegis:ignore
+    expect(looksLikeIdentifier("foo/../kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S")).toBe(false); // aegis:ignore
+  });
+
+  test("a path-shaped random key is reported; SummonOS path FPs still skip", () => {
+    expect(rules("src/a.ts", 'secret = "kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S/a.sh";')).toContain(ENTROPY); // aegis:ignore
+    expect(rules("src/a.ts", 'secret = "/Users/kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S";')).toContain(ENTROPY); // aegis:ignore
+    expect(rules("src/a.ts", 'secret = "kZ8vQ2mLw7RnT4xBc5dFg9JaE6hYp3S/../x";')).toContain(ENTROPY); // aegis:ignore
+    expect(rules("src/a.ts", 'fw="/Library/Developer/CommandLineTools/Library/Developer/Frameworks"')).not.toContain(ENTROPY);
+    expect(rules("src/a.ts", 'MACROS="/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing/libTestingMacros.dylib"')).not.toContain(ENTROPY);
+    expect(rules("src/a.ts", 'file: "/Library/Logs/DiagnosticReports/Ghostty-2026-10-20-100700.ips",')).not.toContain(ENTROPY);
   });
 
   test("a run of Word1-Word2-Word3 tokens is a generated key, not a name", () => {
@@ -950,6 +966,33 @@ describe("ignore files: negation and anchoring", () => {
     try {
       const files = new Set((await runBuiltinScan(root, { extraIgnorePatterns: ["src"] })).findings.map((f) => f.location?.file));
       expect(files.has("src/a.ts")).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("git ls-files does not run the repo's core.fsmonitor helper", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aegis-fsm-"));
+    const marker = join(root, "FSM_RAN");
+    const helper = join(root, "fsm.sh");
+    try {
+      await writeFile(
+        helper,
+        `#!/bin/sh\nprintf '%s\\n' ran >> ${JSON.stringify(marker)}\nprintf '1\\n0\\n'\n`,
+      );
+      await chmod(helper, 0o755);
+      const git = (...args: string[]) =>
+        Bun.spawnSync(gitArgv("-C", root, ...args), { stdout: "ignore", stderr: "ignore" });
+      expect(git("init", "-q").exitCode).toBe(0);
+      await writeFile(join(root, ".gitignore"), "scratch/\n");
+      await mkdir(join(root, "src"), { recursive: true });
+      await writeFile(join(root, "src", "a.ts"), `const id = "${FAKE.awsKeyId}";\n`);
+      expect(git("add", "-f", "src", ".gitignore").exitCode).toBe(0);
+      // Set after add so setup itself is not what we are measuring.
+      expect(git("config", "core.fsmonitor", helper).exitCode).toBe(0);
+      const outcome = await runBuiltinScan(root);
+      expect(existsSync(marker)).toBe(false);
+      expect(outcome.findings.some((f) => f.location?.file === "src/a.ts")).toBe(true);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

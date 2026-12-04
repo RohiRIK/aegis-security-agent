@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { emptySelection, type ScannerSelection } from "../core/rules-config.ts";
 import { ALL_SCAN_TOOLS, EXTERNAL_TOOLS, scanDirectory } from "../core/orchestrator.ts";
 import { SCAN_ERROR_EXIT_CODE, USAGE_EXIT_CODE } from "../core/severity.ts";
+import { runGit } from "../lib/git.ts";
 import { installScanSignalHandlers, interruptedExitCode, onScanInterrupt, runTrackedCommandCapture } from "../lib/scanner.ts";
 import { findingsToSarif } from "../sarif/builder.ts";
 import { renderReportHtml } from "../report/html.ts";
@@ -32,7 +33,7 @@ export type ScanFlags = {
   strictTools?: boolean;
   /** Opt in to TruffleHog live verification (`--verify-secrets`). */
   verifySecrets?: boolean;
-  /** Ignore the target's own `aegis-rules.json` and `.aegisignore` (`--ignore-target-config`). */
+  /** Ignore the target's own `aegis-rules.json`, `.aegisignore` and `.gitignore` (`--ignore-target-config`). */
   ignoreTargetConfig?: boolean;
   /** Problems found while parsing; `runScan` exits 2 when any are present. */
   usageErrors?: string[];
@@ -316,14 +317,14 @@ export async function resolveScanTarget(flags: ScanFlags): Promise<ResolvedTarge
   };
 
   const repoName = repoNameFromUrl(target);
-  const cloneArgs = ["git", "clone", "--depth", "1", "--quiet"];
+  const cloneArgs = ["clone", "--depth", "1", "--quiet"];
   if (flags.branch) {
     cloneArgs.push("--branch", flags.branch, "--single-branch");
   }
   cloneArgs.push(target, cloneRoot);
 
   try {
-    const clone = await runTrackedCommandCapture(cloneArgs);
+    const clone = await runGit(cloneArgs);
     if (clone.exitCode !== 0) {
       return fail(`git clone failed (exit ${clone.exitCode}): ${clone.stderr.trim() || "unknown error"}`);
     }

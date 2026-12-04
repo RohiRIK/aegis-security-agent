@@ -256,16 +256,40 @@ const FS_ROOT_RE =
  * last segment is a named file (`Config/Widget-Info.plist`, `Sources/App.swift`),
  * a directory (`plugins/mac-network/Sources/MacNetworkUI/`), or a dyld / relative hop (`@executable_path/../Frameworks`, `../../lib`).
  * Slashes in a base64 secret do not look like this: it has no `.ext` tail, no
- * known root and no `..` segment.
+ * known root and no `..` segment. A high-entropy *segment* (a random key with
+ * a `/Users/` prefix, a `.ext` tail, or a `..`) is not a path — see
+ * {@link isHighEntropyPathSegment}.
  */
 function isFilesystemPath(value: string): boolean {
   if (!/^[A-Za-z0-9_\-./{}:+@~ ]+$/.test(value) || !value.includes("/")) return false;
-  if (FS_ROOT_RE.test(value)) return true;
-  if (/^(?:@(?:executable_path|loader_path|rpath)|~|\.{1,2})\//.test(value)) return true;
-  if (/(?:^|\/)\.\.\//.test(value)) return true;
-  // A directory: three or more letters-only segments and a trailing slash.
-  if (/^[A-Za-z][A-Za-z_.-]*(?:\/[A-Za-z][A-Za-z_.-]*){2,}\/$/.test(value)) return true;
-  return /\/[^/]*[A-Za-z][^/]*\.[a-z][a-z0-9]{1,5}$/.test(value);
+  const looksLikePath =
+    FS_ROOT_RE.test(value) ||
+    /^(?:@(?:executable_path|loader_path|rpath)|~|\.{1,2})\//.test(value) ||
+    /(?:^|\/)\.\.\//.test(value) ||
+    /^[A-Za-z][A-Za-z_.-]*(?:\/[A-Za-z][A-Za-z_.-]*){2,}\/$/.test(value) ||
+    /\/[^/]*[A-Za-z][^/]*\.[a-z][a-z0-9]{1,5}$/.test(value);
+  if (!looksLikePath) return false;
+  // Prefix, extension and `..` only skip a value whose segments are all names,
+  // not a random key painted to look like a path (`<random32>/a.sh`).
+  return !value.split("/").some((seg) => isHighEntropyPathSegment(seg));
+}
+
+/** Gate above the noisiest SummonOS path filename (~4.11) and below a random key (~4.6). */
+const PATH_SEGMENT_ENTROPY_GATE = 4.5;
+
+/**
+ * True for a path segment that is itself a secret: a 16+ character
+ * alphanumeric run with upper case, lower case and a digit (a random key, not
+ * `Ghostty-2026-10-20-100700.ips`, which splits on `-`), or 16+ characters
+ * at or above {@link PATH_SEGMENT_ENTROPY_GATE} bits/char. Dot, `..`, `~`
+ * and dyld tokens (`@executable_path`) are never secret-like.
+ */
+function isHighEntropyPathSegment(seg: string): boolean {
+  if (seg.length === 0 || seg === "." || seg === ".." || seg === "~" || seg.startsWith("@")) return false;
+  for (const run of seg.split(/[^A-Za-z0-9]+/)) {
+    if (run.length >= 16 && /[A-Z]/.test(run) && /[a-z]/.test(run) && /\d/.test(run)) return true;
+  }
+  return seg.length >= 16 && shannonEntropy(seg) >= PATH_SEGMENT_ENTROPY_GATE;
 }
 
 /**
@@ -1224,12 +1248,13 @@ const CUSTOM_PATTERN_RULES: PatternRule[] = [
     // forced removals, so `rm -f "$pidfile"` and `rm -r dir` do not match.
     // A target is risky when it is a literal `/…`, an unquoted `$var` (an empty
     // or spaced value changes what is removed), or a quoted `"$var"` that is
-    // *followed by a root-reaching tail* (`"$var/"`, `"$var"/*`, `"$var/*"`): an
-    // empty variable then removes `/`. A bare quoted `"$var"` is one empty
-    // argument when unset — `rm` errors and removes nothing — so it is not
-    // flagged, and neither is `"$var/sub"` (that reaches `/sub`, not the root).
+    // *followed by a root-reaching tail* (`"$var/"`, `"$var"/*`, `"$var/*"`,
+    // `"$A/$B"`, `"${A}/${B}"`): an empty first variable then removes `/` or
+    // `/$B`. A bare quoted `"$var"` is one empty argument when unset — `rm`
+    // errors and removes nothing — so it is not flagged, and neither is
+    // `"$var/sub"` (that reaches `/sub`, not the root).
     regex:
-      /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/|\$\{?\w+|"\$\{?\w+\}?(?:\/"?\*?|"\/\*?|\/\*")(?=[\s;&|)]|$))/g,
+      /\brm\s+((?:-{1,2}[A-Za-z][\w-]*\s+)+)(?:\/|\$\{?\w+|"\$\{?\w+\}?(?:\/"?\*?|"\/\*?|\/\*"|\/\$\{?\w+\}?")(?=[\s;&|)]|$))/g,
     classify: (flags) => (isRecursiveForce(flags) ? "high" : null),
     skipCommentLines: true,
     fix: "Quote the variable and guard it: `[ -n \"$dir\" ] && [ -d \"$dir\" ] || exit 1`. An empty variable in `$dir/` or `$dir/*` turns this into `rm -rf /`.",

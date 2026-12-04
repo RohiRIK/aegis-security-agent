@@ -31,7 +31,7 @@ const SCAN_HELP_TEXT = [
   `    ${c.cyan("--scanner-disable <a,b>")}      ${c.dim("Do not run these tools/built-in families")}`,
   `    ${c.cyan("--scanner-enable-all")}         ${c.dim("Override enabled:false in aegis-rules.json")}`,
   `    ${c.cyan("--timeout <seconds>")}          ${c.dim("Per-tool timeout (default: semgrep 120, trivy 60, trufflehog 90; max 86400)")}`,
-  `    ${c.cyan("--ignore-target-config")}       ${c.dim("Ignore the target's aegis-rules.json and .aegisignore (always ignored for git URLs)")}`,
+  `    ${c.cyan("--ignore-target-config")}       ${c.dim("Ignore the target's aegis-rules.json, .aegisignore and .gitignore (always ignored for git URLs)")}`,
   `    ${c.cyan("--verify-secrets")}             ${c.dim("Opt in: let TruffleHog check candidate secrets with their providers (off by default)")}`,
   `    ${c.cyan("--strict-tools")}               ${c.dim("Exit 3 if any tool timed out or crashed")}`,
   "",

@@ -39,7 +39,7 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
     --scanner-disable <a,b>      Do not run these tools/built-in families
     --scanner-enable-all         Override enabled:false in aegis-rules.json
     --timeout <seconds>          Per-tool timeout (default: semgrep 120, trivy 60, trufflehog 90; max 86400)
-    --ignore-target-config       Ignore the target's aegis-rules.json and .aegisignore (always ignored for git URLs)
+    --ignore-target-config       Ignore the target's aegis-rules.json, .aegisignore and .gitignore (always ignored for git URLs)
     --verify-secrets             Opt in: let TruffleHog check candidate secrets with their providers (off by default)
     --strict-tools               Exit 3 if any tool timed out or crashed
 
@@ -88,11 +88,11 @@ TruffleHog always runs with `--no-update`, so it cannot replace its own sha256-p
 
 A scan target is attacker-controlled input whenever you scan code you did not write, and two files inside it can change what Aegis reports: `aegis-rules.json` (can disable tools and built-in families, pin severities, widen `exclude_paths`) and `.aegisignore` (hides paths from the built-in scanners). The target's `.gitignore` is read by the built-in walker too, as a build-output filter, under the same rule: it is honoured only for a trusted local target. There, `!` negation and a leading `/` work as in git, and a file git tracks (`git ls-files`) is never hidden by it, so an allowlist `.gitignore` (`/*` then `!/src/`) does not hide a committed tree. If the built-in walk still reads no file, every built-in family carries a warning that says so and how many paths the ignore rules hid.
 
-| Target | `aegis-rules.json` | `.aegisignore` |
-|--------|--------------------|----------------|
-| Local path | honoured | honoured |
-| Local path with `--ignore-target-config` | ignored | ignored |
-| Git URL (`--allow-untrusted`) | always ignored | always ignored |
+| Target | `aegis-rules.json` | `.aegisignore` | `.gitignore` |
+|--------|--------------------|----------------|--------------|
+| Local path | honoured | honoured | honoured |
+| Local path with `--ignore-target-config` | ignored | ignored | ignored |
+| Git URL (`--allow-untrusted`) | always ignored | always ignored | always ignored |
 
 Use `--ignore-target-config` for a local checkout of a repo you do not trust (a PR from a fork, a vendor drop), so the repo cannot silence the scan that judges it. The flags (`--scanners`, `--scanner-disable`) are not affected: they come from you, not from the target.
 
