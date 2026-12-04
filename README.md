@@ -206,7 +206,7 @@ On the command line, `--scanner-disable` beats `--scanners`, which beats `--scan
 **Shipped in this repo (0.3.0, unreleased)**
 
 - `aegis scan` orchestrating Semgrep, Trivy, TruffleHog and zizmor, plus the built-in rules
-- CWE and OWASP Top 10 labels on every built-in rule
+- CWE and OWASP Top 10 labels on every built-in rule, and OWASP labels derived from the CWE for every external tool
 - Network-exposure and agent-config rule families, Trivy IaC checks, language-aware Semgrep packs
 - `--diff` scans and the Coverage report section
 - Claude Code plugin with `/aegis:scan`, `/aegis:report` and the `aegis:guide` skill
@@ -214,8 +214,7 @@ On the command line, `--scanner-disable` beats `--scanners`, which beats `--scan
 
 **Planned for 1.0.0**
 
-- CWE → OWASP mapping for external tools that report only a CWE (Trivy, njsscan)
-- `aegis explain <CWE|OWASP|rule>`
+- `aegis explain <CWE|OWASP|rule>`, built on the CWE → OWASP 2021 table (`src/core/cwe-owasp.ts`) and the built-in rule taxonomy (`src/core/rule-taxonomy.ts`), which already label every finding.
 - `aegis rules update`
 - Publishing 1.0.0 to npm
 

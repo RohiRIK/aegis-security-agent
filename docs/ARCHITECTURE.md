@@ -2,7 +2,7 @@
 
 Aegis is a scan-and-report orchestrator CLI (`aegis-security-agent`). It shells out to external scanners, runs built-in regex families in-process, de-duplicates their findings, and writes one canonical `aegis/v2` JSON report plus HTML / Markdown / SARIF renderings. It does not run a server, and it never blocks, gates or approves work.
 
-This document describes the tree as it is today (package version 0.3.0, unpublished). Remaining 1.0 work (a CWE → OWASP table for external tools, `explain` / `rules update`) is noted only as planned. The Claude Code plugin is in `plugin/` (see the README). The report schema is in [SCHEMA.md](SCHEMA.md). Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
+This document describes the tree as it is today (package version 0.3.0, unpublished). Remaining 1.0 work (`explain` / `rules update`) is noted only as planned. The Claude Code plugin is in `plugin/` (see the README). The report schema is in [SCHEMA.md](SCHEMA.md). Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
 
 ---
 
@@ -114,6 +114,8 @@ Aegis does not write into `.opencode/`, hook directories, or a Docker sandbox. T
 A seventh, structural family, `agent-config` (15 rules, `src/core/agent-config.ts`, catalog in `agent-config-rules.ts`), parses agent configuration files (Claude settings, hooks, MCP server lists, SKILL.md/CLAUDE.md/AGENTS.md) and the scripts hooks run; `builtin-scan.ts` calls it from the same walk. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
 
 Each rule's CWE ids and OWASP Top 10:2021 category live in `src/core/rule-taxonomy.ts`, keyed by ruleId; `scanContent` / `scanPath` copy them onto every finding. `rule-taxonomy.test.ts` fails when a rule has no entry or an entry names a removed rule, and keeps `CWE-798` limited to the secret family (path context reads it as "this is a secret").
+
+A finding from any tool that has CWE ids but no OWASP label (Trivy, njsscan, zizmor, an unlabelled built-in rule) gets the OWASP Top 10:2021 categories of those CWEs from `src/core/cwe-owasp.ts`, applied by the orchestrator after path context and before de-duplication. A Trivy dependency finding is labelled A06 (Vulnerable and Outdated Components) first. A finding that already has OWASP labels (Semgrep, the built-in taxonomy) keeps them.
 
 Rules that match on shape rather than a vendor prefix carry noise filters, kept in `patterns.ts` next to the rule:
 
