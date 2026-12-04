@@ -27,7 +27,7 @@ export function severityRank(severity: Severity): number {
 }
 
 /** External scanner binaries Aegis drives. */
-export type ExternalScannerName = "semgrep" | "trivy" | "trufflehog" | "gitleaks" | "njsscan";
+export type ExternalScannerName = "semgrep" | "trivy" | "trufflehog" | "zizmor" | "gitleaks" | "njsscan";
 
 /** In-process regex scanners (see `core/patterns.ts`). */
 export type InternalScannerName =

@@ -40,6 +40,7 @@ export const SCANNER_BUDGETS = {
   semgrep: 120_000,
   trivy: 60_000,
   trufflehog: 90_000,
+  zizmor: 60_000,
 } as const;
 
 /** How long a timed-out tool gets to exit after SIGTERM before its whole group is SIGKILLed. */
@@ -219,13 +220,13 @@ export function installScanSignalHandlers(exit: (code: number) => void = (code) 
 export async function runScannerWithTimeout(
   argv: string[],
   budgetMs: number,
-  options?: { killGraceMs?: number },
+  options?: { killGraceMs?: number; env?: Record<string, string | undefined> },
 ): Promise<ScannerResult> {
   const startedAt = performance.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   try {
-    const proc = spawnTracked(argv);
+    const proc = spawnTracked(argv, options?.env ? { env: options.env } : undefined);
 
     const timeout = new Promise<{ status: "timeout" }>((resolve) => {
       timer = setTimeout(() => resolve({ status: "timeout" }), budgetMs);
@@ -486,5 +487,50 @@ export async function wrapTrufflehog(targetPath: string, options?: TrufflehogOpt
   return scannerRunner.runScannerWithTimeout(
     trufflehogArgv(await resolveScanner("trufflehog"), targetPath, options?.verification ?? false),
     options?.timeoutMs ?? SCANNER_BUDGETS.trufflehog,
+  );
+}
+
+export type ZizmorOptions = WrapOptions & {
+  /**
+   * Whether the scan target's own zizmor configuration and ignore comments may
+   * apply. A cloned or untrusted repo could otherwise silence the audits that
+   * judge it (`zizmor.yml`, `# zizmor: ignore[...]`) or hide workflows behind
+   * its `.gitignore`, so all three are switched off unless the target is trusted.
+   */
+  trustTargetConfig?: boolean;
+};
+
+/**
+ * Pure argv for the zizmor audit of a directory.
+ *
+ * - `--offline` keeps zizmor off the network: no online audits, and a
+ *   `GH_TOKEN` in the environment is never sent anywhere.
+ * - `--no-exit-codes` makes exit 0 mean "the audit ran"; findings are read
+ *   from the JSON, not from zizmor's 10–14 severity exit codes.
+ * - `--min-severity low` drops informational findings.
+ * - Untrusted targets get `--no-config --no-ignores --collect=all`.
+ */
+export function zizmorArgv(bin: string, targetPath: string, trustTargetConfig = false): string[] {
+  return [
+    bin,
+    "--format", "json-v1",
+    "--offline",
+    "--no-progress",
+    "--no-exit-codes",
+    "--color", "never",
+    "--min-severity", "low",
+    ...(trustTargetConfig ? [] : ["--no-config", "--no-ignores", "--collect=all"]),
+    targetPath,
+  ];
+}
+
+export async function wrapZizmor(targetPath: string, options?: ZizmorOptions): Promise<ScannerResult> {
+  // Never cached: zizmor's JSON quotes the workflow text around each finding
+  // (`concrete.feature`), which can hold a hard-coded registry password.
+  // RUST_BACKTRACE=0 keeps a crash's stderr tail readable in the report.
+  return scannerRunner.runScannerWithTimeout(
+    zizmorArgv(await resolveScanner("zizmor"), targetPath, options?.trustTargetConfig ?? false),
+    options?.timeoutMs ?? SCANNER_BUDGETS.zizmor,
+    { env: { RUST_BACKTRACE: "0" } },
   );
 }

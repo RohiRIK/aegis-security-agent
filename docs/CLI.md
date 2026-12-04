@@ -38,7 +38,7 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
     --scanners <a,b>             Run only these tools/built-in families
     --scanner-disable <a,b>      Do not run these tools/built-in families
     --scanner-enable-all         Override enabled:false in aegis-rules.json
-    --timeout <seconds>          Per-tool timeout (default: semgrep 120, trivy 60, trufflehog 90; max 86400)
+    --timeout <seconds>          Per-tool timeout (default: semgrep 120, trivy 60, trufflehog 90, zizmor 60; max 86400)
     --ignore-target-config       Ignore the target's aegis-rules.json, .aegisignore and .gitignore (always ignored for git URLs)
     --verify-secrets             Opt in: let TruffleHog check candidate secrets with their providers (off by default)
     --strict-tools               Exit 3 if any tool timed out or crashed
@@ -49,7 +49,7 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
     --json                       Print the aegis/v2 report JSON to stdout
     --help, -h                   Show this help
 
-  Names semgrep, trivy, trufflehog, gitleaks, njsscan, custom-patterns, gitleaks-replacement, path-traversal, hardcoded-ip, weak-crypto
+  Names semgrep, trivy, trufflehog, zizmor, gitleaks, njsscan, custom-patterns, gitleaks-replacement, path-traversal, hardcoded-ip, weak-crypto
   Exit  0 scan ran (whatever it found) · 2 usage error · 3 could not run, or a tool failed with --strict-tools · 130/143 interrupted
 ```
 
@@ -57,14 +57,14 @@ A positional non-flag argument is the target (same as `--target`). A second posi
 
 ### Scanner selection
 
-`--scanners`, `--scanner-disable` and `--scanner-enable-all` apply to **every** tool and built-in family by name: `semgrep`, `trivy`, `trufflehog`, `gitleaks`, `njsscan`, `custom-patterns`, `gitleaks-replacement`, `path-traversal`, `hardcoded-ip`, `weak-crypto`. A disabled tool is shown as `skipped` with "disabled by …".
+`--scanners`, `--scanner-disable` and `--scanner-enable-all` apply to **every** tool and built-in family by name: `semgrep`, `trivy`, `trufflehog`, `zizmor`, `gitleaks`, `njsscan`, `custom-patterns`, `gitleaks-replacement`, `path-traversal`, `hardcoded-ip`, `weak-crypto`. A disabled tool is shown as `skipped` with "disabled by …".
 
 Precedence: `--scanner-disable` > `--scanners` > `--scanner-enable-all` > `aegis-rules.json` `enabled` > default on.
 
 ### Timeouts, crashes and missing tools
 
-- Every tool runs in parallel under its own budget: Semgrep 120 s, Trivy 60 s, TruffleHog 90 s, Gitleaks 90 s, njsscan 120 s. `--timeout <seconds>` replaces the budget for every external tool (values above 86400 are clamped to 86400). The built-in families have no timeout.
-- A tool that runs past its budget is killed and reported as `timeout`. Each tool runs in its own process group: the group gets SIGTERM, and SIGKILL two seconds later if anything is still alive, so helper processes (Semgrep's workers) do not outlive the scan. A tool that exits with an unexpected code (anything other than 0, or 0/1 for Semgrep and njsscan) is reported as `error` with its exit code and the last lines of its stderr, and its output is not parsed. Both are listed in `degraded` and in the summary line. The scan still exits 0 unless you pass `--strict-tools`.
+- Every tool runs in parallel under its own budget: Semgrep 120 s, Trivy 60 s, TruffleHog 90 s, zizmor 60 s, Gitleaks 90 s, njsscan 120 s. `--timeout <seconds>` replaces the budget for every external tool (values above 86400 are clamped to 86400). The built-in families have no timeout.
+- A tool that runs past its budget is killed and reported as `timeout`. Each tool runs in its own process group: the group gets SIGTERM, and SIGKILL two seconds later if anything is still alive, so helper processes (Semgrep's workers) do not outlive the scan. A tool that exits with an unexpected code (anything other than 0, or 0/1 for Semgrep and njsscan; zizmor's exit 3 "no inputs collected" is a clean run with nothing to audit) is reported as `error` with its exit code and the last lines of its stderr, and its output is not parsed. Both are listed in `degraded` and in the summary line. The scan still exits 0 unless you pass `--strict-tools`.
 - A tool that is not installed is `skipped (not installed)` with an install hint (`aegis tools install <name>` for the core tools). It is listed in `skipped`, not `degraded`.
 - Detection: the provisioned pin under `AEGIS_TOOLS_DIR` first (Trivy, TruffleHog), then `PATH`.
 

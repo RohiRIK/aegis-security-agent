@@ -30,7 +30,7 @@ const SCAN_HELP_TEXT = [
   `    ${c.cyan("--scanners <a,b>")}             ${c.dim("Run only these tools/built-in families")}`,
   `    ${c.cyan("--scanner-disable <a,b>")}      ${c.dim("Do not run these tools/built-in families")}`,
   `    ${c.cyan("--scanner-enable-all")}         ${c.dim("Override enabled:false in aegis-rules.json")}`,
-  `    ${c.cyan("--timeout <seconds>")}          ${c.dim("Per-tool timeout (default: semgrep 120, trivy 60, trufflehog 90; max 86400)")}`,
+  `    ${c.cyan("--timeout <seconds>")}          ${c.dim("Per-tool timeout (default: semgrep 120, trivy 60, trufflehog 90, zizmor 60; max 86400)")}`,
   `    ${c.cyan("--ignore-target-config")}       ${c.dim("Ignore the target's aegis-rules.json, .aegisignore and .gitignore (always ignored for git URLs)")}`,
   `    ${c.cyan("--verify-secrets")}             ${c.dim("Opt in: let TruffleHog check candidate secrets with their providers (off by default)")}`,
   `    ${c.cyan("--strict-tools")}               ${c.dim("Exit 3 if any tool timed out or crashed")}`,
@@ -41,7 +41,7 @@ const SCAN_HELP_TEXT = [
   `    ${c.cyan("--json")}                       ${c.dim("Print the aegis/v2 report JSON to stdout")}`,
   `    ${c.cyan("--help, -h")}                   ${c.dim("Show this help")}`,
   "",
-  `  ${c.bold("Names")} ${c.dim("semgrep, trivy, trufflehog, gitleaks, njsscan, custom-patterns, gitleaks-replacement, path-traversal, hardcoded-ip, weak-crypto")}`,
+  `  ${c.bold("Names")} ${c.dim("semgrep, trivy, trufflehog, zizmor, gitleaks, njsscan, custom-patterns, gitleaks-replacement, path-traversal, hardcoded-ip, weak-crypto")}`,
   `  ${c.bold("Exit")}  ${c.dim("0 scan ran (whatever it found) · 2 usage error · 3 could not run, or a tool failed with --strict-tools · 130/143 interrupted")}`,
 ].join("\n");
 
