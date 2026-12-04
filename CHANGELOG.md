@@ -5,96 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.0](https://github.com/RohiRIK/aegis-security-agent/compare/aegis-security-agent-v0.3.0...aegis-security-agent-v1.0.0) (2026-12-04)
+## [1.0.0](https://github.com/RohiRIK/aegis-security-agent/compare/v0.2.1...aegis-security-agent-v1.0.0) (2026-12-04)
 
+Aegis 1.0 is a scan-and-report tool. One command runs Semgrep, Trivy, TruffleHog and zizmor next to 129 built-in rules, and writes one de-duplicated `aegis/v2` report (JSON, HTML, Markdown, SARIF) with CWE and OWASP Top 10 labels. It never blocks, gates or approves anything: `aegis scan` exits `0` whenever the scan ran.
 
-### ⚠ BREAKING CHANGES
+### Upgrading from 0.x
 
-* scan --json prints the aegis/v2 document; usage errors exit 2; `aegis status` alias removed; `aegis report` re-renders catalog runs instead of converting audit.jsonl; --scanners applies to all tools.
-* aegis scan no longer returns SAFE/RISKY/BLOCKED or gates on findings; it exits 0 whenever the scan ran and 3 only when it could not run. Removed: aegis verdict, aegis install, hooks, OpenCode plugin, sandbox, HITL, varlock, aegis-policy.json.
+0.x was a security harness that installed hooks and plugins into your projects. 1.0 removes all of that; there is no data to migrate. Reports in `~/.aegis` stay readable and the scan cache refreshes itself.
 
-### Features
+- **Removed:** `aegis install`, `aegis verdict`, SAFE / RISKY / BLOCKED verdicts and their exit codes, the Claude Code and OpenCode hooks, the OpenCode plugin, the Docker sandbox, HITL, varlock and `aegis-policy.json`.
+- **Clean up what 0.x left in a project:** remove the Aegis entry from `opencode.json` (OpenCode cannot load the removed plugin), and delete `.claude/hooks.json` if it only runs `dist/hooks/*.js`, and `aegis-policy.json`. `aegis scan` names these files when it finds them and never touches them. See "Upgrading from 0.x" in the README.
+- **Replacements:** the Claude Code plugin (`/aegis:scan`, `/aegis:report`) instead of hooks, and your own CI step on `summary.json` or SARIF instead of verdict exit codes.
 
-* add --opencode flag as explicit alias for default install mode ([e00061d](https://github.com/RohiRIK/aegis-security-agent/commit/e00061dc9f804d43780ce9e43ab7d6829558f9f0))
-* add automatic scanner provisioning with brew-first strategy ([7811f95](https://github.com/RohiRIK/aegis-security-agent/commit/7811f9542f606a6f1f24a972e4b1bb9bb501d666))
-* advisory-only mode — nothing blocks, everything warns ([7102c9a](https://github.com/RohiRIK/aegis-security-agent/commit/7102c9a8f450510d0dafd41e1aec25aa15dc42cb))
-* **aegis-v2:** verdict-log CLI, handoff types, wrapTrufflehog, 10-step full-audit ([46032a3](https://github.com/RohiRIK/aegis-security-agent/commit/46032a323b2d73dff3179013292a78a1b9850985))
-* **aegis:** add AegisHandoffEvent handoff schema ([0deda4a](https://github.com/RohiRIK/aegis-security-agent/commit/0deda4a359e185d410b13b831a3f5714c1871e1d))
-* **aegis:** enable TAB-switch agent mode ([dc91edd](https://github.com/RohiRIK/aegis-security-agent/commit/dc91eddb250138861752645bf82c9255d37a47b5))
-* **aegis:** promote to primary agent (mode: agent) — T-26 ([3347f24](https://github.com/RohiRIK/aegis-security-agent/commit/3347f2467e1170f2c75fbb549a738c82231e538f))
-* auto-bootstrap .aegis/ at runtime, agent mode: all, release automation ([0f7d642](https://github.com/RohiRIK/aegis-security-agent/commit/0f7d6420f710a006d2194ca232f926ae903be529))
-* **builtin:** map every built-in rule to CWE and OWASP Top 10 ([#16](https://github.com/RohiRIK/aegis-security-agent/issues/16)) ([261a5fc](https://github.com/RohiRIK/aegis-security-agent/commit/261a5fca8f26efe312d6322a45f6ccd5b1644031))
-* Claude Code plugin, usage skill and CLI polish for agents ([#17](https://github.com/RohiRIK/aegis-security-agent/issues/17)) ([bed7cc3](https://github.com/RohiRIK/aegis-security-agent/commit/bed7cc32f5950fb2223b800a581169d93ec9e3bb))
-* **cli:** add install command, CLI entry, bin/aegis.ts + build dist ([132d296](https://github.com/RohiRIK/aegis-security-agent/commit/132d296cf23cb1633803998fe6cfd1366ace7229))
-* **core:** extract shared router + Docker detection module ([b21152d](https://github.com/RohiRIK/aegis-security-agent/commit/b21152de8c5fb417ec6684fc571d0d218c90f423))
-* multi-language built-in scanners — dual-purpose pivot v0.3 ([60d78eb](https://github.com/RohiRIK/aegis-security-agent/commit/60d78eb992899f9a1f0075c7de27aa9777d63076))
-* network, IaC and agent-config scanning, plus diff mode ([#18](https://github.com/RohiRIK/aegis-security-agent/issues/18)) ([ed5708a](https://github.com/RohiRIK/aegis-security-agent/commit/ed5708ab71c0b9c2261cbc7407c5aef262115730))
-* orchestrator core (slice 4) ([90ece02](https://github.com/RohiRIK/aegis-security-agent/commit/90ece0282c72dcb71a2c2865464e4913a7b17d4f))
-* remove sandbox Docker exec intercept ([8794b98](https://github.com/RohiRIK/aegis-security-agent/commit/8794b9865c2eadeddbe1158a7a3289bdeb4ed9b7))
-* rename to aegis-security + install agent definition file for OpenCode ([1c41ade](https://github.com/RohiRIK/aegis-security-agent/commit/1c41ade2e13b5d39b7ee8e2e522e86c69a6bbf31))
-* **routing:** add command routing matrix — host passthrough vs sandbox ([3bc6bc5](https://github.com/RohiRIK/aegis-security-agent/commit/3bc6bc5f4d869ad8ac931b07770732fffc3c891f))
-* **routing:** command routing matrix + security hardening — T-12..T-25 ([1ef9ba0](https://github.com/RohiRIK/aegis-security-agent/commit/1ef9ba07a88ea726354ca4fc1099241069cd1044))
-* **scan:** derive OWASP Top 10 labels from CWE for every tool ([#21](https://github.com/RohiRIK/aegis-security-agent/issues/21)) ([d50b13c](https://github.com/RohiRIK/aegis-security-agent/commit/d50b13ca4a2e915c58fe031725290b35bb1858eb))
-* **scan:** point out 0.x leftovers and document upgrading to 1.0 ([#22](https://github.com/RohiRIK/aegis-security-agent/issues/22)) ([0596d53](https://github.com/RohiRIK/aegis-security-agent/commit/0596d5301e4fa8d650b68e17e97ec9fa11b08a61))
-* **scan:** run zizmor as the GitHub Actions scanner ([#15](https://github.com/RohiRIK/aegis-security-agent/issues/15)) ([f113fc1](https://github.com/RohiRIK/aegis-security-agent/commit/f113fc13a4113445570afe83a850bb04e5d18351))
-* security harness with OpenCode plugin, Aegis agent, and scanner infrastructure ([3e1a35e](https://github.com/RohiRIK/aegis-security-agent/commit/3e1a35e77bbf6eb71d05ae612141bd228520edff))
-* v0.2.0 — audit-only unification with typed policy and events ([703ec99](https://github.com/RohiRIK/aegis-security-agent/commit/703ec998a6774a7ea10ff523234f56fc786c0259))
+### Highlights
 
+- **Orchestrator:** Semgrep, Trivy, TruffleHog and zizmor in parallel (Gitleaks and njsscan when on `PATH`), each under its own timeout; tools are pinned and checksum-verified by `aegis tools install`.
+- **Built-in rules:** 129 rules in seven families, including `network-exposure` (servers on all interfaces, debug mode, credentialed wildcard CORS, cleartext HTTP, insecure cookies, SSRF) and `agent-config` (Claude Code settings, hooks, MCP servers, `SKILL.md` / `CLAUDE.md` / `AGENTS.md`).
+- **Infrastructure:** Trivy IaC misconfiguration checks (Terraform, CloudFormation, Kubernetes, Helm, Dockerfile) and Semgrep packs picked by the languages and IaC in the target.
+- **Labels:** CWE and OWASP Top 10:2021 on every built-in rule, and OWASP derived from the CWE for every external tool.
+- **`aegis scan --diff[=<ref>]`** scans only changed files, and every report has a Coverage section (mode, revision, files scanned and excluded, tools run or skipped).
+- **Claude Code plugin** (`aegis@aegis-security`): `/aegis:scan`, `/aegis:report`, the `aegis:guide` skill and an optional non-blocking background scan.
+- **CLI:** `--summary` for agents and CI, `aegis report --min-severity / --limit`, `aegis --version`, `aegis help <command>`.
 
-### Bug Fixes
-
-* 3-state preflight status in compaction handler + policy-schema export ([9cd8347](https://github.com/RohiRIK/aegis-security-agent/commit/9cd8347241dfd1e4e2cae95be683b72366520f09))
-* add --exclude-paths to trufflehog command in agent definition ([62ac5e9](https://github.com/RohiRIK/aegis-security-agent/commit/62ac5e99ec8bdf53e39c47b4dbf9d897b1375b9d))
-* add cd, scanners, and audit tools to host_passthrough routing ([a534dfc](https://github.com/RohiRIK/aegis-security-agent/commit/a534dfc8e49c33e0f0997693978250f94f92d7b4))
-* add rootDir to tsconfig for declaration emit in CI ([6c087cb](https://github.com/RohiRIK/aegis-security-agent/commit/6c087cba8229327a8dad9518cfaf0b6633fa1c95))
-* add scanner commands to host_passthrough and bump to v0.1.1 ([eb34fda](https://github.com/RohiRIK/aegis-security-agent/commit/eb34fda1148ed7ce8ac652302f28c753f9a5b96b))
-* **aegis:** add varlock to full-audit workflow + bash permissions ([c57db52](https://github.com/RohiRIK/aegis-security-agent/commit/c57db525a37b94c5454d547ca3fcf66341ee9ff5))
-* **aegis:** mode agent → primary (valid OpenCode value) ([e700478](https://github.com/RohiRIK/aegis-security-agent/commit/e700478bf54a0d2a9e55fd5c923e91c5bd8f0ca6))
-* **aegis:** split varlock into explicit non-skippable steps 5+6 in full-audit ([2589389](https://github.com/RohiRIK/aegis-security-agent/commit/25893897be76fe15abc53c05047463d9db9e6d8c))
-* agent permissions denylist and always-overwrite on upgrade ([01e10f8](https://github.com/RohiRIK/aegis-security-agent/commit/01e10f8de4bec69588e8ad323c5f462bb04bc864))
-* audit remediation — scanner ignore files, verdict CLI, audit log init ([854a224](https://github.com/RohiRIK/aegis-security-agent/commit/854a22403f497b5395ad1e4ede25039fd98a8113))
-* auto-update aegis.ts shim and pin package version on install ([e3cd9cd](https://github.com/RohiRIK/aegis-security-agent/commit/e3cd9cdd8e25c7b49387364a22ef7674901a5b55))
-* **builtin:** linearize new Function skip and tighten rm, hex-key, and hash rules ([261dd78](https://github.com/RohiRIK/aegis-security-agent/commit/261dd780cc48ce3e3b0e37b324e968421eb5d629))
-* **builtin:** restore prefixed hash matches and tighten rm and flag skips ([e0727be](https://github.com/RohiRIK/aegis-security-agent/commit/e0727be9b7676ab6e442cf61495b9d370e860513))
-* **builtin:** round 4 (job search) rule noise and round-3 review leftovers ([2a12393](https://github.com/RohiRIK/aegis-security-agent/commit/2a123931d2db348d006de5892d3e8fc4dfb09bea))
-* **builtin:** tighten round-4 IPv4, DES, and path-segment rules ([9016537](https://github.com/RohiRIK/aegis-security-agent/commit/9016537ecc3605cdb77ce6dd713340c7e6cbc401))
-* **builtin:** tighten round-5 traversal, eval, cache key and related rules ([b7871de](https://github.com/RohiRIK/aegis-security-agent/commit/b7871de461550b03d8e7df7b781238ab2fe9a1ad))
-* harden git invocations, don't hide path-shaped secrets, name .gitignore in --ignore-target-config ([f8068f3](https://github.com/RohiRIK/aegis-security-agent/commit/f8068f32cb2026b7e4018c7070ae74a5535d447d))
-* include installer assets in npm package files field ([e066313](https://github.com/RohiRIK/aegis-security-agent/commit/e066313f71f715bf93fb5ff867a611f12dd5fa07))
-* **opencode:** wire routing matrix + graceful degraded mode when Docker unavailable ([5dcdd50](https://github.com/RohiRIK/aegis-security-agent/commit/5dcdd50eb71b890284300240fe43b4592756e012))
-* plugin never blocks tool calls — safe() always swallows, preflight timeout ([5872348](https://github.com/RohiRIK/aegis-security-agent/commit/5872348f559784b03b53da7e3f850d7f71c34dda))
-* preflight warns on setup gaps, blocks only on active violations ([b27b033](https://github.com/RohiRIK/aegis-security-agent/commit/b27b03362dcaa8471860b12625ebe05a01424b36))
-* prevent full-session block, add trufflehogignore, auto-update on install ([3ddf829](https://github.com/RohiRIK/aegis-security-agent/commit/3ddf8293724ab9949429ec8c454fb5a0e16593f3))
-* rebuild dist with Aegis header (was still showing Harness) ([260bc73](https://github.com/RohiRIK/aegis-security-agent/commit/260bc735922724f782dd540c4860034dc5679f98))
-* release workflow — publish inline on release-please, add manual dispatch fallback ([6d127d3](https://github.com/RohiRIK/aegis-security-agent/commit/6d127d312e9c04fd386c1a50877013029b3d20a1))
-* remove all preflight dead code, bump v0.1.18 ([72214d6](https://github.com/RohiRIK/aegis-security-agent/commit/72214d685a6a19255054afee962fe6de3eca1a30))
-* remove stale package-lock.json on install to prevent npm reinstalling old version ([0934e03](https://github.com/RohiRIK/aegis-security-agent/commit/0934e037396388309712926bc63649bb4dd530a9))
-* review round on the orchestrator core (fingerprints, report parsing, process groups, config trust) ([90a9f1f](https://github.com/RohiRIK/aegis-security-agent/commit/90a9f1f0c674bf1064ac4e01e28ef91f44bb8be0))
-* round 1 (Argus) — SARIF per tool, path context, summary per-tool counts, rule noise, signal cleanup ([be2ef38](https://github.com/RohiRIK/aegis-security-agent/commit/be2ef3845f9472841b1ef11f19f98e2fdb09ce8d))
-* round 2 (litmus) — docs context, comment lines, entropy names, URL-credential merge, cap warning ([6544777](https://github.com/RohiRIK/aegis-security-agent/commit/65447772a36dae5309d9223bbe2c609230681ee1))
-* round 2 (litmus) — docs context, comment lines, entropy names, URL-credential merge, cap warning ([0db2d27](https://github.com/RohiRIK/aegis-security-agent/commit/0db2d2741f90d4389d8410d4dff9b9c546bb3a4f))
-* round 3 (SummonOS) — allowlist .gitignore hid the repo, nosec in nanoseconds, rm -rf "$var", path entropy ([e53de99](https://github.com/RohiRIK/aegis-security-agent/commit/e53de991e7dd8c35f4453db4a0427284bd5623a6))
-* round 3 (SummonOS) — allowlist .gitignore hid the repo, nosec in nanoseconds, rm -rf "$var", path entropy ([b47847c](https://github.com/RohiRIK/aegis-security-agent/commit/b47847ce21dd14340509091c5fb0994b5e32abef))
-* round 4 (job search) rule noise and round-3 review leftovers ([4e726bc](https://github.com/RohiRIK/aegis-security-agent/commit/4e726bc1cc69f9fa3088aa4da501e2f8e4536aba))
-* round 5 (Juice Shop) recall and noise, round-4 leftovers ([a5cafc6](https://github.com/RohiRIK/aegis-security-agent/commit/a5cafc64ec115678fb9e879f445cd9875efa25c3))
-* round-1 (Argus) — SARIF per tool, path context, summary per-tool counts, rule noise ([828a288](https://github.com/RohiRIK/aegis-security-agent/commit/828a28814b65ed86237dd89f3a79ab4cceb6da65))
-* **scan:** round 5 (Juice Shop) recall and noise, round-4 leftovers ([e97b9c2](https://github.com/RohiRIK/aegis-security-agent/commit/e97b9c2376d1d6ef7abe21999973a325cac72f39))
-* **security:** apply 8 aegis audit findings — seccomp, injection, swallow, atomic writes, policy ([7f6aabe](https://github.com/RohiRIK/aegis-security-agent/commit/7f6aabed0934af39b4d75ced2495b9e3e8861861))
-* **security:** handle command chaining + lean scanner output + compaction hook + structured logging ([77051fb](https://github.com/RohiRIK/aegis-security-agent/commit/77051fb625519ca277e3d0e8b41c184a233a8098))
-* shim registers no hooks — zero interception guaranteed ([a76fb6a](https://github.com/RohiRIK/aegis-security-agent/commit/a76fb6abdebe1438686d6fcb5ef1bb9a9e07fee8))
-* skip npm publish when version already exists — prevents false CI failures ([24f52f2](https://github.com/RohiRIK/aegis-security-agent/commit/24f52f2eab9e79603b3ce3aec1a97eccbb0c3051))
-* stabilize scanner timeout tests for CI ([41959c6](https://github.com/RohiRIK/aegis-security-agent/commit/41959c6fa1a02d885c3fd86a501e4daa2caae64e))
-* stop git clone on SIGINT/SIGTERM, tighten toRelativePath and identifier noise ([59bdccc](https://github.com/RohiRIK/aegis-security-agent/commit/59bdcccf202dda9095fe8a66b4558a10581860fd))
-* stop tool process groups on SIGINT/SIGTERM; docs and CHANGELOG for round 1 ([01a96f3](https://github.com/RohiRIK/aegis-security-agent/commit/01a96f38c6fde9c4cafb3a7689824e41345e67b4))
-* strip preflight system — plugin loads instantly, never blocks tool calls ([0c3dc54](https://github.com/RohiRIK/aegis-security-agent/commit/0c3dc5488671458c2199e9d226bde5f5814fa1f1))
-* use fs.rm(force) to delete package-lock.json — avoids double-unlink ENOENT ([b148c5f](https://github.com/RohiRIK/aegis-security-agent/commit/b148c5f6ff3f79457f5df9191e61c3558b2469d4))
-
-
-### Code Refactoring
-
-* cut verdicts, hooks, OpenCode, sandbox and HITL; Aegis reports findings only ([1573dbc](https://github.com/RohiRIK/aegis-security-agent/commit/1573dbc1080501204baf89f5861c9c4b55b57485))
-
-## [Unreleased]
+### All changes in this release
 
 ### ⚠ BREAKING
 Aegis is now a scan-and-report tool. It reports findings and never blocks, gates or approves anything.
@@ -127,10 +60,10 @@ Aegis is now a scan-and-report tool. It reports findings and never blocks, gates
 - **`aegis/v2` schema and cross-tool de-duplication** (`docs/SCHEMA.md`). Findings carry `tools[]`, `cwe[]` and `owasp[]`. Findings from different tools on the same file within two lines are merged when they share a secret (compared by in-memory sha256, never written), a CWE id, or a rule id. Findings from one tool are never merged. Reports show the count before de-duplication.
 - CWE ids from Semgrep metadata, Trivy `CweIDs` and njsscan; secret detectors (TruffleHog, Gitleaks, the built-in entropy scanner) are tagged CWE-798. Trivy findings now name the package, installed version and fixed version.
 - **OWASP labels for every tool's findings** (`src/core/cwe-owasp.ts`). A finding with CWE ids but no OWASP label (Trivy, njsscan, zizmor) gets the OWASP Top 10:2021 categories of those CWEs, from the per-category CWE lists OWASP publishes. A Trivy dependency finding is labelled `A06:2021 - Vulnerable and Outdated Components` first, then its advisory's categories. Findings that already carry OWASP labels (Semgrep metadata, the built-in rule taxonomy) keep their own.
-- **CWE / OWASP mapping for every built-in rule** (`src/core/rule-taxonomy.ts`). All 96 built-in rules (93 content rules, 3 path rules) map to one or more CWE ids, and most to an OWASP Top 10:2021 category in Semgrep's own label format (`A03:2021 - Injection`). Built-in findings now carry `cwe[]` and `owasp[]` in `report.json`, SARIF and the HTML / Markdown reports. Because cross-tool de-duplication merges on a shared CWE, a built-in hit and a Semgrep hit on the same spot (for example MD5, CWE-327) now merge into one finding. CWE-798 stays reserved for the secret family, so path context treats the same findings as secrets as before. A test fails when a rule has no mapping or a mapping names a removed rule. SARIF rule `tags` now list OWASP labels after the CWE ids.
+- **CWE / OWASP mapping for every built-in rule** (`src/core/rule-taxonomy.ts`). Every built-in regex rule maps to one or more CWE ids, and most to an OWASP Top 10:2021 category in Semgrep's own label format (`A03:2021 - Injection`). Built-in findings now carry `cwe[]` and `owasp[]` in `report.json`, SARIF and the HTML / Markdown reports. Because cross-tool de-duplication merges on a shared CWE, a built-in hit and a Semgrep hit on the same spot (for example MD5, CWE-327) now merge into one finding. CWE-798 stays reserved for the secret family, so path context treats the same findings as secrets as before. A test fails when a rule has no mapping or a mapping names a removed rule. SARIF rule `tags` now list OWASP labels after the CWE ids.
 - `report.json` (the `aegis/v2` document) is written to every catalog run, and `aegis report` renders Markdown from it.
 - **Apple-platform built-in rules** (`custom-patterns`): `macos-hardened-runtime-exception` (medium; `disable-library-validation`, `allow-unsigned-executable-memory`, `allow-dyld-environment-variables`, `disable-executable-page-protection` in an entitlements or plist file), `macos-sandbox-temporary-exception` (low) and `swift-keychain-accessible-always` (medium). The family now has 31 rules; the built-ins total 90.
-- `aegis tools install zizmor` (pinned 1.33.1, via pipx or uv). zizmor is installed and reported by `tools status` but not yet run by `scan`.
+- `aegis tools install zizmor` (pinned 1.33.1, via pipx or uv).
 - Semgrep runs with `--metrics=off`.
 - `aegis scan --ignore-target-config`: skip the target's own `aegis-rules.json` and `.aegisignore` (for a local checkout you don't trust). A clone from a git URL always ignores both. Documented in `docs/CLI.md`.
 - A `WARNING: no external scanner ran` line on stderr when no external tool was installed or selected, since the result is then built-in pattern checks only.
