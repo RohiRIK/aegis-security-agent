@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0](https://github.com/RohiRIK/aegis-security-agent/compare/aegis-security-agent-v1.0.0...aegis-security-agent-v1.1.0) (2026-12-05)
+
+
+### Features
+
+* add a Hermes Agent plugin ([d0019ac](https://github.com/RohiRIK/aegis-security-agent/commit/d0019ac4162023a647d28787d9a8f71088bc42ae))
+
+
+### Bug Fixes
+
+* piped output, Semgrep version check, Claude settings outside .claude/, rule false positives; add project profile ([bf44d02](https://github.com/RohiRIK/aegis-security-agent/commit/bf44d02094b2775630e80576f5626d31c5f235fb))
+
 ## [1.0.0](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.0.0) (2026-12-04)
 
 Aegis 1.0 is a scan-and-report tool. One command runs Semgrep, Trivy, TruffleHog and zizmor next to 129 built-in rules, and writes one de-duplicated `aegis/v2` report (JSON, HTML, Markdown, SARIF) with CWE and OWASP Top 10 labels. It never blocks, gates or approves anything: `aegis scan` exits `0` whenever the scan ran.
