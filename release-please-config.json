@@ -4,7 +4,13 @@
     ".": {
       "changelog-path": "CHANGELOG.md",
       "release-type": "node",
-      "include-v-in-tag": true
+      "include-v-in-tag": true,
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "hermes-plugin/plugin.yaml"
+        }
+      ]
     }
   }
 }

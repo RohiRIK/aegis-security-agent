@@ -1,0 +1,27 @@
+name: aegis
+version: 1.0.0 # x-release-please-version
+manifest_version: 2
+api_version: 1
+description: >-
+  Run Aegis security scans (Semgrep, Trivy, TruffleHog, zizmor and built-in
+  rules) on a local folder and read the saved reports. Report-only: it never
+  blocks a tool call, an edit or a commit, and it runs nothing in the background.
+author: RohiRIK
+license: MIT
+homepage: https://github.com/RohiRIK/aegis-security-agent
+tags: [security, sast, secrets, sca, report-only]
+provides_tools:
+  - aegis_scan
+  - aegis_report
+config_schema:
+  aegis_bin:
+    type: str
+    default: ""
+    description: >-
+      Command that runs the Aegis CLI, for example "aegis" or
+      "bun /path/to/aegis-security-agent/src/cli/index.ts". Empty means the
+      AEGIS_BIN environment variable, then aegis on PATH.
+  scan_timeout_seconds:
+    type: int
+    default: 1800
+    description: Longest time one aegis_scan call may run before it is stopped.

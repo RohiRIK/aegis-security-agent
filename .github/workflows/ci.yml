@@ -38,6 +38,9 @@ jobs:
       - name: Test
         run: bun test
 
+      - name: Hermes plugin tests
+        run: python3 -m unittest discover -s tests/hermes -v
+
       - name: Build
         run: bun run build
 

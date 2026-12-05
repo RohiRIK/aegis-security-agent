@@ -85,6 +85,27 @@ The plugin finds the CLI in this order: `$AEGIS_BIN`, `aegis` on `PATH`, a check
 
 ---
 
+## Use it from Hermes Agent
+
+The `hermes-plugin/` folder is a native [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin. It is report-only too: it adds two tools and a usage skill, registers no hooks, and runs nothing in the background. Install it from that folder, not from the repository root. Hermes then checks out and security-scans only that folder (five small files), not the docs, tests and detection rules.
+
+```bash
+npm i -g aegis-security-agent && aegis tools install   # the CLI the plugin runs (needs Bun)
+
+hermes plugins install RohiRIK/aegis-security-agent/hermes-plugin --no-enable
+hermes plugins enable aegis
+```
+
+| You get | What it does |
+|---|---|
+| `aegis_scan` tool | Scans a local folder (default: the working directory) and returns counts, tools that did not run and the catalog path. Git URLs are refused |
+| `aegis_report` tool | Reads a saved scan (default `latest`) as Markdown or JSON without re-running it |
+| `aegis:aegis` skill | How to run a scan, read it and report it |
+
+The plugin runs the CLI from the plugin setting `aegis_bin`, then `$AEGIS_BIN`, then `aegis` on `PATH`. To use a checkout, set `AEGIS_BIN="bun /path/to/aegis-security-agent/src/cli/index.ts"` in the environment Hermes runs in, or put the same command under `plugins.entries.aegis.settings.aegis_bin` in the profile's `config.yaml`. Check the package before you pin it: `hermes plugins validate ./hermes-plugin --json` and `hermes plugins doctor ./hermes-plugin --ci`.
+
+---
+
 ## Everyday commands
 
 | Task | Command |
