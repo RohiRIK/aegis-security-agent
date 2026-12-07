@@ -129,6 +129,8 @@ Every flag is listed in [`docs/CLI.md`](docs/CLI.md).
 
 ## What gets scanned
 
+![The Aegis Watchkeeper owl: how core, optional, and built-in checks run in parallel and feed one report](assets/aegis-watchkeeper.png)
+
 | Scanner | Looks for | Installed by `aegis tools install` |
 |---|---|---|
 | **Semgrep** 1.158.0 | Code vulnerabilities (SAST). Always runs `p/security-audit`, `p/secrets`, `p/javascript`, and adds language and IaC packs (Python, Go, Java, TypeScript, Docker, Kubernetes, Terraform) when it sees matching files. Keeps `ERROR` results only | Yes (via uv or pipx) |
