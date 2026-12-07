@@ -82,7 +82,9 @@ export type ScanCoverage = {
   commitSha?: string;
   /** Whether the work tree had uncommitted or untracked changes; absent outside git. */
   dirty?: boolean;
-  /** Files the built-in walker read. */
+  /** Whether any built-in rule family ran. Absent in older reports. */
+  builtinsRan?: boolean;
+  /** Files the built-in walker read, not a total across scanners. */
   filesScanned: number;
   excluded: CoverageExclusions;
   /** Tools and built-in families that ran (any status but `skipped`). */

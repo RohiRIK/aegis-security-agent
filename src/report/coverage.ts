@@ -37,12 +37,16 @@ export function coverageRows(report: ScanReport): CoverageRow[] {
       : "not a git checkout (no revision)",
   });
 
-  const ex = cov.excluded;
-  rows.push({ label: "Files scanned", value: `${cov.filesScanned} (read by the built-in rules)` });
-  rows.push({
-    label: "Excluded",
-    value: `${ex.ignoreRules} path(s) by ignore rules (exclude_paths, .aegisignore, .gitignore), ${ex.oversized} oversized, ${ex.binary} binary, ${ex.other} lockfile/minified/symlink`,
-  });
+  if (cov.builtinsRan === false) {
+    rows.push({ label: "Built-in file coverage", value: "Not applicable: built-in rules did not run. External scanner file counts are not tracked here." });
+  } else {
+    const ex = cov.excluded;
+    rows.push({ label: "Files read by built-in rules", value: String(cov.filesScanned) });
+    rows.push({
+      label: "Excluded by built-in rules",
+      value: `${ex.ignoreRules} path(s) by ignore rules (exclude_paths, .aegisignore, .gitignore), ${ex.oversized} oversized, ${ex.binary} binary, ${ex.other} lockfile/minified/symlink`,
+    });
+  }
   rows.push({ label: "Tools run", value: cov.toolsRun.length > 0 ? cov.toolsRun.join(", ") : "none" });
   rows.push({
     label: "Tools skipped",

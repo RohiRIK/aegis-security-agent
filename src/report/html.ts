@@ -260,7 +260,9 @@ function renderFooter(report: ScanReport): string {
   const parts = [
     `aegis-security-agent${report.toolVersion ? ` v${report.toolVersion}` : ""}`,
     `${report.scanners.length} scanners`,
-    report.filesScanned != null ? `${report.filesScanned} files scanned` : null,
+    report.filesScanned != null && report.coverage?.builtinsRan !== false
+      ? `${report.filesScanned} files read by built-in rules`
+      : null,
     report.durationMs != null ? `${formatDuration(report.durationMs)} total` : null,
     `${report.findings.length} findings`,
     report.rawFindingCount != null && report.rawFindingCount !== report.findings.length

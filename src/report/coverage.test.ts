@@ -51,9 +51,9 @@ describe("coverage section", () => {
     expect(rows.Mode).toContain("merge-base fedcba987654");
     expect(rows.Mode).toContain("4 changed file(s)");
     expect(rows.Revision).toBe(`${SHA} + uncommitted changes (working tree dirty)`);
-    expect(rows["Files scanned"]).toStartWith("3");
-    expect(rows.Excluded).toContain("2 path(s) by ignore rules");
-    expect(rows.Excluded).toContain("1 oversized, 5 binary");
+    expect(rows["Files read by built-in rules"]).toStartWith("3");
+    expect(rows["Excluded by built-in rules"]).toContain("2 path(s) by ignore rules");
+    expect(rows["Excluded by built-in rules"]).toContain("1 oversized, 5 binary");
     expect(rows["Tools run"]).toBe("semgrep, weak-crypto");
     expect(rows["Tools skipped"]).toContain("trivy (diff mode: no dependency manifest or lockfile changed)");
     expect(rows.Aegis).toBe("0.3.0");
@@ -83,6 +83,31 @@ describe("coverage section", () => {
     expect(html).toContain("<h2>Coverage</h2>");
     expect(html).toContain("&lt;img src=x&gt;");
     expect(html).not.toContain("<img src=x>");
+  });
+
+  test("external-only scan does not present built-in zero counts as scan coverage", () => {
+    const external = {
+      ...report(coverage({ mode: "full", builtinsRan: false, filesScanned: 0, toolsRun: ["semgrep"] })),
+      filesScanned: 0,
+    };
+    const doc = buildReportDocument(external, "9.9.9");
+    expect(buildSummary(doc).coverage?.builtinsRan).toBe(false);
+    const reloaded = reportFromDocument(parseReportDocument(JSON.stringify(doc)));
+    expect(reloaded.coverage?.builtinsRan).toBe(false);
+    expect(reloaded.coverage?.filesScanned).toBe(0);
+    for (const rendered of [renderReportHtml(reloaded), renderReportMarkdown(reloaded)]) {
+      expect(rendered).toContain("External scanner file counts are not tracked here.");
+      expect(rendered).toContain("semgrep");
+      expect(rendered).not.toContain("Excluded by built-in rules");
+      expect(rendered).not.toContain("Files read by built-in rules");
+      expect(rendered).not.toContain("0 files read by built-in rules");
+      expect(rendered).not.toContain("0 files scanned");
+    }
+  });
+
+  test("a built-in scan that read no files still reports zero", () => {
+    const rows = coverageRows(report(coverage({ builtinsRan: true, filesScanned: 0 })));
+    expect(rows).toContainEqual({ label: "Files read by built-in rules", value: "0" });
   });
 
   test("document and summary.json carry it (additively), stamped with the Aegis version, and it survives a reload", () => {
