@@ -157,7 +157,7 @@ describe("installTool", () => {
       "trivy",
       "68e543c51dcc96e1c344053a4fde9660cf602c25565d9f09dc17dd41e13b838a",
     );
-    expect(result).toEqual({ success: true, toolPath: "/tmp/aegis-tools/trivy" });
+    expect(result).toEqual({ success: true, toolPath: "/tmp/aegis-tools/trivy", via: "sha256-pinned release archive (0.70.0)" });
   });
 });
 

@@ -10,6 +10,16 @@ aegis compare <repo/date/run> <repo/date/run> [<repo/date/run> ...]
 
 A new catalog run is written to a private staging directory and published together with owner-only metadata recording SHA-256 of the exact `report.json` bytes, bound to the full run reference. Existing legacy runs remain viewable with an **Unverified** warning. Changed catalog reports are not rendered or used as evidence. External reports can be explicitly rendered but are not admitted to the comparison catalog. The digest detects changes relative to the stored metadata; a writer who can change both files is not authenticated by it. Even a matching checksum does not make strings trusted instructions. The checksum covers canonical JSON, not pre-rendered copies opened outside Aegis.
 
+## What else changed between two runs
+
+After each transition's npm verdict, `compare` prints three more facts for verified runs (counts and tool names only, never paths or finding text):
+
+- **Findings:** how many are new, gone and unchanged (matched by fingerprint), with the unchanged ones counted per tool, e.g. `2 new, 0 gone, 5 unchanged (zizmor 5)`.
+- **Scanner set:** when the runs examined input with different tools (`coverage.toolsRun` plus `coverage.toolsNothingToScan`), the added and removed tools, how many new findings come only from added scanners (more coverage, not new issues in the code), and how many gone findings come only from scanners the later run did not run (less coverage, not fixes).
+- **Target configuration:** when one run honoured the target's `aegis-rules.json` / `.aegisignore` / `.gitignore` and the other did not (`coverage.targetConfig`).
+
+None of these lines is fix evidence; only the npm pilot below can report **Fix evidence found**.
+
 ## Narrow npm pilot
 
 **Fix evidence found** requires clean full scans from the same local checkout, a fresh Trivy result naming the root `package-lock.json`, and independently captured lockfile bytes matching their tracked Git blobs before and after each scan. The optional `npmEvidence` object records the revision, lockfile SHA-256 and normalized names and versions; it does not preserve source snippets, package URLs, or raw scanner output. As with the rest of a full report, keep this data private. The index does not show it.
@@ -25,6 +35,6 @@ aegis review note <repo/date/run> <finding-number>
 ```
 
 - **Provenance** separates the scanned Git revision, coverage, recorded scanner version and status, and the native report schema when recorded. Ruleset and advisory DB revisions are `unknown` when the result does not identify the actual inputs used. A schema version is not a database version. A scanner version is a recorded observation, not a binary attestation.
-- **Triage** ranks corroborated findings before scanner-only reports, without changing scanner severity. It reports local relevance, a suggested next action, and a verification step. Repetition across scanners is not independent evidence. The `ordinal` is the finding's original one-based position and selects it for the next command.
-- **Note** writes a limited Markdown draft to stdout. It omits arbitrary paths, package strings, links, and raw scanner text and does not post anything. Fill in omitted details only after private review.
+- **Triage** lists the highest severity first, then by confidence (`high`, `medium`, `low`; see [SCHEMA.md](SCHEMA.md#findings)), then corroborated findings before scanner-only reports, without changing scanner severity. Each entry names the `ruleId`, the tool, the `location` (`file:line`), CWE ids when known, and a specific `reason` (for example the likely-false-positive reason, the test path that capped the severity, or the scanner's own summary). It also reports local relevance, a suggested next action, and a verification step. Repetition across scanners is not independent evidence and does not raise confidence. The `ordinal` is the finding's original one-based position and selects it for the next command.
+- **Note** writes a Markdown draft to stdout with the rule, severity, CWE (when known), location, confidence and an evidence summary. Only validated fields reach it: the rule id, path and package must match strict character sets or they are withheld, CWE ids must be `CWE-<n>`, and the scanner's summary is reduced to plain words with links removed and token-like strings (20+ key-like characters) shown as `[redacted]`. No code snippet or matched value is included, and nothing is posted. Review it privately before sharing.
 - **Optional explanation**: an existing assistant can summarize the structured `provenance` or `triage` result, citing its run reference and finding ordinal. Pass only this limited output, never raw findings or scanner logs. The assistant should explain the recorded evidence and gaps, not change the comparison outcome or run follow-up actions on its own. No model is invoked or required by Aegis.

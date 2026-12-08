@@ -16,7 +16,7 @@ const HELP_TEXT = [
   `    ${c.cyan("help")}     ${c.dim("Show this help, or aegis help <command> for one command")}`,
   "",
   `  ${c.bold("Flags")}`,
-  `    ${c.cyan("--version, -V")}  ${c.dim("Print the Aegis version")}`,
+  `    ${c.cyan("--version, -V")}  ${c.dim("Print the Aegis version and the commit it was built from")}`,
   `    ${c.cyan("--help, -h")}     ${c.dim("Show this help")}`,
   "",
   `  ${c.dim("Run aegis <command> --help for that command's flags.")}`,
@@ -106,7 +106,8 @@ async function main(): Promise<number> {
     case "-V":
     case "version": {
       const { getPackageVersion } = await import("./scan.ts");
-      println(await getPackageVersion());
+      const { versionLine } = await import("../lib/build-info.ts");
+      println(await versionLine(await getPackageVersion()));
       return 0;
     }
     case "help":

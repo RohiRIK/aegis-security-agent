@@ -20,6 +20,15 @@ export type Severity = "critical" | "high" | "medium" | "low" | "info";
  */
 export type PathContext = "test" | "example" | "docs";
 
+/**
+ * How likely a finding is to be the real issue its rule describes. `low` for a
+ * likely false positive or a test/example/docs path, `high` when the evidence
+ * is exact (a verified secret, a pinned package version), otherwise `medium`. See `core/confidence.ts`.
+ */
+export type Confidence = "high" | "medium" | "low";
+
+export const CONFIDENCE_ORDER: readonly Confidence[] = ["high", "medium", "low"];
+
 export const SEVERITY_ORDER: readonly Severity[] = ["critical", "high", "medium", "low", "info"];
 
 export function severityRank(severity: Severity): number {
@@ -82,6 +91,13 @@ export type NormalizedFinding = {
   owasp?: string[];
   /** Every tool that reported this finding, after de-duplication. */
   tools?: string[];
+  /** See {@link Confidence}. Set after de-duplication. */
+  confidence?: Confidence;
+  /**
+   * Why the finding is likely a false positive (`core/fp-hints.ts`). The
+   * finding is kept, never dropped; only its confidence is lowered.
+   */
+  likelyFalsePositive?: string;
   /**
    * sha256 of the matched secret value, in memory only. Used to de-duplicate
    * secret hits across tools. Never serialized.
@@ -116,4 +132,8 @@ export type AegisFinding = {
   originalSeverity?: Severity;
   /** What the project profile says about where this finding sits. */
   projectNote?: string;
+  /** `high`, `medium` or `low`; see `core/confidence.ts`. */
+  confidence?: Confidence;
+  /** Why the finding is likely a false positive; it is still reported. */
+  likelyFalsePositive?: string;
 };

@@ -48,6 +48,20 @@ export function trivyCoveredNpm(stdout: string): boolean {
   } catch { return false; }
 }
 
+/**
+ * True when a Trivy JSON report lists no targets at all: Trivy found no
+ * lockfile with packages and no IaC file to check. A target with zero
+ * vulnerabilities or misconfigurations is still listed, so this is not the
+ * same as a clean result.
+ */
+export function trivyFoundNoTargets(stdout: string): boolean {
+  try {
+    const value: unknown = JSON.parse(stdout);
+    if (!record(value)) return false;
+    return value.Results === undefined || value.Results === null || (Array.isArray(value.Results) && value.Results.length === 0);
+  } catch { return false; }
+}
+
 export function trivyOutputSchema(stdout: string): number | undefined {
   try {
     const value: unknown = JSON.parse(stdout);

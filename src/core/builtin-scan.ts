@@ -1,3 +1,4 @@
+import { likelyFalsePositive } from "./fp-hints.ts";
 import crypto from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -428,6 +429,10 @@ export function scanContent(
                 ? { secretHash: crypto.createHash("sha256").update(value).digest("hex") }
                 : {}),
               fix: rule.fix,
+              ...(() => {
+                const reason = likelyFalsePositive({ ruleId, value, index: match.index, line, lineNo: i, lines });
+                return reason ? { likelyFalsePositive: reason } : {};
+              })(),
             });
 
             const next = (perRuleCount.get(rule.id) ?? 0) + 1;

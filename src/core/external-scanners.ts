@@ -286,6 +286,8 @@ export function zizmorToNormalized(stdout: string, root?: string): NormalizedFin
       fingerprint: fingerprint(["zizmor", ruleId, file, String(startLine ?? 0), String(column)]),
       ...(ZIZMOR_CWE[ident] ? { cwe: ZIZMOR_CWE[ident] } : {}),
       ...(fix ? { fix } : {}),
+      // zizmor rates its own confidence; Aegis keeps it (see core/confidence.ts).
+      ...(confidence === "high" || confidence === "medium" || confidence === "low" ? { confidence } : {}),
     });
   }
   return findings;

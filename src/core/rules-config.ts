@@ -123,6 +123,20 @@ export function isScannerEnabled(
   return config.scanners[name]?.enabled !== false;
 }
 
+/**
+ * Why `name` is not running, naming the switch that turned it off: the
+ * `--scanner-disable` flag, a `--scanners` list without it, or the target's
+ * `aegis-rules.json` (only possible when that file was honoured).
+ */
+export function disabledReason(name: string, selection: ScannerSelection, config: RulesConfig): string {
+  if (selection.disabled.includes(name)) return "disabled by --scanner-disable";
+  if (selection.only.length > 0 && !selection.only.includes(name)) {
+    return `not selected: --scanners lists only ${selection.only.join(", ")}`;
+  }
+  if (config.scanners[name]?.enabled === false) return "disabled by the target's aegis-rules.json";
+  return "disabled";
+}
+
 /** Built-in families left enabled after selection + config are applied. */
 export function enabledBuiltins(
   selection: ScannerSelection,

@@ -46,10 +46,43 @@ export type ProvisionResult = {
   success: boolean;
   toolPath: string;
   error?: string;
+  /** How the tool was installed or found (`uv tool install semgrep==1.158.0`, `already installed`), for the install output. */
+  via?: string;
 };
 
+/** Default tool root when neither AEGIS_TOOLS_DIR nor AEGIS_HOME is set. */
 export const TOOLS_DIR_DEFAULT = join(homedir(), ".aegis", "bin");
 
+/** The Aegis home (`AEGIS_HOME`, default `~/.aegis`); the catalog lives here too. */
+export function aegisHomeDir(): string {
+  return process.env.AEGIS_HOME?.trim() || join(homedir(), ".aegis");
+}
+
+/**
+ * Root for every tool Aegis installs: `AEGIS_TOOLS_DIR` when set, otherwise
+ * `<AEGIS_HOME>/bin` (`~/.aegis/bin`), so one `AEGIS_HOME` holds the catalog and
+ * the tools.
+ */
 export function getToolsDir(): string {
-  return process.env.AEGIS_TOOLS_DIR?.trim() || TOOLS_DIR_DEFAULT;
+  return process.env.AEGIS_TOOLS_DIR?.trim() || join(aegisHomeDir(), "bin");
+}
+
+/** Where pipx / uv put the Semgrep and zizmor commands Aegis installs: `<tools>/python/bin`. */
+export function pythonBinDir(): string {
+  return join(getToolsDir(), "python", "bin");
+}
+
+/**
+ * Environment that points pipx and uv at the Aegis tool root instead of
+ * `~/.local`: their virtualenvs go under `<tools>/python/{pipx,uv}` and the
+ * commands into {@link pythonBinDir}.
+ */
+export function pythonToolEnv(): Record<string, string> {
+  const root = join(getToolsDir(), "python");
+  return {
+    PIPX_HOME: join(root, "pipx"),
+    PIPX_BIN_DIR: join(root, "bin"),
+    UV_TOOL_DIR: join(root, "uv"),
+    UV_TOOL_BIN_DIR: join(root, "bin"),
+  };
 }

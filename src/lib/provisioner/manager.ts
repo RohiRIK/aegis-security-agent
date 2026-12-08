@@ -8,7 +8,35 @@ import * as platformModule from "./platform.ts";
 import { getExpectedVersion, loadManifest, resolveToolEntry } from "./registry.ts";
 import * as pythonToolModule from "./python-tool.ts";
 import * as semgrepModule from "./semgrep.ts";
-import { getToolsDir, type ProvisionResult, type ScannerName, type ToolInfo } from "./types.ts";
+import { aegisHomeDir, getToolsDir, pythonBinDir, type ProvisionResult, type ScannerName, type ToolInfo } from "./types.ts";
+import { ensurePrivateDirectory } from "../private-dir.ts";
+import { mkdir } from "node:fs/promises";
+
+/** Where to get an unpinned build yourself when the pinned download fails, per OS. */
+export function unpinnedInstallHint(scanner: ScannerName, platform: NodeJS.Platform = process.platform): string {
+  const releases: Partial<Record<ScannerName, string>> = {
+    trivy: "https://github.com/aquasecurity/trivy/releases",
+    trufflehog: "https://github.com/trufflesecurity/trufflehog/releases",
+  };
+  if (platform === "darwin") return `brew install ${scanner}`;
+  return `download a release from ${releases[scanner] ?? `the ${scanner} project`} or use your distribution's package`;
+}
+
+/**
+ * Creates the tool root before an install. When it is the default
+ * `<AEGIS_HOME>/bin`, `AEGIS_HOME` is created (or, when empty, tightened) at
+ * 0700 first: the catalog shares that directory and refuses one that others
+ * can read, so a first `aegis tools install` must not leave it at 0755.
+ */
+export async function prepareToolsDir(): Promise<void> {
+  if (!process.env.AEGIS_TOOLS_DIR?.trim()) {
+    await ensurePrivateDirectory(aegisHomeDir(), {
+      label: "Aegis home",
+      onTightened: (path, oldMode) => process.stderr.write(`[AEGIS] Made the empty Aegis home ${path} private (mode ${oldMode} -> 0700).\n`),
+    });
+  }
+  await mkdir(getToolsDir(), { recursive: true, mode: 0o700 });
+}
 
 type CommandResult = {
   exitCode: number;
@@ -97,7 +125,7 @@ export async function getToolStatus(scanner: ScannerName): Promise<ToolInfo> {
       state: tool.version === expectedVersion ? "installed" : "outdated",
       version: tool.version,
       path: tool.path,
-      source: "system",
+      source: tool.path.startsWith(`${pythonBinDir()}/`) ? "provisioned" : "system",
     };
   }
 
@@ -151,6 +179,7 @@ export async function installTool(scanner: ScannerName, options?: { ci?: boolean
   const manifest = loadManifest();
   const expectedVersion = getExpectedVersion(manifest, scanner);
 
+  await prepareToolsDir();
   const result = await installToolBinary(scanner, manifest, expectedVersion);
   if (!result.success || !options?.ci) {
     return result;
@@ -192,7 +221,7 @@ async function installToolBinary(
   if (!result.success) {
     return {
       ...result,
-      error: `${result.error ?? "download failed"} (pinned ${scanner} ${expectedVersion}; to install an unpinned build yourself: brew install ${scanner})`,
+      error: `${result.error ?? "download failed"} (pinned ${scanner} ${expectedVersion}; to install an unpinned build yourself: ${unpinnedInstallHint(scanner)})`,
     };
   }
 
@@ -206,11 +235,19 @@ async function installToolBinary(
   }
 
   versionCache.set(result.toolPath, parseVersion(verification.stdout || verification.stderr));
-  return result;
+  return { ...result, via: `sha256-pinned release archive (${expectedVersion})` };
 }
 
 export async function removeTool(scanner: ScannerName): Promise<void> {
   await rm(join(getToolsDir(), scanner), { recursive: true, force: true });
+  if (loadManifest().scanners[scanner]?.kind === "python-tool") {
+    // What pipx / uv put under the tool root (see pythonToolEnv); a copy
+    // elsewhere on PATH is not Aegis's to remove.
+    const python = join(getToolsDir(), "python");
+    for (const path of [join(python, "bin", scanner), join(python, "pipx", "venvs", scanner), join(python, "uv", scanner)]) {
+      await rm(path, { recursive: true, force: true });
+    }
+  }
 }
 
 export async function listTools(): Promise<ToolInfo[]> {
@@ -223,6 +260,10 @@ export function resolveToolPath(scanner: ScannerName): string | null {
   const provisionedPath = getProvisionedBinaryPath(scanner);
   if (provisionedPath && existsSync(provisionedPath)) {
     return provisionedPath;
+  }
+  const python = join(pythonBinDir(), scanner);
+  if (loadManifest().scanners[scanner]?.kind === "python-tool" && existsSync(python)) {
+    return python;
   }
 
   return Bun.which(scanner) ?? null;

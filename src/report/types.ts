@@ -6,7 +6,7 @@ import type { SeverityCounts } from "../core/severity.ts";
 export type ScannerRun = {
   name: string;
   version: string;
-  /** `ok` | `cached` | `timeout` | `error` | `skipped` (disabled, or not installed). */
+  /** `ok` | `cached` | `nothing-to-scan` (ran, found no input of its kind) | `timeout` | `error` | `skipped` (disabled, or not installed). */
   status: string;
   durationMs: number;
   /** What this scanner was configured to look for — shown in Scanner Detail. */
@@ -71,6 +71,8 @@ export type CoverageExclusions = {
  * was examined by which tools. A diff-mode scan says so here, so a short
  * report is never mistaken for a clean full one.
  */
+export type TargetConfigUse = "honoured" | "ignored-flag" | "ignored-remote" | "ignored";
+
 export type ScanCoverage = {
   /** `full`: the whole target. `diff`: only files changed versus `baseRef`. */
   mode: "full" | "diff";
@@ -91,10 +93,20 @@ export type ScanCoverage = {
   /** Files the built-in walker read, not a total across scanners. */
   filesScanned: number;
   excluded: CoverageExclusions;
-  /** Tools and built-in families that ran (any status but `skipped`). */
+  /** Tools and built-in families that ran and examined input (any status but `skipped` and `nothing-to-scan`). */
   toolsRun: string[];
   /** Tools and built-in families that did not run, with the reason. */
   toolsSkipped: { name: string; reason: string }[];
+  /** Tools that ran but found no input of their kind (no workflows, no lockfile or IaC file). Absent in older reports. */
+  toolsNothingToScan?: { name: string; reason: string }[];
+  /**
+   * Whether the target's own `aegis-rules.json`, `.aegisignore` and `.gitignore`
+   * were read: `honoured`, `ignored-flag` (`--ignore-target-config`),
+   * `ignored-remote` (a cloned git URL) or `ignored`. Absent in older reports.
+   */
+  targetConfig?: TargetConfigUse;
+  /** The CLI scanner selection, when one was given (`--scanners`, `--scanner-disable`, `--scanner-enable-all`). */
+  scannerSelection?: { only: string[]; disabled: string[]; enableAll: boolean };
   /** Aegis version that produced the report. */
   aegisVersion?: string;
 };

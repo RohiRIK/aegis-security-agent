@@ -5,6 +5,7 @@ import { isSegment, privateDirectory, readSavedEvidence, splitRunRef } from "../
 import { writeStdout } from "../lib/ui.ts";
 import { createInterface } from "node:readline/promises";
 import { dependencyTransition, npmAdvisoryKeys } from "../report/npm-evidence.ts";
+import { describeDelta, findingDelta } from "../report/compare-findings.ts";
 
 export const HISTORY_HELP = "Usage: aegis history [<catalog-repo>]";
 export const COMPARE_HELP = "Usage: aegis compare [<repo/date/run> <repo/date/run> ...]\nWithout run IDs, use the interactive picker in a terminal.";
@@ -100,6 +101,11 @@ export async function runCompare(args: string[]): Promise<number> {
       }
     }
     lines.push(`${before.ref} -> ${after.ref}: ${result.kind} (${result.reason})`);
+    // npm fix evidence is only one view: also say what stayed, what is new
+    // or gone, and whether a different scanner set explains the difference.
+    if (before.evidence.status === "verified" && after.evidence.status === "verified") {
+      lines.push(...describeDelta(findingDelta(before.evidence.document, after.evidence.document)));
+    }
   }
   await writeStdout(`${lines.join("\n")}\n`);
   return 0;
