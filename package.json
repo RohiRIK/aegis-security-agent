@@ -15,7 +15,7 @@
     ".trufflehogignore"
   ],
   "scripts": {
-    "build": "rm -rf dist && bun build src/cli/index.ts --outdir dist/cli --target bun --format esm && bun run build:types",
+    "build": "rm -rf dist && bun run scripts/build.ts && bun run build:types",
     "build:types": "tsc --emitDeclarationOnly --outDir dist --declaration --noEmit false",
     "build:binaries": "bun run scripts/build-binaries.ts",
     "prepack": "bun run build",

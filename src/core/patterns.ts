@@ -333,7 +333,7 @@ const WORD_TOKEN_RE = /[A-Z]{2,}(?![a-z])|[A-Z][a-z]+|[a-z]+|\d+|[A-Z]/g;
  * Share of a run's letters that sit inside a word of three or more letters
  * (`InterDisplay`, `CommandLineTools`: 1.0; a random key: well under 0.5).
  */
-function wordShare(run: string): number {
+export function wordShare(run: string): number {
   const letters = (run.match(/[A-Za-z]/g) ?? []).length;
   if (letters === 0) return 1;
   const inWords = (run.match(WORD_TOKEN_RE) ?? [])

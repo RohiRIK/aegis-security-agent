@@ -6,7 +6,7 @@ Aegis itself is MIT ([LICENSE](../LICENSE)).
 
 ## Core tools (provisioned by `aegis tools`)
 
-`aegis tools install` (no arguments, or `--all`) installs **Trivy**, **TruffleHog**, **Semgrep** and **zizmor** at their manifest pins; `aegis tools install <name>` installs one. Homebrew is never used, so a Mac gets the pins too. See [CLI.md](CLI.md#aegis-tools---help) for flags and `AEGIS_TOOLS_DIR`.
+`aegis tools install` (no arguments, or `--all`) installs **Trivy**, **TruffleHog**, **Semgrep** and **zizmor** at their manifest pins; `aegis tools install <name>` installs one. Homebrew is never used, so a Mac gets the pins too. Everything goes under one tool root, `<AEGIS_HOME>/bin` (default `~/.aegis/bin`, or `AEGIS_TOOLS_DIR`): the Trivy and TruffleHog archives, and Semgrep and zizmor through **pipx or uv**, one of which must be installed (`<tool root>/python/bin`). The install output names the installer used. Unless `AEGIS_TOOLS_DIR` is set, the install also makes sure `AEGIS_HOME` is private: a missing one is created at `0700`, and an existing one that is empty, or holds only `bin` (a real directory you own) when neither the folder nor `bin` is group/other-writable, is tightened to `0700` with a stderr notice. One with any other entry that is not private is refused. Gitleaks and njsscan are optional and never installed by `aegis tools` (see below). See [CLI.md](CLI.md#aegis-tools---help) for flags and `AEGIS_TOOLS_DIR`.
 
 A core tool that is not installed is reported as **skipped (not installed)** with an install hint; one that times out or crashes is **degraded** with its error. See [CLI.md](CLI.md#timeouts-crashes-and-missing-tools).
 
@@ -86,7 +86,10 @@ Findings in SKILL.md, CLAUDE.md and AGENTS.md keep their severity: these files a
 
 ## Optional tools already wired (not provisioned)
 
-If the binary is on `PATH`, `aegis scan` runs it. If not, the scanner is marked **skipped** (not degraded). `aegis tools` will not install these.
+If the binary is on `PATH`, `aegis scan` runs it. If not, the scanner is marked **skipped** (not degraded) with an install hint for your OS. `aegis tools` will not install these; `aegis tools install` and `aegis tools status` list them with whether each is on `PATH`.
+
+- **Gitleaks:** `brew install gitleaks` on macOS; on Linux, a release binary from https://github.com/gitleaks/gitleaks/releases or your distribution's package.
+- **njsscan:** `pipx install njsscan` (or `uv tool install njsscan`) on any OS.
 
 | Tool | What Aegis uses it for | Licence |
 |------|------------------------|---------|

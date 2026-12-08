@@ -1,7 +1,8 @@
 import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
+import { assertPrivateDirectory } from "../lib/private-dir.ts";
 import { parseReportDocument, type AegisReportDocument } from "./document.ts";
 
 export const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -17,9 +18,9 @@ function privateOwner(mode: number, uid: number): boolean {
   return (mode & 0o077) === 0 && (typeof process.getuid !== "function" || uid === process.getuid());
 }
 
+/** Throws unless `path` is a private directory; the message names the folder and the mode it needs (0700). */
 export async function privateDirectory(path: string): Promise<void> {
-  const s = await lstat(path);
-  if (!s.isDirectory() || !privateOwner(s.mode, s.uid)) throw new Error("catalog directory is not private");
+  await assertPrivateDirectory(path, "catalog directory");
 }
 
 async function boundedRead(path: string, limit: number, requirePrivate = true): Promise<Buffer> {

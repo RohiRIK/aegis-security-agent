@@ -1,8 +1,8 @@
 import { fromAegisFinding, toAegisFinding } from "../core/dedupe.ts";
-import type { AegisFinding, PathContext, Severity } from "../core/findings.ts";
+import { CONFIDENCE_ORDER, type AegisFinding, type Confidence, type PathContext, type Severity } from "../core/findings.ts";
 import { parseNpmEvidence, type NpmEvidence } from "./npm-evidence.ts";
 import { countsByTool, emptyCounts, type SeverityCounts, type ToolCounts } from "../core/severity.ts";
-import type { ScanCoverage, ScanReport, ScannerRun } from "./types.ts";
+import type { ScanCoverage, ScanReport, ScannerRun, TargetConfigUse } from "./types.ts";
 import type { ProfileEvidence, ProfileFact, ProjectProfile, ReleaseKind, ReleaseTarget, WorkflowProfile } from "../core/project-profile.ts";
 
 export const REPORT_SCHEMA = "aegis/v2";
@@ -103,6 +103,8 @@ export function buildSummary(doc: AegisReportDocument) {
     skipped: doc.skipped,
     // Turned off by flag or aegis-rules.json — not the same as not installed.
     disabled: doc.tools.filter((t) => t.status === "skipped" && !t.installHint).map((t) => t.name),
+    // Ran, but found no input of their kind (no workflows, no lockfile or IaC file).
+    nothingToScan: doc.tools.filter((t) => t.status === "nothing-to-scan").map((t) => t.name),
     // Ran, but reported problems of their own (partial coverage).
     warnings: doc.tools.filter((t) => t.warning).map((t) => t.name),
     ...(doc.coverage ? { coverage: doc.coverage } : {}),
@@ -155,6 +157,8 @@ function parseTool(raw: unknown): ScannerRun {
   };
 }
 
+const TARGET_CONFIG_USES: readonly TargetConfigUse[] = ["honoured", "ignored-flag", "ignored-remote", "ignored"];
+
 /** Rebuilds a coverage block from untrusted JSON, or undefined when there is none. */
 function parseCoverage(raw: unknown): ScanCoverage | undefined {
   if (!isRecord(raw)) return undefined;
@@ -180,6 +184,15 @@ function parseCoverage(raw: unknown): ScanCoverage | undefined {
     },
     toolsRun: strList(raw.toolsRun),
     toolsSkipped: skipped.map((t) => ({ name: str(t.name, "unknown"), reason: str(t.reason) })),
+    ...(Array.isArray(raw.toolsNothingToScan)
+      ? { toolsNothingToScan: raw.toolsNothingToScan.filter(isRecord).map((t) => ({ name: str(t.name, "unknown"), reason: str(t.reason) })) }
+      : {}),
+    ...(typeof raw.targetConfig === "string" && (TARGET_CONFIG_USES as readonly string[]).includes(raw.targetConfig)
+      ? { targetConfig: raw.targetConfig as TargetConfigUse }
+      : {}),
+    ...(isRecord(raw.scannerSelection)
+      ? { scannerSelection: { only: strList(raw.scannerSelection.only), disabled: strList(raw.scannerSelection.disabled), enableAll: raw.scannerSelection.enableAll === true } }
+      : {}),
     ...(optStr(raw.aegisVersion) ? { aegisVersion: optStr(raw.aegisVersion)! } : {}),
   };
 }
@@ -246,6 +259,10 @@ function parseFinding(raw: unknown, index: number): AegisFinding {
       : {}),
     ...(raw.originalSeverity != null ? { originalSeverity: severityOf(raw.originalSeverity, `finding ${index} originalSeverity`) } : {}),
     ...(optStr(raw.projectNote) ? { projectNote: optStr(raw.projectNote)! } : {}),
+    ...(typeof raw.confidence === "string" && (CONFIDENCE_ORDER as readonly string[]).includes(raw.confidence)
+      ? { confidence: raw.confidence as Confidence }
+      : {}),
+    ...(optStr(raw.likelyFalsePositive) ? { likelyFalsePositive: optStr(raw.likelyFalsePositive)! } : {}),
   };
 }
 

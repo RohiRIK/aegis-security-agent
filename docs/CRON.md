@@ -106,7 +106,7 @@ The default `AEGIS_BIN` is `bun $HOME/projects/aegis-security-agent/dist/cli/ind
 
 ### Scanner skipped / `DEGRADED`
 
-A tool that is not installed shows as `skipped (not installed)`; one that timed out or crashed shows as `DEGRADED` with its error in `report.json` and the HTML. Install the tools with `aegis tools install` (or the [README](../README.md#quick-start-from-source-today) commands) and make sure the cron environment has the same `PATH` as your interactive shell (`~/.local/bin` for Semgrep and zizmor; Trivy and TruffleHog are found under `~/.aegis/bin` without `PATH`).
+A tool that is not installed shows as `skipped (not installed)`; one that timed out or crashed shows as `DEGRADED` with its error in `report.json` and the HTML. Install the tools with `aegis tools install` (or the [README](../README.md#quick-start-from-source-today) commands) and make sure the cron environment has the same `PATH` as your interactive shell (tools installed by `aegis tools install` are found under `$AEGIS_HOME/bin` without `PATH`, including Semgrep and zizmor in `$AEGIS_HOME/bin/python/bin`; copies installed elsewhere, such as `~/.local/bin`, need `PATH`).
 
 ### No output in the log
 

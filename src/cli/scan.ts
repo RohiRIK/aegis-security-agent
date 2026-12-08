@@ -232,7 +232,7 @@ export async function writePrivateFile(path: string, body: string): Promise<void
  */
 export function noExternalScannerWarning(report: ScanReport): string | null {
   const external = report.scanners.filter((s) => (EXTERNAL_TOOLS as readonly string[]).includes(s.name));
-  if (external.some((s) => s.status === "ok" || s.status === "cached" || s.status === "timeout" || s.status === "error")) {
+  if (external.some((s) => s.status === "ok" || s.status === "cached" || s.status === "nothing-to-scan" || s.status === "timeout" || s.status === "error")) {
     return null;
   }
   const notInstalled = external.filter((s) => s.installHint).map((s) => s.name);
@@ -266,6 +266,8 @@ function printSummary(report: ScanReport, catalogPath: string | null): void {
       process.stderr.write(`[AEGIS]   ${s.name}: ${s.status}, warning — ${s.warning}\n`);
     } else if (s.status === "skipped" && s.installHint) {
       process.stderr.write(`[AEGIS]   ${s.name}: skipped (not installed) — ${s.installHint}\n`);
+    } else if (s.status === "nothing-to-scan") {
+      process.stderr.write(`[AEGIS]   ${s.name}: ${s.detail ?? "nothing to scan"}\n`);
     }
   }
   if (catalogPath) {
@@ -487,6 +489,8 @@ export async function runScan(flags: ScanFlags): Promise<number> {
       // `--ignore-target-config` opts a local target out as well. This gates
       // both `aegis-rules.json` and `.aegisignore`.
       trustTargetConfig: resolved.tempCloneDir === null && !flags.ignoreTargetConfig,
+      // Recorded in the report's coverage, so a later compare can tell why.
+      ...(resolved.tempCloneDir !== null ? { targetConfigIgnoredBy: "remote" as const } : flags.ignoreTargetConfig ? { targetConfigIgnoredBy: "flag" as const } : {}),
       ...(flags.timeoutSec !== undefined ? { timeoutMs: Math.max(1, Math.round(flags.timeoutSec * 1000)) } : {}),
       verifySecrets: flags.verifySecrets ?? false,
       ...(diff ? { diff } : {}),

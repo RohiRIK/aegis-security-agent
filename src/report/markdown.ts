@@ -86,7 +86,7 @@ export function renderReportMarkdown(report: ScanReport, options: MarkdownOption
     );
     for (const f of sorted) {
       lines.push(
-        `| ${escapeMdCell(f.severity)}${contextNote(f) ? ` (${escapeMdCell(contextNote(f)!)})` : ""}${f.projectNote ? ` (${escapeMdCell(f.projectNote)})` : ""} | ${escapeMdCell(f.ruleId)}<br>${escapeMdCell(f.message)} | ${escapeMdCell(location(f))} | ${escapeMdCell((f.tools ?? [f.scanner]).join(", "))} | ${escapeMdCell((f.cwe ?? []).join(", ") || "—")} | ${escapeMdCell(fixGuidance(f))} |`,
+        `| ${escapeMdCell(f.severity)}${contextNote(f) ? ` (${escapeMdCell(contextNote(f)!)})` : ""}${f.projectNote ? ` (${escapeMdCell(f.projectNote)})` : ""} | ${escapeMdCell(f.ruleId)}<br>${escapeMdCell(f.message)}${f.likelyFalsePositive ? `<br>Likely false positive (low confidence): ${escapeMdCell(f.likelyFalsePositive)}` : ""} | ${escapeMdCell(location(f))} | ${escapeMdCell((f.tools ?? [f.scanner]).join(", "))} | ${escapeMdCell((f.cwe ?? []).join(", ") || "—")} | ${escapeMdCell(fixGuidance(f))} |`,
       );
     }
   }

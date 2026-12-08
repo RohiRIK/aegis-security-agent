@@ -3,6 +3,8 @@ import * as manager from "../lib/provisioner/manager.ts";
 import type { ScannerName, ToolInfo } from "../lib/provisioner/types.ts";
 import { USAGE_EXIT_CODE } from "../core/severity.ts";
 import { expandEqualsFlags } from "./args.ts";
+import { OPTIONAL_TOOLS, optionalToolHint } from "../core/optional-tools.ts";
+import { getToolsDir, pythonBinDir } from "../lib/provisioner/types.ts";
 
 /** Every tool `aegis tools` provisions, at its `scanners-manifest.json` pin. */
 export const ALL_SCANNERS: ScannerName[] = ["trivy", "trufflehog", "semgrep", "zizmor"];
@@ -83,7 +85,7 @@ export async function runToolsInstall(flags: ToolsFlags): Promise<number> {
       anyFailed = true;
       continue;
     }
-    println(`  ${icon.pass}  ${c.green(scanner)}  ${c.dim(result.toolPath)}`);
+    println(`  ${icon.pass}  ${c.green(scanner)}  ${c.dim(result.toolPath)}${result.via ? c.dim(`  (${result.via})`) : ""}`);
     if (!flags.ci) {
       // --ci already enforced this inside installTool.
       const status = await manager.getToolStatus(scanner).catch(() => null);
@@ -96,7 +98,26 @@ export async function runToolsInstall(flags: ToolsFlags): Promise<number> {
   }
 
   println();
+  printToolNotes(scanners);
   return anyFailed ? 1 : 0;
+}
+
+/**
+ * Where the tools went and what they need: binaries under the tool root,
+ * Semgrep and zizmor through pipx or uv (one of them must be installed), and
+ * the optional scanners `aegis tools` never installs, with a hint for this OS.
+ */
+function printToolNotes(installed: ScannerName[]): void {
+  println(`  ${c.bold("Tool directory")}  ${c.dim(getToolsDir())}`);
+  if (installed.some((t) => t === "semgrep" || t === "zizmor")) {
+    println(`  ${c.bold("Python tools")}    ${c.dim(`Semgrep and zizmor need pipx or uv; Aegis installs them into ${pythonBinDir()}`)}`);
+  }
+  println(`  ${c.bold("Optional")}        ${c.dim("not installed by aegis tools; scans use them when they are on PATH:")}`);
+  for (const tool of OPTIONAL_TOOLS) {
+    const found = Bun.which(tool);
+    println(`    ${tool.padEnd(10)}${found ? c.green(`found: ${found}`) : c.dim(optionalToolHint(tool))}`);
+  }
+  println();
 }
 
 export async function runToolsStatus(_flags: ToolsFlags): Promise<number> {
@@ -114,6 +135,10 @@ export async function runToolsStatus(_flags: ToolsFlags): Promise<number> {
     const version = info.version ? info.version.padEnd(14) : c.dim("—".padEnd(14));
     const path = info.path ? c.dim(info.path) : c.dim("—");
     println(`  ${name}${state}${version}${path}`);
+  }
+  for (const tool of OPTIONAL_TOOLS) {
+    const found = Bun.which(tool);
+    println(`  ${tool.padEnd(18)}${found ? c.cyan("system".padEnd(18)) : c.dim("optional".padEnd(18))}${"".padEnd(14)}${c.dim(found ?? optionalToolHint(tool))}`);
   }
 
   println();

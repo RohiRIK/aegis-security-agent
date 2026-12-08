@@ -3,6 +3,11 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { lstat, mkdir, mkdtemp, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { digest, privateDirectory, splitRunRef } from "./integrity.ts";
+import { ensurePrivateDirectory } from "../lib/private-dir.ts";
+
+function noteTightened(path: string, oldMode: string): void {
+  process.stderr.write(`[AEGIS] Made the catalog directory ${path} private (mode ${oldMode} -> 0700).\n`);
+}
 
 /** Aegis catalog root: `~/.aegis`, overridable via AEGIS_HOME. */
 export function aegisHome(): string {
@@ -35,7 +40,7 @@ export type CatalogArtifacts = {
 export async function writeReportCatalog(
   input: { repo: string; date: string; runId?: string; startedAt?: string },
   artifacts: CatalogArtifacts,
-  opts?: { root?: string },
+  opts?: { root?: string; onTightened?: (path: string, oldMode: string) => void },
 ): Promise<string> {
   const root = resolve(opts?.root ?? aegisHome());
   const repo = sanitizeRepoName(input.repo);
@@ -43,8 +48,14 @@ export async function writeReportCatalog(
   const runId = input.runId ?? `${time ? `${time[1]}${time[2]}${time[3]}-${time[4]}` : newRunId()}-${randomUUID()}`;
   const ref = `${repo}/${input.date}/${runId}`;
   if (!splitRunRef(ref)) throw new Error("Invalid catalog run reference");
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  await privateDirectory(root);
+  // Created at 0700 when missing; a folder made with a plain `mkdir` (0755)
+  // that is empty, or holds only the tool directory `bin`, is tightened;
+  // anything else that is not private is an error that names the folder and
+  // the mode it needs.
+  // Only the default catalog root holds the tool directory: with a custom root
+  // or AEGIS_TOOLS_DIR, a `bin` entry there is not known to be Aegis's.
+  const isDefaultRoot = root === resolve(aegisHome()) && !process.env.AEGIS_TOOLS_DIR?.trim();
+  await ensurePrivateDirectory(root, { onTightened: opts?.onTightened ?? noteTightened, ...(isDefaultRoot ? { aegisOwnedEntries: ["bin"] } : {}) });
   const parent = join(root, repo, input.date);
   for (const dir of [join(root, repo), parent]) {
     await mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => { if (e.code !== "EEXIST") throw e; });

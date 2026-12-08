@@ -169,7 +169,7 @@ function invocationFor(run: ScannerRun | undefined, startTimeUtc: string | undef
   ];
   return [
     {
-      executionSuccessful: run ? run.status === "ok" || run.status === "cached" : true,
+      executionSuccessful: run ? run.status === "ok" || run.status === "cached" || run.status === "nothing-to-scan" : true,
       ...(startTimeUtc ? { startTimeUtc } : {}),
       ...(notifications.length > 0 ? { toolExecutionNotifications: notifications } : {}),
       ...(run ? { properties: { status: run.status, durationMs: Math.round(run.durationMs) } } : {}),

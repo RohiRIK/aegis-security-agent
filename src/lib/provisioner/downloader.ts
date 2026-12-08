@@ -77,7 +77,7 @@ export async function downloadFile(url: string, destPath: string, options?: { to
 }
 
 export async function extractTarGz(archivePath: string, extractDir: string): Promise<string[]> {
-  await mkdir(extractDir, { recursive: true });
+  await mkdir(extractDir, { recursive: true, mode: 0o700 });
 
   const proc = Bun.spawn(["tar", "xzf", archivePath, "-C", extractDir], {
     stdout: "pipe",
@@ -104,7 +104,7 @@ export async function atomicDownload(
   const extractDir = join(destDir, ".extract");
 
   try {
-    await mkdir(destDir, { recursive: true });
+    await mkdir(destDir, { recursive: true, mode: 0o700 });
     await ensureNoActiveTempFile(tempPath);
     await cleanupPath(extractDir);
 

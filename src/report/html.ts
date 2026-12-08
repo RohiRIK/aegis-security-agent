@@ -76,6 +76,7 @@ function renderTags(f: NormalizedFinding): string {
   const note = contextNote(f);
   if (note) parts.push(note);
   if (f.projectNote) parts.push(f.projectNote);
+  if (f.likelyFalsePositive) parts.push(`likely false positive (low confidence): ${f.likelyFalsePositive}`);
   return parts.length > 0 ? `<div class="msg">${escapeHtml(parts.join(" · "))}</div>` : "";
 }
 
