@@ -22,11 +22,11 @@ export async function privateDirectory(path: string): Promise<void> {
   if (!s.isDirectory() || !privateOwner(s.mode, s.uid)) throw new Error("catalog directory is not private");
 }
 
-async function boundedRead(path: string, limit: number): Promise<Buffer> {
+async function boundedRead(path: string, limit: number, requirePrivate = true): Promise<Buffer> {
   const f = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const s = await f.stat();
-    if (!s.isFile() || !privateOwner(s.mode, s.uid) || s.size > limit) throw new Error("invalid catalog file");
+    if (!s.isFile() || (requirePrivate && !privateOwner(s.mode, s.uid)) || s.size > limit) throw new Error("invalid catalog file");
     const data = Buffer.alloc(s.size + 1);
     let offset = 0;
     while (offset < data.length) {
@@ -42,9 +42,19 @@ async function boundedRead(path: string, limit: number): Promise<Buffer> {
 }
 
 export type SavedEvidence = { status: "verified"; document: AegisReportDocument }
-  | { status: "unverified" | "integrity-mismatch"; reason: string };
+  | { status: "unverified" | "integrity-mismatch"; reason: string; document?: AegisReportDocument };
 
-export async function readSavedEvidence(root: string, ref: string): Promise<SavedEvidence> {
+const MAX_REPORT_BYTES = 16 * 1024 * 1024;
+function parseBytes(bytes: Uint8Array): AegisReportDocument {
+  return parseReportDocument(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+}
+
+/** Explicit imports are viewable, but never acquire local verification. */
+export async function readExternalReport(path: string): Promise<AegisReportDocument> {
+  return parseBytes(await boundedRead(path, MAX_REPORT_BYTES, false));
+}
+
+export async function readSavedEvidence(root: string, ref: string, viewLegacy = false): Promise<SavedEvidence> {
   const parts = splitRunRef(ref);
   if (!parts) return { status: "unverified", reason: "Invalid catalog run reference" };
   const [repo, date, id] = parts;
@@ -52,15 +62,25 @@ export async function readSavedEvidence(root: string, ref: string): Promise<Save
     await privateDirectory(root);
     for (let depth = 1; depth <= parts.length; depth++) await privateDirectory(join(root, ...parts.slice(0, depth)));
     const dir = join(root, ...parts);
-    const meta: unknown = JSON.parse((await boundedRead(join(dir, "metadata.json"), 4096)).toString("utf8"));
+    const metadata = await boundedRead(join(dir, "metadata.json"), 4096).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (metadata === null) {
+      const reason = "No saved integrity metadata";
+      return viewLegacy
+        ? { status: "unverified", reason, document: parseBytes(await boundedRead(join(dir, "report.json"), MAX_REPORT_BYTES)) }
+        : { status: "unverified", reason };
+    }
+    const meta: unknown = JSON.parse(metadata.toString("utf8"));
     if (!meta || typeof meta !== "object" || !("version" in meta) || meta.version !== 1 ||
         !("ref" in meta) || meta.ref !== `${repo}/${date}/${id}` || !("digest" in meta) ||
         typeof meta.digest !== "string" || !/^[a-f0-9]{64}$/.test(meta.digest)) {
       return { status: "unverified", reason: "Missing or invalid local integrity metadata" };
     }
-    const bytes = await boundedRead(join(dir, "report.json"), 16 * 1024 * 1024);
+    const bytes = await boundedRead(join(dir, "report.json"), MAX_REPORT_BYTES);
     if (digest(bytes) !== meta.digest) return { status: "integrity-mismatch", reason: "Saved report bytes changed" };
-    return { status: "verified", document: parseReportDocument(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) };
+    return { status: "verified", document: parseBytes(bytes) };
   } catch {
     return { status: "unverified", reason: "Private, valid saved report and metadata are required" };
   }
