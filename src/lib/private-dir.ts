@@ -55,7 +55,8 @@ export async function assertPrivateDirectory(path: string, label = "catalog dire
  * - missing: created (with any missing parents) at 0700;
  * - present, owned by the current user, but group/other-accessible, and
  *   empty (or holding only the Aegis-owned entries named in
- *   `aegisOwnedEntries`): tightened to 0700, and `onTightened` is told the
+ *   `aegisOwnedEntries`, when neither the directory nor those entries are
+ *   group/other-writable): tightened to 0700, and `onTightened` is told the
  *   old mode;
  * - anything else that is not private: an error naming the folder and the
  *   mode it needs. A directory with unknown entries is never chmod-ed:
@@ -69,8 +70,10 @@ export async function ensurePrivateDirectory(
     /**
      * Names of Aegis-owned directories (e.g. `bin`) that may sit in a
      * non-private directory and still let Aegis tighten it. Each must be a
-     * real directory (not a symlink) owned by the current user; the entries
-     * themselves are not chmod-ed.
+     * real directory (not a symlink) owned by the current user and not
+     * group/other-writable, and the directory itself must not be
+     * group/other-writable either (otherwise someone else could have put
+     * things there); the entries themselves are not chmod-ed.
      */
     aegisOwnedEntries?: readonly string[];
   },
@@ -84,12 +87,13 @@ export async function ensurePrivateDirectory(
   const s = await lstat(path);
   const uid = currentUid();
   const fixable = s.isDirectory() && !s.isSymbolicLink() && (uid === undefined || s.uid === uid) && (s.mode & 0o077) !== 0;
-  if (fixable && (await onlyOwnedEntries(path, options?.aegisOwnedEntries ?? []))) {
+  const owned = options?.aegisOwnedEntries ?? [];
+  if (fixable && (await tightenAllowed(path, s.mode, owned))) {
     const oldMode = octalMode(s.mode);
     await chmod(path, 0o700);
     // Re-check after the chmod: an entry created in between means another
     // user could reach it, so the directory is reported instead of used.
-    if (!(await onlyOwnedEntries(path, options?.aegisOwnedEntries ?? []))) {
+    if (!(await tightenAllowed(path, s.mode, owned))) {
       throw new Error(`${label} ${path} changed while Aegis was making it private; check who else can write to it`);
     }
     options?.onTightened?.(path, oldMode);
@@ -97,15 +101,27 @@ export async function ensurePrivateDirectory(
   await assertPrivateDirectory(path, label);
 }
 
-/** True when every entry of `dir` is one of `owned`, a real directory owned by the current user. */
+/** True when every entry of `dir` is one of `owned`: a real directory owned by the current user and not group/other-writable. */
 async function onlyOwnedEntries(dir: string, owned: readonly string[]): Promise<boolean> {
   const names = await readdir(dir);
-  if (names.length === 0) return true;
   const uid = currentUid();
   for (const name of names) {
     if (!owned.includes(name)) return false;
     const s = await lstat(join(dir, name));
-    if (!s.isDirectory() || s.isSymbolicLink() || (uid !== undefined && s.uid !== uid)) return false;
+    if (!s.isDirectory() || s.isSymbolicLink() || (uid !== undefined && s.uid !== uid) || writableByOthers(s.mode)) return false;
   }
   return true;
+}
+
+const writableByOthers = (mode: number) => (mode & 0o022) !== 0;
+
+/**
+ * Whether a group/other-accessible directory may be tightened: it is empty,
+ * or it holds only Aegis-owned entries and neither it nor they are writable
+ * by group or others.
+ */
+async function tightenAllowed(dir: string, mode: number, owned: readonly string[]): Promise<boolean> {
+  if ((await readdir(dir)).length === 0) return true;
+  if (owned.length === 0 || writableByOthers(mode)) return false;
+  return onlyOwnedEntries(dir, owned);
 }

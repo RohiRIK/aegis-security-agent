@@ -171,9 +171,11 @@ describe("ReDoS guards for the new regexes", () => {
   };
   /** Best of a few runs, so one scheduler hiccup does not decide the result. */
   const best = (fn: () => unknown) => Math.min(timed(fn), timed(fn), timed(fn));
-  const n = 100_000;
-  const cases: [string, (n: number) => unknown][] = [
-    ["KEY_PREFIX_RE, long alternating segments with no trailing separator", (n) => KEY_PREFIX_RE.test(`${"a.".repeat(n)}a!`)],
+  const defaultN = 100_000;
+  // size: the realistic upper bound for that input; the built-in scan skips
+  // lines longer than maxLineLength (2000), so KEY_PREFIX_RE sees at most that.
+  const cases: [string, (n: number) => unknown, number?][] = [
+    ["KEY_PREFIX_RE, long alternating segments with no trailing separator", (n) => KEY_PREFIX_RE.test(`${"a.".repeat(n)}a!`), 10_000],
     ["KEY_PREFIX_RE, long single segment", (n) => KEY_PREFIX_RE.test(`a${"b1".repeat(n)}`)],
     ["PLACEHOLDER_ATTR_RE, unterminated quote", (n) => { PLACEHOLDER_ATTR_RE.lastIndex = 0; return `placeholder="${"x".repeat(n)}`.match(PLACEHOLDER_ATTR_RE); }],
     ["PLACEHOLDER_ATTR_RE, many attribute starts", (n) => { PLACEHOLDER_ATTR_RE.lastIndex = 0; return "placeholder= ".repeat(n / 10).match(PLACEHOLDER_ATTR_RE); }],
@@ -185,8 +187,9 @@ describe("ReDoS guards for the new regexes", () => {
   // Robust against a slow or busy machine: an absolute cap of 1 s at n and at
   // 2n, and (once the times are above timer noise) doubling the input may at
   // most roughly triple the time. Quadratic backtracking would be about 4x.
-  for (const [name, fn] of cases) {
+  for (const [name, fn, size] of cases) {
     test(name, () => {
+      const n = size ?? defaultN;
       fn(1000); // warm up the JIT
       const t1 = best(() => fn(n));
       const t2 = best(() => fn(2 * n));

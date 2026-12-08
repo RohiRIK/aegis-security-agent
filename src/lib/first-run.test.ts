@@ -167,6 +167,80 @@ describe("tool directory under AEGIS_HOME (item 3)", () => {
     expect(await mode(home)).toBe(0o755);
   });
 
+  test("a 0777 AEGIS_HOME that holds only bin is refused and left untouched", async () => {
+    delete process.env.AEGIS_TOOLS_DIR;
+    const home = join(tmp, "home");
+    process.env.AEGIS_HOME = home;
+    await mkdir(join(home, "bin"), { recursive: true });
+    await chmod(home, 0o777);
+    const error = await prepareToolsDir().then(() => null, (e: Error) => e);
+    expect(error?.message).toContain(`${home} is not private (mode 0777)`);
+    expect(error?.message).toContain(`chmod 700 ${home}`);
+    expect(await mode(home)).toBe(0o777);
+  });
+
+  test("a 0755 AEGIS_HOME whose bin is 0777 is refused and left untouched", async () => {
+    delete process.env.AEGIS_TOOLS_DIR;
+    const home = join(tmp, "home");
+    process.env.AEGIS_HOME = home;
+    await mkdir(join(home, "bin"), { recursive: true });
+    await chmod(join(home, "bin"), 0o777);
+    await chmod(home, 0o755);
+    await expect(prepareToolsDir()).rejects.toThrow(`${home} is not private (mode 0755)`);
+    expect(await mode(home)).toBe(0o755);
+    expect(await mode(join(home, "bin"))).toBe(0o777);
+  });
+
+  test("a 0755 AEGIS_HOME with a 0755 bin is tightened", async () => {
+    delete process.env.AEGIS_TOOLS_DIR;
+    const home = join(tmp, "home");
+    process.env.AEGIS_HOME = home;
+    await mkdir(join(home, "bin"), { recursive: true });
+    await chmod(join(home, "bin"), 0o755);
+    await chmod(home, 0o755);
+    await prepareToolsDir();
+    expect(await mode(home)).toBe(0o700);
+  });
+
+  test("an empty 0777 AEGIS_HOME is still tightened (no entries to adopt)", async () => {
+    delete process.env.AEGIS_TOOLS_DIR;
+    const home = join(tmp, "home");
+    process.env.AEGIS_HOME = home;
+    await mkdir(home);
+    await chmod(home, 0o777);
+    await prepareToolsDir();
+    expect(await mode(home)).toBe(0o700);
+  });
+
+  test("a catalog write accepts a bin-only 0755 root only for the default AEGIS_HOME with AEGIS_TOOLS_DIR unset", async () => {
+    const artifacts = { html: "", sarif: {}, summary: {}, json: { schema: "aegis/v2", findings: [], tools: [] } };
+    const mk = async (name: string) => {
+      const root = join(tmp, name);
+      await mkdir(join(root, "bin"), { recursive: true });
+      await chmod(join(root, "bin"), 0o755);
+      await chmod(root, 0o755);
+      return root;
+    };
+    // Default root, no AEGIS_TOOLS_DIR: bin is the tool directory, tightened.
+    delete process.env.AEGIS_TOOLS_DIR;
+    const home = await mk("home");
+    process.env.AEGIS_HOME = home;
+    await writeReportCatalog({ repo: "demo", date: "2026-12-08", runId: "100000" }, artifacts, { onTightened: () => {} });
+    expect(await mode(home)).toBe(0o700);
+
+    // A custom catalog root: a bin there is not known to be Aegis's.
+    const custom = await mk("custom");
+    await expect(writeReportCatalog({ repo: "demo", date: "2026-12-08", runId: "100001" }, artifacts, { root: custom })).rejects.toThrow(`${custom} is not private (mode 0755)`);
+    expect(await mode(custom)).toBe(0o755);
+
+    // AEGIS_TOOLS_DIR set: tools live elsewhere, so bin in AEGIS_HOME is not assumed.
+    const home2 = await mk("home2");
+    process.env.AEGIS_HOME = home2;
+    process.env.AEGIS_TOOLS_DIR = join(tmp, "elsewhere");
+    await expect(writeReportCatalog({ repo: "demo", date: "2026-12-08", runId: "100002" }, artifacts)).rejects.toThrow(`${home2} is not private (mode 0755)`);
+    expect(await mode(home2)).toBe(0o755);
+  });
+
   test("a bin entry that is a symlink does not count as Aegis-owned", async () => {
     delete process.env.AEGIS_TOOLS_DIR;
     const home = join(tmp, "home");

@@ -52,7 +52,10 @@ export async function writeReportCatalog(
   // that is empty, or holds only the tool directory `bin`, is tightened;
   // anything else that is not private is an error that names the folder and
   // the mode it needs.
-  await ensurePrivateDirectory(root, { onTightened: opts?.onTightened ?? noteTightened, aegisOwnedEntries: ["bin"] });
+  // Only the default catalog root holds the tool directory: with a custom root
+  // or AEGIS_TOOLS_DIR, a `bin` entry there is not known to be Aegis's.
+  const isDefaultRoot = root === resolve(aegisHome()) && !process.env.AEGIS_TOOLS_DIR?.trim();
+  await ensurePrivateDirectory(root, { onTightened: opts?.onTightened ?? noteTightened, ...(isDefaultRoot ? { aegisOwnedEntries: ["bin"] } : {}) });
   const parent = join(root, repo, input.date);
   for (const dir of [join(root, repo), parent]) {
     await mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => { if (e.code !== "EEXIST") throw e; });

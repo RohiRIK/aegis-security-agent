@@ -63,9 +63,12 @@ export function plainSummary(text: string, max = 160): string {
   // survive), then put the markers back.
   const cleaned = text
     .replace(/\b(?:https?|ftp|file|data|javascript):\S*/gi, "\u0001")
-    // A quote that touches a word character is an apostrophe or a backtick in
-    // prose ("rule's"), not a quoted literal.
-    .replace(/(?<![\p{L}\p{N}_])(['"`])[^'"`\n]{4,}\1(?![\p{L}\p{N}_])/gu, "\u0002")
+    // A single quote that touches a word character is an apostrophe in prose
+    // ("rule's"), not a quoted literal. Double quotes and backticks have no
+    // such use, so they are matched plainly.
+    .replace(/(?<![\p{L}\p{N}_])'[^'\n]{4,}'(?![\p{L}\p{N}_])/gu, "\u0002")
+    .replace(/(["`])[^"`\n]{4,}\1/g, "\u0002")
+    .replace(/«[^»\n]{4,}»|“[^”\n]{4,}”|‘[^’\n]{4,}’/g, "\u0002")
     .replace(/[A-Za-z0-9+/_=-]{20,}/g, "\u0002")
     .replace(/[A-Za-z0-9]{12,}/g, (t) => (/[A-Za-z]/.test(t) && /\d/.test(t) ? "\u0002" : t))
     .replace(/[^A-Za-z0-9 .,:;'/_+\-\u0001\u0002]/g, " ")
@@ -81,6 +84,17 @@ export function plainSummary(text: string, max = 160): string {
  * and rule engines whose messages interpolate matched text (Semgrep, njsscan).
  */
 const messageMayQuoteValue = new Set(["trufflehog", "gitleaks", "gitleaks-replacement", "custom-patterns", "semgrep", "njsscan"]);
+/** Advisory ids of Trivy dependency findings (`CVE-…`, `GHSA-…`); other Trivy findings are misconfigurations. */
+const advisoryId = /^(?:CVE-\d|GHSA-)/i;
+
+/**
+ * A Trivy misconfiguration finding: its message appends Trivy's instance
+ * message, which names the resource and can quote configuration values.
+ */
+function trivyMisconfig(f: AegisFinding): boolean {
+  const fromTrivy = f.tool === "trivy" || f.tools.includes("trivy");
+  return fromTrivy && !advisoryId.test(f.ruleId) && !f.packageName && !f.installedVersion;
+}
 /** Hard-coded credentials (CWE-798) and passwords in files (CWE-259). */
 const secretCwe = new Set(["CWE-798", "CWE-259"]);
 
@@ -90,7 +104,7 @@ const secretCwe = new Set(["CWE-798", "CWE-259"]);
  * used instead so a short secret quoted in the message cannot leak.
  */
 function summarySource(f: AegisFinding): string {
-  const risky = f.cwe.some((c) => secretCwe.has(c)) || messageMayQuoteValue.has(f.tool) || f.tools.some((t) => messageMayQuoteValue.has(t));
+  const risky = f.cwe.some((c) => secretCwe.has(c)) || messageMayQuoteValue.has(f.tool) || f.tools.some((t) => messageMayQuoteValue.has(t)) || trivyMisconfig(f);
   return risky ? f.ruleId : f.title;
 }
 
@@ -99,7 +113,7 @@ function triageReason(doc: AegisReportDocument, f: AegisFinding, e: ReturnType<t
   const title = plainSummary(summarySource(f)) || (safeRule.test(f.ruleId) ? f.ruleId : "finding");
   const pkg = f.packageName && safePackage.test(f.packageName) ? f.packageName : undefined;
   if (f.likelyFalsePositive) return `Likely false positive: ${plainSummary(f.likelyFalsePositive, 300)}.`;
-  if (e.rootAdvisory && e.corroborated) return `${f.ruleId} affects ${pkg}@${e.installed}, which the tracked lockfile records at the scanned revision.`;
+  if (e.rootAdvisory && e.corroborated) return `${f.ruleId} affects ${pkg ? `${pkg}@${e.installed}` : `version ${e.installed} of the package`}, which the tracked lockfile records at the scanned revision.`;
   if (e.rootAdvisory) return `${f.tool} reported ${f.ruleId}${pkg && e.installed ? ` for ${pkg}@${e.installed}` : ""}; the lockfile evidence is not bound to the scanned revision.`;
   if (f.context) return `${title}. On a ${f.context} path${f.originalSeverity ? `, so the rule's ${f.originalSeverity} severity is capped at ${f.severity}` : ""}.`;
   if (f.tools.length >= 2) return `${title}. Reported by ${f.tools.filter((t) => knownTools.has(t)).join(" and ")} (one issue, not independent evidence).`;

@@ -88,6 +88,25 @@ describe("maintainer draft (item 6)", () => {
     expect(plainSummary("unpinned action reference")).toBe("unpinned action reference");
     expect(plainSummary("it's the rule's severity, then the file's mode")).toBe("it's the rule's severity, then the file's mode");
     expect(plainSummary("it's a 'secretvalue' here")).toBe("it's a [redacted] here");
+    expect(plainSummary('x"hunter2"')).toBe("x[redacted]");
+    expect(plainSummary("x`hunter2`")).toBe("x[redacted]");
+    expect(plainSummary("«hunter22»")).toBe("[redacted]");
+    expect(plainSummary("“hunter33”")).toBe("[redacted]");
+    expect(plainSummary("‘hunter44’")).toBe("[redacted]");
+  });
+
+  test("a Trivy misconfiguration uses the rule id, not its instance message; other tools keep their summary", () => {
+    const d = doc([
+      finding({ severity: "high", tool: "trivy", tools: ["trivy"], ruleId: "KSV-0017", title: "Containers should not run with privileged — Container web of Deployment api sets privileged: true with env PASS hunter2", file: "k8s/deploy.yaml", line: 20 }),
+      finding({ severity: "high", tool: "trivy", tools: ["trivy"], ruleId: "CVE-2024-45590", title: "body-parser vulnerable to denial of service", file: "package-lock.json", packageName: "body-parser", installedVersion: "1.20.2" }),
+    ]);
+    const draft = maintainerDraft(d, 1)!;
+    expect(draft).not.toContain("hunter2");
+    expect(draft).not.toContain("privileged");
+    expect(draft).toContain("trivy reported: KSV-0017.");
+    expect(triage(d).find((e) => e.ruleId === "KSV-0017")!.reason).not.toContain("hunter2");
+    const z = doc([finding({ severity: "medium", tool: "zizmor", tools: ["zizmor"], ruleId: "zizmor/artipacked", title: "credential persistence through GitHub Actions artifacts" })]);
+    expect(maintainerDraft(z, 1)).toContain("credential persistence through GitHub Actions artifacts.");
   });
 
   test("a likely false positive says so in the draft", () => {
