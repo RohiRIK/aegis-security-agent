@@ -5,41 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [1.0.1](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.0.1) (2026-12-08)
 
-### Changed
+Aegis 1.0.1 fixes the first-run problems found in a fresh-install QA pass of 1.0.0. It also adds saved-scan evidence commands and a Hermes Agent plugin. Aegis is still scan-and-report only: nothing in this release blocks, gates or approves anything, and `aegis scan` still exits `0` whenever the scan ran.
 
-- **`aegis --version` (also `-V` and `aegis version`) now prints the commit** in the form `<version> (<commit>)`, for example `1.0.0 (4939905)`, or `<version> (commit unknown)` when no commit can be determined. Scripts or tools that parse the bare version from this output need to accept the suffix. (#33)
-- **Scanner tools now live under `<AEGIS_HOME>/bin`** (default `~/.aegis/bin`; `AEGIS_TOOLS_DIR` still overrides the tool root). Semgrep and zizmor are installed with pipx or uv into `python/bin` under the tool root (by default `<AEGIS_HOME>/bin/python/bin`). As before, one of pipx or uv must be installed. Before, Trivy and TruffleHog went to `~/.aegis/bin` and Semgrep and zizmor to pipx's or uv's default location (usually `~/.local/bin`). A Semgrep or zizmor already on `PATH` at the pinned version is still used, but copies installed earlier elsewhere may need `aegis tools install` again to be provisioned under the new tool root. If you set `AEGIS_HOME` to something other than `~/.aegis`, Trivy and TruffleHog installed earlier under `~/.aegis/bin` are no longer found; run `aegis tools install` again or set `AEGIS_TOOLS_DIR=~/.aegis/bin`. `aegis tools install` now also requires `AEGIS_HOME` to be private when the tools go in the default `<AEGIS_HOME>/bin` (that is, when `AEGIS_TOOLS_DIR` is not set): it creates a missing one at `0700` and tightens an empty one (or one holding only `bin`, when neither is group- or other-writable); any other `AEGIS_HOME` that is not private, including a group- or other-writable one, is refused with an error that names the folder and how to fix it (for a group- or other-accessible folder, its mode and `chmod 700 <dir>`). (#33)
+### Upgrade notes
 
-## [1.0.1](https://github.com/RohiRIK/aegis-security-agent/compare/aegis-security-agent-v1.0.0...aegis-security-agent-v1.0.1) (2026-12-08)
+- **`aegis --version` (also `-V` and `aegis version`) now prints the commit** in the form `<version> (<commit>)`, for example `1.0.1 (abc1234)`, or `<version> (commit unknown)` when no commit can be determined. Scripts or tools that parse the bare version from this output need to accept the suffix. (#33)
+- **Scanner tools now live under `<AEGIS_HOME>/bin`** (default `~/.aegis/bin`; `AEGIS_TOOLS_DIR` still overrides the tool root). Semgrep and zizmor are installed with pipx or uv into `python/bin` under the tool root (by default `<AEGIS_HOME>/bin/python/bin`). As before, one of pipx or uv must be installed. Before, Trivy and TruffleHog went to `~/.aegis/bin` and Semgrep and zizmor to pipx's or uv's default location (usually `~/.local/bin`). A Semgrep or zizmor already on `PATH` at the pinned version is still used and is not moved; `aegis tools install` installs into the new tool root only when no copy at the pinned version is found. If you set `AEGIS_HOME` to something other than `~/.aegis`, Trivy and TruffleHog installed earlier under `~/.aegis/bin` are no longer found; run `aegis tools install` again or set `AEGIS_TOOLS_DIR=~/.aegis/bin`. `aegis tools install` now also requires `AEGIS_HOME` to be private when the tools go in the default `<AEGIS_HOME>/bin` (that is, when `AEGIS_TOOLS_DIR` is not set): it creates a missing one at `0700` and tightens an empty one (or one holding only `bin`, when neither is group- or other-writable); any other `AEGIS_HOME` that is not private, including a non-empty group- or other-writable one, is refused with an error that names the folder and what Aegis needs there (for a group- or other-accessible folder, its mode and `chmod 700 <dir>`). (#33)
 
+### Added
 
-### Features
+- **Saved-scan evidence** (#31, with #30): private saved-scan history with SHA-256 verification before a saved report is compared or rendered (older reports without metadata render with an unverified warning); `aegis compare` checks root npm dependency fixes against a fresh Trivy result bound to the revision (missing evidence stays inconclusive, recurrences stay visible); and `aegis review provenance`, `triage` and `note` for recorded scanner evidence, actionable findings and a limited private Markdown draft.
+- **Hermes Agent plugin** (`hermes-plugin/`, #27): two report-only tools, `aegis_scan` and `aegis_report`, and an `aegis` usage skill. It is installed from the repository (`hermes plugins install RohiRIK/aegis-security-agent/hermes-plugin`) and is not in the npm package. It scans local folders only, registers no hooks and runs nothing in the background.
+- **Confidence and likely-false-positive hints** (#33): every finding gets a `confidence`, and findings that match a built-in hint (a SHA-1 inside a WebSocket handshake, a DER public-key prefix, a word-like storage-key prefix, an IP in a `placeholder=` attribute) are marked `likelyFalsePositive` with `low` confidence. They are marked, never dropped.
 
-* add a Hermes Agent plugin ([d0019ac](https://github.com/RohiRIK/aegis-security-agent/commit/d0019ac4162023a647d28787d9a8f71088bc42ae))
-* **catalog:** save and verify private report integrity ([c692cc2](https://github.com/RohiRIK/aegis-security-agent/commit/c692cc278eae160c8dde7c4936b64bc5d1eaea74))
-* **cli:** add private scan history and multi-run integrity timeline ([73c08f2](https://github.com/RohiRIK/aegis-security-agent/commit/73c08f2970fa9b2c8cb40e133c5632a5702d8e85))
-* **compare:** verify root npm dependency fixes with revision-bound evidence ([ebd5fbf](https://github.com/RohiRIK/aegis-security-agent/commit/ebd5fbffeb759ca306d84b8f039aca1a0150c835))
-* **review:** add provenance, evidence triage, and private drafts ([12c375f](https://github.com/RohiRIK/aegis-security-agent/commit/12c375fafde9613a6381664901b3a05b4e509a8d))
-* verify and review evidence across saved Aegis scans ([f34ff32](https://github.com/RohiRIK/aegis-security-agent/commit/f34ff32b92177a3fc2af9f128b4f394e9e612aff))
+### Fixed
 
+- **Catalog privacy error** (#33): it now names the folder, its current mode and the `chmod 700` fix. A missing `AEGIS_HOME` is created at `0700` and an empty one that you own is tightened; a non-empty, symlinked or foreign-owned folder is still refused (except one holding only `bin`; see Upgrade notes).
+- **Optional scanners** (#33): Gitleaks and njsscan show up in `aegis tools install` and `aegis tools status` with install hints that fit the operating system (Homebrew only on macOS).
+- **Triage and maintainer drafts** (#33): triage is ordered by severity, then confidence, and each entry carries the rule ID, tool, location, CWE and a specific reason. Maintainer drafts list the rule, severity, CWE, location, package, confidence and an evidence summary; scanner prose is reduced to plain words with links removed and token-like strings redacted.
+- **Coverage and skip reasons** (#33): Trivy and zizmor report `nothing-to-scan` instead of `ok` when there is nothing for them to scan. Skip reasons name the switch that caused the skip, and the report records whether the target's `aegis-rules.json` was honoured or ignored, which scanners were selected and which tools had nothing to scan.
+- **`aegis compare`** (#33): also counts unchanged findings (per tool) and says when a change comes from a different set of scanners or a changed target configuration.
+- **Piped output and Semgrep** (#25): `aegis report` and `aegis scan --json` piped to another command are no longer cut off at 128 KB, and Semgrep's network version check is turned off.
+- **Claude Code settings** (#25): a `settings.json` outside `.claude/` that holds Claude Code settings (for example a `~/.claude` copy) is scanned, together with the hook scripts it names.
+- **Fewer false positives in built-in rules** (#25): `../../..` in a grep pattern or script-anchored path, IPs in comments, docs and private ranges, GCP service-account JSON with no real key, `curl -k` inside a grep pattern, `dangerouslySetInnerHTML` with a fixed string, and SHA-1 used for a certificate thumbprint.
+- **Reports for external-only scans** (#30): built-in file coverage is shown as not applicable when no built-in rule family ran.
+- **Project profile** (#25): reports gain a Project section that says what the project publishes (npm, container image, PyPI, crates, GitHub release), with the file and line.
 
-### Bug Fixes
+### Maintenance
 
-* address review of the first-run QA fixes ([4b0c52f](https://github.com/RohiRIK/aegis-security-agent/commit/4b0c52f2a852c931a3cdb7c87226b1ed7264c49f))
-* address round 2 review of the first-run QA fixes ([0ffcf98](https://github.com/RohiRIK/aegis-security-agent/commit/0ffcf9844fa191e80165b1d9efb627838b9fbb8c))
-* first-run friction in catalog, tools, version, triage, drafts, coverage and compare ([4939905](https://github.com/RohiRIK/aegis-security-agent/commit/493990561348027e22f815738f6693210ad2a72d))
-* first-run friction in catalog, tools, version, triage, drafts, coverage and compare ([edc29ae](https://github.com/RohiRIK/aegis-security-agent/commit/edc29ae141d237458b32a1a5e51778ad4ac6d9ca))
-* piped output, Semgrep version check, Claude settings outside .claude/, rule false positives; add project profile ([bf44d02](https://github.com/RohiRIK/aegis-security-agent/commit/bf44d02094b2775630e80576f5626d31c5f235fb))
-* **report:** clarify coverage for external-only scans ([53918d5](https://github.com/RohiRIK/aegis-security-agent/commit/53918d5482d88136e9a8b604b00ec44c9e7ac4c1))
-* **report:** clarify coverage for external-only scans ([89dd57a](https://github.com/RohiRIK/aegis-security-agent/commit/89dd57a82407768d78635c80ed7c54b52ce512b1))
-* **report:** verify catalog bytes before rendering ([c48cdb0](https://github.com/RohiRIK/aegis-security-agent/commit/c48cdb09e5e3a2a78066fcbb89d6d4871857ddfe))
-
-
-### Miscellaneous Chores
-
-* **release:** ship first-run QA fixes as 1.0.1 ([5ab8956](https://github.com/RohiRIK/aegis-security-agent/commit/5ab89563e3d442b05af7fe8eea7167a78c4d4992))
+- The release workflow has a manual `publish-tag` fallback that publishes an already released tag to npm (#23, #24).
+- The README is rebuilt around the Aegis Watchkeeper (#29), and unused runtime helpers are removed (#32).
 
 ## [1.0.0](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.0.0) (2026-12-04)
 

@@ -28,7 +28,7 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
 
 `aegis` with no arguments prints the same help and exits 0. `aegis help <command>` is the same as `aegis <command> --help`. An unknown command (also after `help`) prints an error and exits **2**. The old top-level `aegis status` alias is gone; use `aegis tools status`.
 
-`aegis --version` (also `-V` and `aegis version`) prints the package version alone on stdout and exits 0.
+`aegis --version` (also `-V` and `aegis version`) prints the package version and the commit, e.g. `1.0.0 (abc1234)`, on stdout and exits 0.
 
 ### Conventions for every command
 
