@@ -170,6 +170,9 @@ export function classifyResult(tool: ExternalTool, result: ScannerResult): { sta
   return { status: "ok" };
 }
 
+/** A tool run that finished, fresh or from the scanner cache (a cached result keeps its stdout, stderr and exit code). */
+const finished = (result: ScannerResult): boolean => result.status === "ok" || result.status === "cached";
+
 /** Status of a tool that ran but found no input of its kind (no workflows, no lockfile or IaC file). */
 export const NOTHING_TO_SCAN = "nothing-to-scan";
 
@@ -232,7 +235,7 @@ function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolea
       // Trivy exits 0 with no Results when it found no lockfile with packages
       // and no IaC file: that is "nothing to scan", not a clean "ok".
       nothingToScan: (result) =>
-        result.status === "ok" && OK_EXIT_CODES.trivy.includes(result.exitCode) && trivyFoundNoTargets(result.stdout)
+        finished(result) && OK_EXIT_CODES.trivy.includes(result.exitCode) && trivyFoundNoTargets(result.stdout)
           ? "nothing to scan: no dependency lockfile with packages and no Terraform, CloudFormation, Kubernetes, Helm or Dockerfile found"
           : undefined,
     },
@@ -253,7 +256,7 @@ function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolea
       parse: (stdout, dir) => zizmorToNormalized(stdout, dir),
       warnings: (_stdout, _dir, stderr) => zizmorWarnings(stderr),
       nothingToScan: (result) =>
-        result.status === "ok" && zizmorFoundNoInputs(result.exitCode, result.stderr)
+        finished(result) && zizmorFoundNoInputs(result.exitCode, result.stderr)
           ? "no GitHub Actions workflows, actions or Dependabot files to audit"
           : undefined,
     },

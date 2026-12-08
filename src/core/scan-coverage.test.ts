@@ -45,6 +45,28 @@ describe("Trivy with nothing to scan (item 7)", () => {
     } finally { restore(); }
   });
 
+  test("a cached Trivy result with no Results is nothing-to-scan too", async () => {
+    const dir = await tempRepo();
+    const ensure = spyOn(manager, "ensureLatest").mockResolvedValue(undefined);
+    const run = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue({ status: "cached", exitCode: 0, stdout: JSON.stringify({ SchemaVersion: 2, ArtifactName: "." }), stderr: "", degraded: false, durationMs: 1 });
+    try {
+      const report = await scanDirectory(dir, { locate: onlyTrivy });
+      const trivy = report.scanners.find((s) => s.name === "trivy")!;
+      expect(trivy.status).toBe("nothing-to-scan");
+      expect(report.coverage!.toolsRun).not.toContain("trivy");
+    } finally { run.mockRestore(); ensure.mockRestore(); }
+  });
+
+  test("a cached zizmor result with no inputs is nothing-to-scan too", async () => {
+    const dir = await tempRepo();
+    const ensure = spyOn(manager, "ensureLatest").mockResolvedValue(undefined);
+    const run = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue({ status: "cached", exitCode: 3, stdout: "[]", stderr: "error: no inputs collected\n", degraded: false, durationMs: 1 });
+    try {
+      const report = await scanDirectory(dir, { locate: (tool) => (tool === "zizmor" ? "/fake/zizmor" : null) });
+      expect(report.scanners.find((s) => s.name === "zizmor")!.status).toBe("nothing-to-scan");
+    } finally { run.mockRestore(); ensure.mockRestore(); }
+  });
+
   test("a listed target, even a clean one, stays ok", async () => {
     const dir = await tempRepo();
     const restore = stubTrivy(JSON.stringify({ SchemaVersion: 2, Results: [{ Target: "Dockerfile", Class: "config", MisconfSummary: { Successes: 3, Failures: 0 } }] }));

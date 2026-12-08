@@ -6,7 +6,7 @@ import { digest, privateDirectory, splitRunRef } from "./integrity.ts";
 import { ensurePrivateDirectory } from "../lib/private-dir.ts";
 
 function noteTightened(path: string, oldMode: string): void {
-  process.stderr.write(`[AEGIS] Made the empty catalog directory ${path} private (mode ${oldMode} -> 0700).\n`);
+  process.stderr.write(`[AEGIS] Made the catalog directory ${path} private (mode ${oldMode} -> 0700).\n`);
 }
 
 /** Aegis catalog root: `~/.aegis`, overridable via AEGIS_HOME. */
@@ -48,10 +48,11 @@ export async function writeReportCatalog(
   const runId = input.runId ?? `${time ? `${time[1]}${time[2]}${time[3]}-${time[4]}` : newRunId()}-${randomUUID()}`;
   const ref = `${repo}/${input.date}/${runId}`;
   if (!splitRunRef(ref)) throw new Error("Invalid catalog run reference");
-  // Created at 0700 when missing; an empty folder made with a plain `mkdir`
-  // (0755) is tightened, anything else that is not private is an error that
-  // names the folder and the mode it needs.
-  await ensurePrivateDirectory(root, { onTightened: opts?.onTightened ?? noteTightened });
+  // Created at 0700 when missing; a folder made with a plain `mkdir` (0755)
+  // that is empty, or holds only the tool directory `bin`, is tightened;
+  // anything else that is not private is an error that names the folder and
+  // the mode it needs.
+  await ensurePrivateDirectory(root, { onTightened: opts?.onTightened ?? noteTightened, aegisOwnedEntries: ["bin"] });
   const parent = join(root, repo, input.date);
   for (const dir of [join(root, repo), parent]) {
     await mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => { if (e.code !== "EEXIST") throw e; });

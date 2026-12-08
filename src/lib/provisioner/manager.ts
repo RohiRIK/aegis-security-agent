@@ -26,13 +26,17 @@ export function unpinnedInstallHint(scanner: ScannerName, platform: NodeJS.Platf
  * Creates the tool root before an install. When it is the default
  * `<AEGIS_HOME>/bin`, `AEGIS_HOME` is created (or, when empty, tightened) at
  * 0700 first: the catalog shares that directory and refuses one that others
- * can read, so a first `aegis tools install` must not leave it at 0755.
+ * can read, so a first `aegis tools install` must not leave it at 0755. An
+ * existing open home whose only entry is `bin` (an older tools install) is
+ * tightened the same way; one with any other entry is refused.
  */
 export async function prepareToolsDir(): Promise<void> {
   if (!process.env.AEGIS_TOOLS_DIR?.trim()) {
     await ensurePrivateDirectory(aegisHomeDir(), {
       label: "Aegis home",
-      onTightened: (path, oldMode) => process.stderr.write(`[AEGIS] Made the empty Aegis home ${path} private (mode ${oldMode} -> 0700).\n`),
+      onTightened: (path, oldMode) => process.stderr.write(`[AEGIS] Made the Aegis home ${path} private (mode ${oldMode} -> 0700).\n`),
+      // A home that an earlier tools install filled only with `bin` is still Aegis's own.
+      aegisOwnedEntries: ["bin"],
     });
   }
   await mkdir(getToolsDir(), { recursive: true, mode: 0o700 });

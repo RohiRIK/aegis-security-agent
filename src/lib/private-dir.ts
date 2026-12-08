@@ -1,4 +1,5 @@
 import { chmod, lstat, mkdir, readdir } from "node:fs/promises";
+import { join } from "node:path";
 
 /**
  * Private-directory checks shared by the catalog (`AEGIS_HOME`) and the tool
@@ -28,7 +29,9 @@ export function shellQuote(path: string): string {
  * it needs, or undefined when it is private.
  */
 export function privateProblem(path: string, s: { mode: number; uid: number; isDirectory(): boolean; isSymbolicLink(): boolean }): string | undefined {
-  if (s.isSymbolicLink()) return `${path} is a symlink; Aegis needs a real directory with mode 0700 there`;
+  if (s.isSymbolicLink()) {
+    return `${path} is a symlink; Aegis needs a real directory with mode 0700 there. Fix it by pointing AEGIS_HOME at the real directory (AEGIS_HOME=$(realpath ${shellQuote(path)})) or by replacing the link with a directory`;
+  }
   if (!s.isDirectory()) return `${path} is not a directory; Aegis needs a directory with mode 0700 there`;
   const uid = currentUid();
   if (uid !== undefined && s.uid !== uid) {
@@ -50,15 +53,27 @@ export async function assertPrivateDirectory(path: string, label = "catalog dire
 /**
  * Makes sure `path` exists as a private directory:
  * - missing: created (with any missing parents) at 0700;
- * - present, owned by the current user, empty, but group/other-accessible:
- *   tightened to 0700, and `onTightened` is told the old mode;
+ * - present, owned by the current user, but group/other-accessible, and
+ *   empty (or holding only the Aegis-owned entries named in
+ *   `aegisOwnedEntries`): tightened to 0700, and `onTightened` is told the
+ *   old mode;
  * - anything else that is not private: an error naming the folder and the
- *   mode it needs. A non-empty directory is never chmod-ed: someone else may
- *   already have put files in it.
+ *   mode it needs. A directory with unknown entries is never chmod-ed:
+ *   someone else may already have put files in it.
  */
 export async function ensurePrivateDirectory(
   path: string,
-  options?: { label?: string; onTightened?: (path: string, oldMode: string) => void },
+  options?: {
+    label?: string;
+    onTightened?: (path: string, oldMode: string) => void;
+    /**
+     * Names of Aegis-owned directories (e.g. `bin`) that may sit in a
+     * non-private directory and still let Aegis tighten it. Each must be a
+     * real directory (not a symlink) owned by the current user; the entries
+     * themselves are not chmod-ed.
+     */
+    aegisOwnedEntries?: readonly string[];
+  },
 ): Promise<void> {
   const label = options?.label ?? "catalog directory";
   const created = await mkdir(path, { recursive: true, mode: 0o700 });
@@ -69,15 +84,28 @@ export async function ensurePrivateDirectory(
   const s = await lstat(path);
   const uid = currentUid();
   const fixable = s.isDirectory() && !s.isSymbolicLink() && (uid === undefined || s.uid === uid) && (s.mode & 0o077) !== 0;
-  if (fixable && (await readdir(path)).length === 0) {
+  if (fixable && (await onlyOwnedEntries(path, options?.aegisOwnedEntries ?? []))) {
     const oldMode = octalMode(s.mode);
     await chmod(path, 0o700);
     // Re-check after the chmod: an entry created in between means another
     // user could reach it, so the directory is reported instead of used.
-    if ((await readdir(path)).length !== 0) {
+    if (!(await onlyOwnedEntries(path, options?.aegisOwnedEntries ?? []))) {
       throw new Error(`${label} ${path} changed while Aegis was making it private; check who else can write to it`);
     }
     options?.onTightened?.(path, oldMode);
   }
   await assertPrivateDirectory(path, label);
+}
+
+/** True when every entry of `dir` is one of `owned`, a real directory owned by the current user. */
+async function onlyOwnedEntries(dir: string, owned: readonly string[]): Promise<boolean> {
+  const names = await readdir(dir);
+  if (names.length === 0) return true;
+  const uid = currentUid();
+  for (const name of names) {
+    if (!owned.includes(name)) return false;
+    const s = await lstat(join(dir, name));
+    if (!s.isDirectory() || s.isSymbolicLink() || (uid !== undefined && s.uid !== uid)) return false;
+  }
+  return true;
 }

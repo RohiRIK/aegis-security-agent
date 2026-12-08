@@ -138,6 +138,58 @@ describe("tool directory under AEGIS_HOME (item 3)", () => {
     expect(await mode(join(tmp, "home", "bin"))).toBe(0o700);
   });
 
+  test("a 0755 AEGIS_HOME that only holds the tool directory bin is tightened, with a stderr notice", async () => {
+    delete process.env.AEGIS_TOOLS_DIR;
+    const home = join(tmp, "home");
+    process.env.AEGIS_HOME = home;
+    await mkdir(join(home, "bin", "trivy"), { recursive: true });
+    await chmod(home, 0o755);
+    const written: string[] = [];
+    const spy = spyOn(process.stderr, "write").mockImplementation(((chunk: string | Uint8Array) => { written.push(String(chunk)); return true; }) as typeof process.stderr.write);
+    try {
+      await prepareToolsDir();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await mode(home)).toBe(0o700);
+    expect(written.join("")).toContain(`Made the Aegis home ${home} private (mode 0755 -> 0700)`);
+  });
+
+  test("a 0755 AEGIS_HOME with anything besides bin is still refused, and not chmod-ed", async () => {
+    delete process.env.AEGIS_TOOLS_DIR;
+    const home = join(tmp, "home");
+    process.env.AEGIS_HOME = home;
+    await mkdir(join(home, "bin"), { recursive: true });
+    await writeFile(join(home, "notes.txt"), "x");
+    await chmod(home, 0o755);
+    const error = await prepareToolsDir().then(() => null, (e: Error) => e);
+    expect(error?.message).toContain(`${home} is not private (mode 0755)`);
+    expect(await mode(home)).toBe(0o755);
+  });
+
+  test("a bin entry that is a symlink does not count as Aegis-owned", async () => {
+    delete process.env.AEGIS_TOOLS_DIR;
+    const home = join(tmp, "home");
+    process.env.AEGIS_HOME = home;
+    const real = join(tmp, "real-bin");
+    await mkdir(real);
+    await mkdir(home);
+    await symlink(real, join(home, "bin"));
+    await chmod(home, 0o755);
+    await expect(prepareToolsDir()).rejects.toThrow(/is not private \(mode 0755\)/);
+    expect(await mode(home)).toBe(0o755);
+  });
+
+  test("the symlink refusal says how to fix it", async () => {
+    const real = join(tmp, "real");
+    await mkdir(real, { mode: 0o700 });
+    const link = join(tmp, "link");
+    await symlink(real, link);
+    const error = await assertPrivateDirectory(link).then(() => null, (e: Error) => e);
+    expect(error?.message).toContain(`AEGIS_HOME=$(realpath ${link})`);
+    expect(error?.message).toContain("replacing the link with a directory");
+  });
+
   test("pipx/uv run with the Aegis tool env, and the result says which installer was used", async () => {
     process.env.AEGIS_TOOLS_DIR = join(tmp, "tools");
     const calls: { cmd: string; env: Record<string, string> }[] = [];

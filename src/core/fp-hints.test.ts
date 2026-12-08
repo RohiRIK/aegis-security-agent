@@ -56,6 +56,20 @@ describe("SHA-1 in a WebSocket handshake", () => {
     expect(far.length).toBe(1);
     expect(far[0]!.likelyFalsePositive).toBeUndefined();
   });
+
+  test("a SHA-1 password hash 20+ lines from the handshake, not a definition, is not marked", () => {
+    const lines = ['local guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"', ...Array.from({ length: 24 }, (_, i) => `local pad${i} = ${i}`), "local stored = sha1(password)"];
+    const found = hits("server/ws.lua", lines.join("\n"), "sha1").filter((f) => f.location!.startLine === lines.length);
+    expect(found.length).toBe(1);
+    expect(found[0]!.likelyFalsePositive).toBeUndefined();
+  });
+
+  test("a SHA-1 call within 10 lines of the handshake is marked likely FP", () => {
+    const lines = ['local guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"', ...Array.from({ length: 8 }, (_, i) => `local pad${i} = ${i}`), "local accept = sha1(key)"];
+    const found = hits("server/ws.lua", lines.join("\n"), "sha1").filter((f) => f.location!.startLine === lines.length);
+    expect(found.length).toBe(1);
+    expect(found[0]!.likelyFalsePositive).toContain("WebSocket handshake");
+  });
 });
 
 describe("a DER public key (extension manifest key)", () => {
@@ -155,20 +169,31 @@ describe("ReDoS guards for the new regexes", () => {
     fn();
     return performance.now() - t0;
   };
+  /** Best of a few runs, so one scheduler hiccup does not decide the result. */
+  const best = (fn: () => unknown) => Math.min(timed(fn), timed(fn), timed(fn));
   const n = 100_000;
-  const cases: [string, () => unknown][] = [
-    ["KEY_PREFIX_RE, long alternating segments with no trailing separator", () => KEY_PREFIX_RE.test(`${"a.".repeat(n)}a!`)],
-    ["KEY_PREFIX_RE, long single segment", () => KEY_PREFIX_RE.test(`a${"b1".repeat(n)}`)],
-    ["PLACEHOLDER_ATTR_RE, unterminated quote", () => { PLACEHOLDER_ATTR_RE.lastIndex = 0; return `placeholder="${"x".repeat(n)}`.match(PLACEHOLDER_ATTR_RE); }],
-    ["PLACEHOLDER_ATTR_RE, many attribute starts", () => { PLACEHOLDER_ATTR_RE.lastIndex = 0; return "placeholder= ".repeat(n / 10).match(PLACEHOLDER_ATTR_RE); }],
-    ["WEBSOCKET_HANDSHAKE_RE, near-miss GUID repeated", () => WEBSOCKET_HANDSHAKE_RE.test("258EAFA5-E914-47DA-95CA-".repeat(n / 20))],
-    ["SHA1_DEFINITION_RE, many keywords without a name", () => SHA1_DEFINITION_RE.test("function ".repeat(n / 5))],
-    ["PUBLIC_KEY_PREFIX_RE, long almost-prefix", () => PUBLIC_KEY_PREFIX_RE.test(`MII${"A".repeat(n)}`)],
-    ["plainSummary, long token and link", () => plainSummary(`${"A".repeat(n)} http://${"b".repeat(n)} ${"-".repeat(n)}`)],
+  const cases: [string, (n: number) => unknown][] = [
+    ["KEY_PREFIX_RE, long alternating segments with no trailing separator", (n) => KEY_PREFIX_RE.test(`${"a.".repeat(n)}a!`)],
+    ["KEY_PREFIX_RE, long single segment", (n) => KEY_PREFIX_RE.test(`a${"b1".repeat(n)}`)],
+    ["PLACEHOLDER_ATTR_RE, unterminated quote", (n) => { PLACEHOLDER_ATTR_RE.lastIndex = 0; return `placeholder="${"x".repeat(n)}`.match(PLACEHOLDER_ATTR_RE); }],
+    ["PLACEHOLDER_ATTR_RE, many attribute starts", (n) => { PLACEHOLDER_ATTR_RE.lastIndex = 0; return "placeholder= ".repeat(n / 10).match(PLACEHOLDER_ATTR_RE); }],
+    ["WEBSOCKET_HANDSHAKE_RE, near-miss GUID repeated", (n) => WEBSOCKET_HANDSHAKE_RE.test("258EAFA5-E914-47DA-95CA-".repeat(n / 20))],
+    ["SHA1_DEFINITION_RE, many keywords without a name", (n) => SHA1_DEFINITION_RE.test("function ".repeat(n / 5))],
+    ["PUBLIC_KEY_PREFIX_RE, long almost-prefix", (n) => PUBLIC_KEY_PREFIX_RE.test(`MII${"A".repeat(n)}`)],
+    ["plainSummary, long token, quoted literal and link", (n) => plainSummary(`${"A".repeat(n)} '${"q".repeat(n)} http://${"b".repeat(n)} ${"-".repeat(n)}`)],
   ];
+  // Robust against a slow or busy machine: an absolute cap of 1 s at n and at
+  // 2n, and (once the times are above timer noise) doubling the input may at
+  // most roughly triple the time. Quadratic backtracking would be about 4x.
   for (const [name, fn] of cases) {
     test(name, () => {
-      expect(timed(fn)).toBeLessThan(250);
+      fn(1000); // warm up the JIT
+      const t1 = best(() => fn(n));
+      const t2 = best(() => fn(2 * n));
+      expect(t1).toBeLessThan(1000);
+      expect(t2).toBeLessThan(1000);
+      // The ratio only means something once n itself is above timer noise.
+      if (t1 > 20) expect(t2 / t1).toBeLessThan(4);
     });
   }
 });

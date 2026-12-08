@@ -51,9 +51,11 @@ function location(f: AegisFinding): string | undefined {
 
 /**
  * Scanner prose reduced to plain words for a draft: links removed, anything
- * that looks like a token or key (20+ base64/hex-ish characters) redacted,
- * Markdown and control characters dropped, length capped. Findings never carry
- * the matched secret, but a third-party rule's message is not Aegis's text.
+ * that looks like a token or key (20+ base64/hex-ish characters, or 12+
+ * letters and digits mixed) redacted, quoted literals of 4+ characters
+ * redacted, Markdown and control characters dropped, length capped. Findings
+ * never carry the matched secret, but a third-party rule's message is not
+ * Aegis's text, and a short password can be quoted in it.
  */
 export function plainSummary(text: string, max = 160): string {
   // Placeholders first, then drop every character outside a plain-text set
@@ -61,7 +63,11 @@ export function plainSummary(text: string, max = 160): string {
   // survive), then put the markers back.
   const cleaned = text
     .replace(/\b(?:https?|ftp|file|data|javascript):\S*/gi, "\u0001")
+    // A quote that touches a word character is an apostrophe or a backtick in
+    // prose ("rule's"), not a quoted literal.
+    .replace(/(?<![\p{L}\p{N}_])(['"`])[^'"`\n]{4,}\1(?![\p{L}\p{N}_])/gu, "\u0002")
     .replace(/[A-Za-z0-9+/_=-]{20,}/g, "\u0002")
+    .replace(/[A-Za-z0-9]{12,}/g, (t) => (/[A-Za-z]/.test(t) && /\d/.test(t) ? "\u0002" : t))
     .replace(/[^A-Za-z0-9 .,:;'/_+\-\u0001\u0002]/g, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -70,9 +76,27 @@ export function plainSummary(text: string, max = 160): string {
   return cleaned.length > max ? `${cleaned.slice(0, max - 1).trimEnd()}…` : cleaned;
 }
 
+/**
+ * Tools whose message can quote the matched value or code: secret scanners,
+ * and rule engines whose messages interpolate matched text (Semgrep, njsscan).
+ */
+const messageMayQuoteValue = new Set(["trufflehog", "gitleaks", "gitleaks-replacement", "custom-patterns", "semgrep", "njsscan"]);
+/** Hard-coded credentials (CWE-798) and passwords in files (CWE-259). */
+const secretCwe = new Set(["CWE-798", "CWE-259"]);
+
+/**
+ * What a draft or triage entry may say about a finding: its scanner message,
+ * except for secret-type findings and Semgrep/njsscan, where the rule id is
+ * used instead so a short secret quoted in the message cannot leak.
+ */
+function summarySource(f: AegisFinding): string {
+  const risky = f.cwe.some((c) => secretCwe.has(c)) || messageMayQuoteValue.has(f.tool) || f.tools.some((t) => messageMayQuoteValue.has(t));
+  return risky ? f.ruleId : f.title;
+}
+
 /** Why this entry sits where it does in triage, in one specific sentence. */
 function triageReason(doc: AegisReportDocument, f: AegisFinding, e: ReturnType<typeof evidence>): string {
-  const title = plainSummary(f.title) || (safeRule.test(f.ruleId) ? f.ruleId : "finding");
+  const title = plainSummary(summarySource(f)) || (safeRule.test(f.ruleId) ? f.ruleId : "finding");
   const pkg = f.packageName && safePackage.test(f.packageName) ? f.packageName : undefined;
   if (f.likelyFalsePositive) return `Likely false positive: ${plainSummary(f.likelyFalsePositive, 300)}.`;
   if (e.rootAdvisory && e.corroborated) return `${f.ruleId} affects ${pkg}@${e.installed}, which the tracked lockfile records at the scanned revision.`;
@@ -145,7 +169,7 @@ export function maintainerDraft(doc: AegisReportDocument, ordinal: number): stri
     ...(pkg && e.installed ? [`- Package: \`${pkg}@${e.installed}\`${e.fixed ? `, first fixed in ${e.fixed}` : ""}`] : []),
     `- Confidence: ${e.corroborated ? "high" : f.confidence ?? "medium"}`,
   ].join("\n");
-  const summary = plainSummary(f.title);
+  const summary = plainSummary(summarySource(f));
   const observation = e.rootAdvisory && e.installed
     ? `The scanner reported version ${e.installed}.${e.corroborated ? " The tracked lockfile independently records that version." : " This report does not establish revision-bound lockfile evidence."}`
     : `${tools[0] ?? "A scanner"} reported${summary ? `: ${summary}.` : " a finding."}${where ? ` Location: \`${where}\`.` : ""}`;

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseReportDocument } from "./document.ts";
-import { maintainerDraft, triage } from "./reviewer.ts";
+import { maintainerDraft, plainSummary, triage } from "./reviewer.ts";
 import { describeDelta, findingDelta } from "./compare-findings.ts";
 import { writeReportCatalog } from "./catalog.ts";
 
@@ -19,7 +19,7 @@ describe("triage (item 5)", () => {
       finding({ severity: "medium", ruleId: "zizmor/artipacked", tool: "zizmor", title: "credential persistence through GitHub Actions artifacts", file: ".github/workflows/ci.yml", line: 12, confidence: "medium" }),
       finding({ severity: "high", ruleId: "weak-crypto/a", file: "a.js", line: 1, confidence: "low", likelyFalsePositive: "reason" }),
       finding({ severity: "high", ruleId: "zizmor/unpinned-uses", tool: "zizmor", title: "unpinned action reference", file: ".github/workflows/ci.yml", line: 20, confidence: "high", cwe: ["CWE-829"] }),
-      finding({ severity: "critical", ruleId: "trufflehog/AWS", tool: "trufflehog", title: "AWS key", file: "conf/x.env", line: 2 }),
+      finding({ severity: "critical", ruleId: "trufflehog/AWS", tool: "trufflehog", title: "AWS access key detected", file: "conf/x.env", line: 2 }),
     ]);
     const t = triage(d);
     expect(t.map((e) => e.severity)).toEqual(["critical", "high", "high", "medium", "low"]);
@@ -29,6 +29,7 @@ describe("triage (item 5)", () => {
     expect(t[1]!.location).toBe(".github/workflows/ci.yml:20");
     expect(t[1]!.cwe).toEqual(["CWE-829"]);
     expect(t[1]!.reason).toBe("unpinned action reference.");
+    expect(t[0]!.reason).toBe("trufflehog/AWS.");
     expect(t[4]!.reason).toBe("Likely false positive: the address is placeholder text in a form field.");
     expect(t[4]!.likelyFalsePositive).toBe(true);
     expect(new Set(t.map((e) => e.reason)).size).toBe(5);
@@ -50,7 +51,7 @@ describe("maintainer draft (item 6)", () => {
   test("redacts token-like strings and links, and withholds unsafe paths and rule ids", () => {
     const token = "AKIA" + "Q".repeat(16) + "ZZZZ";
     const d = doc([finding({
-      severity: "medium", tool: "semgrep", tools: ["semgrep"], ruleId: "evil`rule](http://x)",
+      severity: "medium", tool: "zizmor", tools: ["zizmor"], ruleId: "evil`rule](http://x)",
       title: `Found ${token} see https://evil.example/x and [click](http://evil) \`code\``,
       file: "../../etc/passwd", line: 3, cwe: ["CWE-79", "<b>"],
     })]);
@@ -63,6 +64,30 @@ describe("maintainer draft (item 6)", () => {
     expect(draft).toContain("- Location: withheld");
     expect(draft).toContain("- Rule: withheld");
     expect(draft).toContain("- CWE: CWE-79\n");
+  });
+
+  test("a short secret quoted in a rule engine's message does not reach the draft or triage", () => {
+    const d = doc([finding({ severity: "high", tool: "semgrep", tools: ["semgrep"], ruleId: "generic.secrets.security.detected-password", title: "Hardcoded password 'hunter2pass'", file: "conf/app.py", line: 4 })]);
+    const draft = maintainerDraft(d, 1)!;
+    expect(draft).not.toContain("hunter2pass");
+    expect(draft).toContain("semgrep reported: generic.secrets.security.detected-password.");
+    expect(triage(d)[0]!.reason).not.toContain("hunter2pass");
+  });
+
+  test("CWE-798 and CWE-259 findings use the rule id even from other tools", () => {
+    for (const cwe of ["CWE-798", "CWE-259"]) {
+      const d = doc([finding({ severity: "high", tool: "zizmor", tools: ["zizmor"], ruleId: "zizmor/secrets-inherit", title: "password 'hunter2pass' in workflow", cwe: [cwe] })]);
+      expect(maintainerDraft(d, 1)).not.toContain("hunter2pass");
+    }
+  });
+
+  test("plainSummary redacts quoted literals of 4+ characters and mixed letter+digit tokens of 12+", () => {
+    expect(plainSummary("Hardcoded password 'hunter2pass'")).toBe("Hardcoded password [redacted]");
+    expect(plainSummary('value "abc1" end')).toBe("value [redacted] end");
+    expect(plainSummary("token Zq8Xv2Lm9Tb4 found")).toBe("token [redacted] found");
+    expect(plainSummary("unpinned action reference")).toBe("unpinned action reference");
+    expect(plainSummary("it's the rule's severity, then the file's mode")).toBe("it's the rule's severity, then the file's mode");
+    expect(plainSummary("it's a 'secretvalue' here")).toBe("it's a [redacted] here");
   });
 
   test("a likely false positive says so in the draft", () => {

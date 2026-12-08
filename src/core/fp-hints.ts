@@ -30,16 +30,31 @@ export const WEBSOCKET_HANDSHAKE_RE = /258EAFA5-E914-47DA-95CA-C5AB0DC85B11|Sec-
 /** A line that defines a SHA-1 function (`local function sha1(`, `def sha1(`, `function sha1(`). */
 export const SHA1_DEFINITION_RE = /\b(?:function|def|fn|func|sub)\s+sha-?1\s*\(|\bsha-?1\s*=\s*function\b/i;
 /** How far (in lines) the SHA-1 call may sit from the handshake line. */
-export const HANDSHAKE_WINDOW = 40;
+export const HANDSHAKE_WINDOW = 10;
 
 function sha1InWebSocketHandshake(h: HintInput): string | undefined {
   if (!h.ruleId.startsWith("weak-crypto/") || !/sha-?1/i.test(h.ruleId)) return undefined;
-  const handshakeLines: number[] = [];
-  for (let i = 0; i < h.lines.length; i++) if (WEBSOCKET_HANDSHAKE_RE.test(h.lines[i] as string)) handshakeLines.push(i);
+  const handshakeLines = handshakeLinesOf(h.lines);
   if (handshakeLines.length === 0) return undefined;
   const near = handshakeLines.some((i) => Math.abs(i - h.lineNo) <= HANDSHAKE_WINDOW);
   if (!near && !SHA1_DEFINITION_RE.test(h.line)) return undefined;
   return "SHA-1 used for the WebSocket handshake: RFC 6455 requires SHA-1 for Sec-WebSocket-Accept, and it protects no secret";
+}
+
+/**
+ * Handshake line numbers per file, computed once: the `lines` array is built
+ * once per file by the built-in scan, so many SHA-1 matches in one file share
+ * one scan of it instead of rescanning every line per match.
+ */
+const handshakeLineCache = new WeakMap<readonly string[], number[]>();
+
+function handshakeLinesOf(lines: readonly string[]): number[] {
+  const cached = handshakeLineCache.get(lines);
+  if (cached) return cached;
+  const found: number[] = [];
+  for (let i = 0; i < lines.length; i++) if (WEBSOCKET_HANDSHAKE_RE.test(lines[i] as string)) found.push(i);
+  handshakeLineCache.set(lines, found);
+  return found;
 }
 
 // --- A DER public key (browser extension manifest `key`) --------------------
