@@ -1,8 +1,8 @@
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { chmod, readdir, stat } from "node:fs/promises";
-
-import { ensureDir } from "../lib/base.ts";
+import { lstat, mkdir, mkdtemp, readdir, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { digest, privateDirectory, splitRunRef } from "./integrity.ts";
 
 /** Aegis catalog root: `~/.aegis`, overridable via AEGIS_HOME. */
 export function aegisHome(): string {
@@ -38,35 +38,45 @@ export type CatalogArtifacts = {
  * `<root>/<repo>/<date>/<runId>/` and returns the directory path.
  */
 export async function writeReportCatalog(
-  input: { repo: string; date: string; runId?: string },
+  input: { repo: string; date: string; runId?: string; startedAt?: string },
   artifacts: CatalogArtifacts,
   opts?: { root?: string },
 ): Promise<string> {
-  const root = opts?.root ?? aegisHome();
-  const dir = catalogDir(root, input.repo, input.date, input.runId ?? newRunId());
-  await ensureDir(dir);
-  // Scan output may contain secret/vuln findings — restrict to owner only.
-  // Lock every level from the leaf up to (and including) root: the repo name
-  // and date live in the *directory names*, so leaving intermediate dirs at
-  // umask-default (0o755) would leak the identity of scanned repos to other local users via a simple `ls`.
-  for (let cur = dir; cur.startsWith(root); cur = dirname(cur)) {
-    await chmod(cur, 0o700);
-    if (cur === root) break;
+  const root = resolve(opts?.root ?? aegisHome());
+  const repo = sanitizeRepoName(input.repo);
+  const time = /^\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z$/.exec(input.startedAt ?? new Date().toISOString());
+  const runId = input.runId ?? `${time ? `${time[1]}${time[2]}${time[3]}-${time[4]}` : newRunId()}-${randomUUID()}`;
+  const ref = `${repo}/${input.date}/${runId}`;
+  if (!splitRunRef(ref)) throw new Error("Invalid catalog run reference");
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  await privateDirectory(root);
+  const parent = join(root, repo, input.date);
+  for (const dir of [join(root, repo), parent]) {
+    await mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => { if (e.code !== "EEXIST") throw e; });
+    await privateDirectory(dir);
   }
-
-  const files: [string, string][] = [
-    ...(artifacts.json !== undefined ? ([["report.json", JSON.stringify(artifacts.json, null, 2)]] as [string, string][]) : []),
+  const report = artifacts.json === undefined ? undefined : Buffer.from(JSON.stringify(artifacts.json, null, 2));
+  const files: [string, string | Buffer][] = [
     ["report.html", artifacts.html],
     ["report.sarif", JSON.stringify(artifacts.sarif, null, 2)],
     ["summary.json", JSON.stringify(artifacts.summary, null, 2)],
   ];
-  for (const [name, contents] of files) {
-    const p = join(dir, name);
-    await Bun.write(p, contents);
-    await chmod(p, 0o600);
+  if (report) files.push(["report.json", report], ["metadata.json", JSON.stringify({ version: 1, ref, digest: digest(report) })]);
+  const dest = join(parent, runId);
+  const claim = join(parent, `.claim-${runId}`);
+  await mkdir(claim, { mode: 0o700 });
+  let stage: string | undefined;
+  try {
+    await lstat(dest).then(() => { throw new Error("Catalog run already exists"); }, (e: NodeJS.ErrnoException) => { if (e.code !== "ENOENT") throw e; });
+    stage = await mkdtemp(join(parent, ".stage-"));
+    for (const [name, contents] of files) await writeFile(join(stage, name), contents, { mode: 0o600, flag: "wx" });
+    await rename(stage, dest);
+    stage = undefined;
+    return dest;
+  } finally {
+    if (stage) await rm(stage, { recursive: true, force: true });
+    await rmdir(claim);
   }
-
-  return dir;
 }
 
 async function isDir(path: string): Promise<boolean> {
@@ -80,7 +90,7 @@ async function isDir(path: string): Promise<boolean> {
 async function sortedSubdirs(path: string): Promise<string[]> {
   try {
     const entries = await readdir(path, { withFileTypes: true });
-    return entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
+    return entries.filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name).sort();
   } catch {
     return [];
   }

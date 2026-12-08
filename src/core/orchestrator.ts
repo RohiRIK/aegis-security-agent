@@ -2,6 +2,8 @@ import { realpath } from "node:fs/promises";
 import { basename } from "node:path";
 
 import { changedFilesSince, gitRevision, runGit } from "../lib/git.ts";
+import { captureNpmEvidence } from "./npm-capture.ts";
+import { npmLock, trivyCoveredNpm, trivyOutputSchema } from "../report/npm-evidence.ts";
 import {
   SCANNER_BUDGETS,
   SEMGREP_CONFIGS,
@@ -127,6 +129,7 @@ type ScannerOutcome = {
   run: ScannerRun;
   findings: NormalizedFinding[];
   degraded: boolean;
+  coveredNpmLock?: boolean;
 };
 
 /** Last non-empty stderr lines, trimmed, for the report. Tools' stderr never carries secret values. */
@@ -195,11 +198,11 @@ type ExternalSpec = {
  * dropped by the parser (`minVulnSeverity`), since a lockfile easily carries
  * dozens of them.
  */
-export function trivyFsArgs(dir: string): string[] {
-  return ["fs", "--scanners", "vuln,misconfig", "--severity", "MEDIUM,HIGH,CRITICAL", "--format", "json", dir];
+export function trivyFsArgs(dir: string, evidence = false): string[] {
+  return ["fs", "--scanners", "vuln,misconfig", "--severity", "MEDIUM,HIGH,CRITICAL", "--format", "json", ...(evidence ? ["--list-all-pkgs"] : []), dir];
 }
 
-function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolean; semgrepPacks: readonly string[] }): ExternalSpec[] {
+function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolean; semgrepPacks: readonly string[]; npmEvidence: boolean }): ExternalSpec[] {
   return [
     {
       tool: "semgrep",
@@ -212,7 +215,7 @@ function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolea
       tool: "trivy",
       detail:
         "dependency CVEs from lockfiles (HIGH,CRITICAL) and IaC misconfigurations in Terraform, CloudFormation, Kubernetes, Helm and Dockerfiles (MEDIUM,HIGH,CRITICAL)",
-      run: (dir, timeoutMs) => wrapTrivy(trivyFsArgs(dir), { timeoutMs }),
+      run: (dir, timeoutMs) => wrapTrivy(trivyFsArgs(dir, opts.npmEvidence), { timeoutMs, fresh: opts.npmEvidence }),
       parse: (stdout) => trivyToNormalized(stdout, "", { minVulnSeverity: "high" }),
     },
     {
@@ -286,6 +289,7 @@ async function runExternal(
   const result = await run();
   const emptyNote = spec.nothingToScan?.(result);
   const { status, error } = emptyNote ? { status: "ok", error: undefined } : classifyResult(tool, result);
+  const outputSchemaVersion = tool === "trivy" && status === "ok" ? trivyOutputSchema(result.stdout) : undefined;
   const failed = status === "error" || status === "timeout";
   const findings = failed || emptyNote ? [] : spec.parse(result.stdout, dir);
   const warning = failed ? undefined : spec.warnings?.(result.stdout, dir, result.stderr);
@@ -298,9 +302,11 @@ async function runExternal(
       detail: emptyNote ?? detail,
       ...(error ? { error } : {}),
       ...(warning ? { warning } : {}),
+      ...(outputSchemaVersion !== undefined ? { outputSchemaVersion } : {}),
     },
     findings,
     degraded: failed,
+    ...(tool === "trivy" && result.status === "ok" && status === "ok" && trivyCoveredNpm(result.stdout) ? { coveredNpmLock: true } : {}),
   };
 }
 
@@ -457,11 +463,7 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
     isScannerEnabled("semgrep", selection, config) && locate("semgrep")
       ? await semgrepPacksFor(dir, { excludePaths: config.exclude_paths })
       : [...SEMGREP_CONFIGS];
-  const specs = externalSpecs({
-    verifySecrets: options?.verifySecrets ?? false,
-    trustTargetConfig: options?.trustTargetConfig ?? false,
-    semgrepPacks,
-  });
+
 
   // `exclude_paths` is applied once, to every scanner. The built-in walker
   // already skipped these files; the external scanners did not, and dropping
@@ -476,6 +478,14 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
 
   // What the project is and ships, read before any finding is judged.
   const project = await detectProjectProfile(dir);
+  const npmBefore = !options?.diff && !isExcluded(npmLock) && isScannerEnabled("trivy", selection, config) && locate("trivy")
+    ? await captureNpmEvidence(dir, await gitRevision(dir)) : undefined;
+  const specs = externalSpecs({
+    verifySecrets: options?.verifySecrets ?? false,
+    trustTargetConfig: options?.trustTargetConfig ?? false,
+    semgrepPacks,
+    npmEvidence: npmBefore !== undefined,
+  });
 
   const [builtinResult, ...externals] = await Promise.all([
     runBuiltins(dir, selection, config, options?.trustTargetConfig ?? false, changed),
@@ -495,6 +505,8 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
   const raw = outcomes.flatMap((o) => o.findings);
   const findings = dedupeFindings(raw);
   const scanners = outcomes.map((o) => o.run);
+  const revision = await gitRevision(dir);
+  const npmAfter = npmBefore && externals.some(o => o.coveredNpmLock) ? await captureNpmEvidence(dir, revision) : undefined;
 
   return {
     repo: basename(dir),
@@ -508,12 +520,13 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
     degraded: outcomes.filter((o) => o.degraded).map((o) => o.run.name),
     skipped: outcomes.filter((o) => o.run.status === "skipped" && o.run.installHint).map((o) => o.run.name),
     scanners,
+    ...(npmAfter && npmBefore?.revision === npmAfter.revision && npmBefore.digest === npmAfter.digest ? { npmEvidence: npmAfter } : {}),
     durationMs: performance.now() - t0,
     filesScanned: builtinResult.filesScanned,
     coverage: buildCoverage({
       ...(selected?.ok ? { diff: { baseRef: selected.baseRef, mergeBase: selected.mergeBase, changedFiles: selected.files.length } } : {}),
       ...(selected && !selected.ok ? { fallbackReason: selected.reason } : {}),
-      revision: await gitRevision(dir),
+      revision,
       filesScanned: builtinResult.filesScanned,
       excluded: builtinResult.excluded,
       scanners,

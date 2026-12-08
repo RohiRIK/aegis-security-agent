@@ -1,5 +1,6 @@
 import { fromAegisFinding, toAegisFinding } from "../core/dedupe.ts";
 import type { AegisFinding, PathContext, Severity } from "../core/findings.ts";
+import { parseNpmEvidence, type NpmEvidence } from "./npm-evidence.ts";
 import { countsByTool, emptyCounts, type SeverityCounts, type ToolCounts } from "../core/severity.ts";
 import type { ScanCoverage, ScanReport, ScannerRun } from "./types.ts";
 import type { ProfileEvidence, ProfileFact, ProjectProfile, ReleaseKind, ReleaseTarget, WorkflowProfile } from "../core/project-profile.ts";
@@ -37,6 +38,7 @@ export type AegisReportDocument = {
   findings: AegisFinding[];
   /** What was and was not examined (added in 0.3; absent in older reports). */
   coverage?: ScanCoverage;
+  npmEvidence?: NpmEvidence;
   /** What the project is and ships, each statement with its evidence (absent in older reports). */
   project?: ProjectProfile;
 };
@@ -60,6 +62,7 @@ export function buildReportDocument(report: ScanReport, aegisVersion: string): A
     tools: report.scanners.map((s) => ({ ...s, durationMs: Math.round(s.durationMs) })),
     findings: report.findings.map(toAegisFinding),
     ...(report.coverage ? { coverage: { ...report.coverage, aegisVersion } } : {}),
+    ...(report.npmEvidence ? { npmEvidence: report.npmEvidence } : {}),
     ...(report.project ? { project: report.project } : {}),
   };
 }
@@ -148,6 +151,7 @@ function parseTool(raw: unknown): ScannerRun {
     ...(optStr(t.installHint) ? { installHint: optStr(t.installHint)! } : {}),
     ...(optStr(t.error) ? { error: optStr(t.error)! } : {}),
     ...(optStr(t.warning) ? { warning: optStr(t.warning)! } : {}),
+    ...(Number.isSafeInteger(t.outputSchemaVersion) && Number(t.outputSchemaVersion) > 0 ? { outputSchemaVersion: Number(t.outputSchemaVersion) } : {}),
   };
 }
 
@@ -273,6 +277,7 @@ export function parseReportDocument(text: string): AegisReportDocument {
   const filesScanned = optCount(raw.filesScanned);
   const findings = raw.findings.map(parseFinding);
   const coverage = parseCoverage(raw.coverage);
+  const npmEvidence = parseNpmEvidence(raw.npmEvidence);
   const project = parseProject(raw.project);
   const doc: AegisReportDocument = {
     schema: REPORT_SCHEMA,
@@ -291,6 +296,7 @@ export function parseReportDocument(text: string): AegisReportDocument {
     tools: raw.tools.map(parseTool),
     findings,
     ...(coverage ? { coverage } : {}),
+    ...(npmEvidence ? { npmEvidence } : {}),
     ...(project ? { project } : {}),
   };
   // Per-tool counts are derived data: recompute them from the validated

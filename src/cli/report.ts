@@ -1,10 +1,12 @@
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { realpath } from "node:fs/promises";
 
 import { writePrivateFile } from "./scan.ts";
-import { parseReportDocument, reportFromDocument } from "../report/document.ts";
+import { reportFromDocument } from "../report/document.ts";
 import { renderReportHtml } from "../report/html.ts";
 import { renderReportMarkdown } from "../report/markdown.ts";
-import { resolveCatalogRun } from "../report/catalog.ts";
+import { aegisHome, resolveCatalogRun } from "../report/catalog.ts";
+import { readExternalReport, readSavedEvidence } from "../report/integrity.ts";
 import { findingsToSarif } from "../sarif/builder.ts";
 import { USAGE_EXIT_CODE } from "../core/severity.ts";
 import { SEVERITY_ORDER, severityRank, type Severity } from "../core/findings.ts";
@@ -104,15 +106,20 @@ export async function runReport(flags: ReportFlags): Promise<number> {
     return 1;
   }
   const reportPath = join(runDir, "report.json");
-  const file = Bun.file(reportPath);
-  if (!(await file.exists())) {
-    process.stderr.write(`[AEGIS] ${reportPath} not found (scans catalogued before aegis/v2 have no report.json).\n`);
-    return 1;
-  }
-
   let output: string;
   try {
-    const doc = parseReportDocument(await file.text());
+    const root = resolve(aegisHome());
+    const inside = (ref: string) => ref !== ".." && !ref.startsWith(`..${sep}`) && !isAbsolute(ref);
+    let ref = relative(root, runDir);
+    if (!inside(ref)) {
+      const canonicalRoot = await realpath(root).catch(() => root);
+      ref = relative(canonicalRoot, await realpath(runDir));
+      if (inside(ref)) throw new Error("Use the original catalog path, not an external alias");
+    }
+    const saved = inside(ref) ? await readSavedEvidence(root, ref.split(sep).join("/"), true) : undefined;
+    const doc = saved ? saved.document : await readExternalReport(reportPath);
+    if (!doc) throw new Error(saved?.status === "integrity-mismatch" ? "Integrity mismatch" : "Unverified report cannot be loaded");
+    if (saved?.status !== "verified") process.stderr.write("[AEGIS] Unverified report: viewing only; not verified fix evidence.\n");
     const report = reportFromDocument(doc);
     const totalFindings = report.findings.length;
     if (flags.minSeverity !== undefined || flags.limit !== undefined) {
