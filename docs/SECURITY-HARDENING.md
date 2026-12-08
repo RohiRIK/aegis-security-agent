@@ -33,6 +33,8 @@ Scanners and `git clone` are started with `Bun.spawn` and an argv array, not a s
 
 ## Degraded scanners
 
+Saved scan history and comparison are described in [Saved scan evidence](SAVED-SCAN-EVIDENCE.md). They do not gate a scan or make deployment claims.
+
 A Semgrep, Trivy, TruffleHog, zizmor, Gitleaks or njsscan run that times out or exits with an unexpected code contributes zero findings, is shown as `timeout` / `error` with its stderr, and is listed in `degraded` (`report.json`, `summary.json`, the HTML banner, the stderr summary). A tool that is not installed is listed in `skipped` with an install hint. Either gap is visible, not silent; `--strict-tools` turns a timeout or crash into exit 3. Because Aegis does not assign a verdict, a degraded dimension cannot be mistaken for a "clean" gate; consumers that fail a pipeline on counts must also look at `degraded`.
 
 ## Untrusted config

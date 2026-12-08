@@ -518,7 +518,7 @@ export async function runScan(flags: ScanFlags): Promise<number> {
     let catalogPath: string | null = null;
     if (!flags.noCatalog) {
       catalogPath = await writeReportCatalog(
-        { repo: report.repo, date: report.date },
+        { repo: report.repo, date: report.date, startedAt: report.startedAt },
         { json: doc, html, sarif, summary },
       );
     }

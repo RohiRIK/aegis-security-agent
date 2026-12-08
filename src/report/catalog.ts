@@ -38,13 +38,14 @@ export type CatalogArtifacts = {
  * `<root>/<repo>/<date>/<runId>/` and returns the directory path.
  */
 export async function writeReportCatalog(
-  input: { repo: string; date: string; runId?: string },
+  input: { repo: string; date: string; runId?: string; startedAt?: string },
   artifacts: CatalogArtifacts,
   opts?: { root?: string },
 ): Promise<string> {
   const root = resolve(opts?.root ?? aegisHome());
   const repo = sanitizeRepoName(input.repo);
-  const runId = input.runId ?? `${newRunId()}-${randomUUID()}`;
+  const time = /^\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2}):(\d{2})\.(\d{3})Z$/.exec(input.startedAt ?? new Date().toISOString());
+  const runId = input.runId ?? `${time ? `${time[1]}${time[2]}${time[3]}-${time[4]}` : newRunId()}-${randomUUID()}`;
   const ref = `${repo}/${input.date}/${runId}`;
   if (!splitRunRef(ref)) throw new Error("Invalid catalog run reference");
   await mkdir(root, { recursive: true, mode: 0o700 });

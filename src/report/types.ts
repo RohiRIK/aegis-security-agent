@@ -1,4 +1,5 @@
 import type { NormalizedFinding } from "../core/findings.ts";
+import type { NpmEvidence } from "./npm-evidence.ts";
 import type { ProjectProfile } from "../core/project-profile.ts";
 import type { SeverityCounts } from "../core/severity.ts";
 
@@ -46,6 +47,7 @@ export type ScanReport = {
   filesScanned?: number;
   /** What was and was not examined: scan mode, revision, exclusions, tools run or skipped. */
   coverage?: ScanCoverage;
+  npmEvidence?: NpmEvidence;
   /** What the project is and ships, each statement with its file and line. */
   project?: ProjectProfile;
 };

@@ -4,6 +4,7 @@ import { aegisHome } from "../report/catalog.ts";
 import { isSegment, privateDirectory, readSavedEvidence, splitRunRef } from "../report/integrity.ts";
 import { writeStdout } from "../lib/ui.ts";
 import { createInterface } from "node:readline/promises";
+import { dependencyTransition, npmAdvisoryKeys } from "../report/npm-evidence.ts";
 
 export const HISTORY_HELP = "Usage: aegis history [<catalog-repo>]";
 export const COMPARE_HELP = "Usage: aegis compare [<repo/date/run> <repo/date/run> ...]\nWithout run IDs, use the interactive picker in a terminal.";
@@ -47,6 +48,10 @@ function validCount(text: string): number {
   return /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : 0;
 }
 
+function started(value?: string): number {
+  return value && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value) ? Date.parse(value) : NaN;
+}
+
 async function pickRuns(root: string): Promise<string[]> {
   const ui = createInterface({ input: process.stdin, output: process.stderr });
   try {
@@ -73,15 +78,28 @@ export async function runCompare(args: string[]): Promise<number> {
     process.stderr.write(`Select at least two distinct runs from one catalog repository.\n${COMPARE_HELP}\n`);
     return 2;
   }
-  const runs = [];
+  const runs: { ref: string; evidence: Awaited<ReturnType<typeof readSavedEvidence>> }[] = [];
   for (const ref of [...refs].sort()) runs.push({ ref, evidence: await readSavedEvidence(root, ref) });
-  const lines = ["Saved scan timeline (catalog order)"];
+  const stamp = (run: typeof runs[number]) => run.evidence.status === "verified" ? started(run.evidence.document.startedAt) : NaN;
+  const dated = runs.every(run => Number.isFinite(stamp(run)));
+  if (dated) runs.sort((a, b) => stamp(a) - stamp(b));
+  const lines = [dated ? "Saved scan timeline (scan start order)" : "Saved scan timeline (catalog order; some timestamps unverified)"];
   for (const run of runs) lines.push(`${run.ref}  ${run.evidence.status}`);
+  const fixed = new Set<string>();
   for (let i = 1; i < runs.length; i++) {
     const before = runs[i - 1]!, after = runs[i]!;
-    const why = before.evidence.status !== "verified" || after.evidence.status !== "verified"
-      ? "one or both reports lack verified integrity" : "no revision-bound dependency evidence is available";
-    lines.push(`${before.ref} -> ${after.ref}: Inconclusive (${why})`);
+    let result = { kind: "Inconclusive", reason: "one or both reports lack verified integrity" };
+    if (before.evidence.status === "verified" && after.evidence.status === "verified") {
+      const a = before.evidence.document, b = after.evidence.document;
+      result = started(a.startedAt) < started(b.startedAt)
+        ? dependencyTransition(a, b) : { kind: "Inconclusive", reason: "scan start order is missing or ambiguous" };
+      if (dated && a.target && a.target === b.target && started(a.startedAt) < started(b.startedAt)) {
+        const returned = [...new Set(npmAdvisoryKeys(b).filter(id => fixed.delete(`${b.target}\0${id}`)))];
+        if (returned.length) lines.push(`${after.ref}: Recurrence reported (${returned.join("; ")})`);
+        if (result.kind === "Fix evidence found") for (const id of npmAdvisoryKeys(a)) fixed.add(`${a.target}\0${id}`);
+      }
+    }
+    lines.push(`${before.ref} -> ${after.ref}: ${result.kind} (${result.reason})`);
   }
   await writeStdout(`${lines.join("\n")}\n`);
   return 0;
