@@ -16,7 +16,7 @@ Controls that apply to `aegis scan` today. Aegis reports findings; it does not b
 
 - Normalized findings, `report.json`, HTML, Markdown, SARIF and `summary.json` must not contain raw secret values. TruffleHog and Gitleaks normalizers drop those fields (covered by tests). To de-duplicate the same credential across tools, the value is hashed (sha256) in memory; the hash is never serialized.
 - `wrapTrufflehog` never writes scanner stdout to the scan cache (TruffleHog `--json` embeds plaintext secrets). Gitleaks is likewise uncached, and so is zizmor (its JSON quotes workflow text, which can hold a hard-coded registry password; that text is never copied into a finding).
-- Semgrep and Trivy may cache stdout under `<cwd>/.aegis/scan-cache` at `0700` / `0600`. That cache can include code snippets and vulnerability detail, but is not used for secret scanners.
+- No scanner is currently allowed to read or write the Aegis raw stdout cache. The legacy cleanup path remains active to purge old entries under `<cwd>/.aegis/scan-cache`, which may contain source snippets or vulnerability details.
 - TruffleHog runs with `--no-verification` by default, so candidate secrets are not sent to their providers. Only `aegis scan --verify-secrets` turns verification on (with a warning on stderr). `--no-update` is always passed so the binary cannot replace its sha256-pinned install. See [TOOLS.md](TOOLS.md#trufflehog).
 
 ## Command injection
