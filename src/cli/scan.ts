@@ -19,8 +19,6 @@ import { expandEqualsFlags } from "./args.ts";
 import { writeReportCatalog } from "../report/catalog.ts";
 import type { ScanReport } from "../report/types.ts";
 
-export { scanDirectory, type ScanDirectoryOptions } from "../core/orchestrator.ts";
-
 export type ScanFlags = {
   target: string;
   out?: string;

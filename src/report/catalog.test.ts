@@ -2,7 +2,7 @@ import { describe, expect, test, afterEach } from "bun:test";
 import { mkdtempSync, rmSync, existsSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { catalogDir, newRunId, sanitizeRepoName, writeReportCatalog } from "./catalog.ts";
+import { newRunId, sanitizeRepoName, writeReportCatalog } from "./catalog.ts";
 
 const created: string[] = [];
 afterEach(() => {
@@ -15,12 +15,6 @@ describe("sanitizeRepoName", () => {
   });
   test("empty → repo", () => {
     expect(sanitizeRepoName("///")).toBe("repo");
-  });
-});
-
-describe("catalogDir", () => {
-  test("builds <root>/<repo>/<date>/<runId>", () => {
-    expect(catalogDir("/root", "demo", "2026-07-24", "142530")).toBe("/root/demo/2026-07-24/142530");
   });
 });
 

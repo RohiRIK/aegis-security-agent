@@ -101,7 +101,7 @@ Gitleaks and njsscan are optional and not provisioned.
 
 | Path | Role |
 |------|------|
-| `scan-cache/` | Semgrep and Trivy stdout cache (`0700` / `0600`). TruffleHog is never cached. |
+| `scan-cache/` | Legacy raw stdout cache. Aegis no longer reads or writes scanner results here; the cleanup path still purges old entries. |
 
 Aegis does not write into `.opencode/`, hook directories, or a Docker sandbox. Those installers were removed.
 

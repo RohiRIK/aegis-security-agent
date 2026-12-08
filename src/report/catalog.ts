@@ -15,11 +15,6 @@ export function sanitizeRepoName(name: string): string {
   return cleaned.length > 0 ? cleaned : "repo";
 }
 
-/** Pure: `<root>/<repo>/<date>/<runId>` (runId is a sortable time of day, e.g. `142530`). */
-export function catalogDir(root: string, repo: string, date: string, runId: string): string {
-  return join(root, sanitizeRepoName(repo), date, runId);
-}
-
 /** Time-of-day run id (`HHMMSS`, UTC) so several scans on one day keep separate reports. */
 export function newRunId(now: Date = new Date()): string {
   return now.toISOString().slice(11, 19).replace(/:/g, "");
