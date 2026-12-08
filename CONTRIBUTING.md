@@ -2,7 +2,7 @@
 
 ## Branches
 
-Open pull requests against `dev`. `main` only receives reviewed `dev` → `main` promotion pull requests at release time.
+Create your branch from `dev` and open pull requests against `dev`. At release time `dev` is promoted to `main` through a reviewed `dev` → `main` pull request; apart from those, `main` only receives Release Please's Release PRs (see Releases and npm publish).
 
 ## Development setup
 
