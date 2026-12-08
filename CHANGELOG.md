@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- **`aegis --version` now prints the commit** in the form `<version> (<commit>)`, for example `1.0.0 (4939905)`, or `<version> (commit unknown)` when no commit can be determined. Scripts or tools that parse the bare version from this output need to accept the suffix. (#33)
+- **Scanner tools now live under `<AEGIS_HOME>/bin`** (default `~/.aegis/bin`; `AEGIS_TOOLS_DIR` still overrides the tool root). Semgrep and zizmor are installed with pipx or uv into `<AEGIS_HOME>/bin/python/bin`, so one of pipx or uv must be installed. Before, Trivy and TruffleHog went to `~/.aegis/bin` and Semgrep and zizmor to pipx's or uv's default location (usually `~/.local/bin`). A Semgrep or zizmor already on `PATH` at the pinned version is still used, but copies installed earlier elsewhere may need `aegis tools install` again to be provisioned under the new tool root. `aegis tools install` now also requires `AEGIS_HOME` to be private: it creates a missing one at `0700` and tightens an empty one (or one holding only `bin`, when neither is group- or other-writable); any other `AEGIS_HOME` that is not private, including a group- or other-writable one, is refused with an error that names the folder, its mode and the `chmod 700` fix. (#33)
+
 ## [1.0.0](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.0.0) (2026-12-04)
 
 Aegis 1.0 is a scan-and-report tool. One command runs Semgrep, Trivy, TruffleHog and zizmor next to 129 built-in rules, and writes one de-duplicated `aegis/v2` report (JSON, HTML, Markdown, SARIF) with CWE and OWASP Top 10 labels. It never blocks, gates or approves anything: `aegis scan` exits `0` whenever the scan ran.
