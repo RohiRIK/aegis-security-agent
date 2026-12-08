@@ -1,5 +1,9 @@
 # Contributing to Aegis
 
+## Branches
+
+Create your branch from `dev` and open pull requests against `dev`. At release time `dev` is promoted to `main` through a reviewed `dev` → `main` pull request; apart from those, `main` only receives Release Please's Release PRs (see Releases and npm publish).
+
 ## Development setup
 
 Aegis is a Bun project. CI and the release workflow use **Bun 1.4.5**. Local development should use Bun 1.4.5 or newer (`engines.bun` in `package.json`).
