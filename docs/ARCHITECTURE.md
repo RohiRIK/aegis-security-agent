@@ -143,10 +143,10 @@ All publishing lives in `.github/workflows/release-please.yml`. There is no tag-
 
 Runs on every push to `main` (Bun 1.4.5 is pinned for every job step):
 
-0. A credentials check and `actions/create-github-app-token` mint a short-lived token for the `rohirik-release` GitHub App (`RELEASE_APP_CLIENT_ID` variable, `RELEASE_APP_PRIVATE_KEY` secret). Release Please uses that token so the Release PR it opens triggers CI; a missing credential fails the run instead of falling back to `GITHUB_TOKEN`.
-1. `googleapis/release-please-action@v4` parses conventional commits and opens or updates a Release PR that bumps `package.json` and `CHANGELOG.md` (config in `release-please-config.json`, baseline in `.release-please-manifest.json`).
-2. When the Release PR is merged, the same action creates the GitHub Release and tag.
-3. **Only when the action's `release_created` output equals the string `'true'`** do the remaining steps run: checkout → setup Bun 1.4.5 → `bun install --frozen-lockfile` → version sync check → `bun test` → `bun run build` → `npm publish --access public` (using `NPM_TOKEN` from GitHub Secrets; skipped if that version is already on npm).
+1. A credentials check and `actions/create-github-app-token` mint a short-lived token for the `rohirik-release` GitHub App (`RELEASE_APP_CLIENT_ID` variable, `RELEASE_APP_PRIVATE_KEY` secret). Release Please uses that token so the Release PR it opens triggers CI; a missing credential fails the run instead of falling back to `GITHUB_TOKEN`.
+2. `googleapis/release-please-action@v4` parses conventional commits and opens or updates a Release PR that bumps `package.json` and `CHANGELOG.md` (config in `release-please-config.json`, baseline in `.release-please-manifest.json`).
+3. When the Release PR is merged, the same action creates the GitHub Release and tag.
+4. **Only when the action's `release_created` output equals the string `'true'`** do the remaining steps run: checkout → setup Bun 1.4.5 → `bun install --frozen-lockfile` → version sync check → `bun test` → `bun run build` → `npm publish --access public` (using `NPM_TOKEN` from GitHub Secrets; skipped if that version is already on npm).
 
 Every publish step is guarded with `if: ${{ steps.release.outputs.release_created == 'true' }}`. A bare `if: ${{ steps.release.outputs.… }}` is not safe, because action outputs are strings and the string `"false"` is truthy.
 
