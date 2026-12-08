@@ -166,6 +166,7 @@ function parseCoverage(raw: unknown): ScanCoverage | undefined {
     ...(optStr(raw.fallbackReason) ? { fallbackReason: optStr(raw.fallbackReason)! } : {}),
     ...(optStr(raw.commitSha) ? { commitSha: optStr(raw.commitSha)! } : {}),
     ...(typeof raw.dirty === "boolean" ? { dirty: raw.dirty } : {}),
+    ...(typeof raw.builtinsRan === "boolean" ? { builtinsRan: raw.builtinsRan } : {}),
     filesScanned: count(raw.filesScanned),
     excluded: {
       ignoreRules: count(excluded.ignoreRules),

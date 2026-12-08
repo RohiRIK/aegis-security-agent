@@ -53,7 +53,8 @@ The coverage statement, also rendered as the **Coverage** section of the HTML an
 | `fallbackReason` | string? | Set when `--diff` was given but a diff was impossible (not a git work tree, no commits, no default branch, git URL target); `mode` is then `full` |
 | `commitSha` | string? | Full `HEAD` sha; absent outside git |
 | `dirty` | boolean? | `true` when the work tree had uncommitted or untracked changes, so the scanned files are not exactly `commitSha`; absent outside git |
-| `filesScanned` | number | Files the built-in walker read (same as the top-level `filesScanned`) |
+| `builtinsRan` | boolean? | Whether any built-in rule family ran. Absent in older reports. When false, the counts from the built-in walker are not applicable and do not describe external scanners. |
+| `filesScanned` | number | Files the built-in walker read (same as the top-level `filesScanned`). Not a total across scanners. |
 | `excluded` | object | Files the built-in walker left out: `ignoreRules` (paths hidden by `exclude_paths`, `.aegisignore` or `.gitignore`; a hidden directory counts once), `oversized` (over 2 MiB), `binary` (binary extension or NUL byte), `other` (lockfiles, minified bundles, symlinks). Vendored and build directories (`node_modules`, `dist`, …) are not walked and not counted. In diff mode only changed files are counted |
 | `toolsRun` | string[] | Tools and built-in families whose status is not `skipped` (a `timeout` or `error` ran but is listed in `degraded`) |
 | `toolsSkipped` | object[] | `{ name, reason }` for every skipped tool: `not installed (<hint>)`, `disabled by …`, or a `diff mode: …` reason |

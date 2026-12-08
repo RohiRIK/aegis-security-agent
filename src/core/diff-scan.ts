@@ -140,6 +140,7 @@ export function buildCoverage(input: {
     ...(input.diff ? { baseRef: input.diff.baseRef, mergeBase: input.diff.mergeBase, changedFiles: input.diff.changedFiles } : {}),
     ...(input.fallbackReason ? { fallbackReason: input.fallbackReason } : {}),
     ...(input.revision ? { commitSha: input.revision.sha, dirty: input.revision.dirty } : {}),
+    builtinsRan: input.scanners.some((s) => s.version === "builtin" && s.status !== "skipped"),
     filesScanned: input.filesScanned,
     excluded: input.excluded,
     toolsRun: input.scanners.filter((s) => s.status !== "skipped").map((s) => s.name),
