@@ -1,5 +1,9 @@
 # Contributing to Aegis
 
+## Branches
+
+Open pull requests against `dev`. `main` only receives reviewed `dev` → `main` promotion pull requests at release time.
+
 ## Development setup
 
 Aegis is a Bun project. CI and the release workflow use **Bun 1.4.5**. Local development should use Bun 1.4.5 or newer (`engines.bun` in `package.json`).
