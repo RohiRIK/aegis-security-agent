@@ -154,6 +154,11 @@ export function dedupeFindings(findings: NormalizedFinding[]): NormalizedFinding
     const fix = members.find((m) => m.fix)?.fix;
     const tools = union(members.map((m) => m.tools ?? [m.scanner])).sort();
     const merged: NormalizedFinding = { ...primary, tools };
+    // Likely-FP only when every tool's hit is: a second tool reporting the
+    // same issue without that caveat (TruffleHog on a secret) outweighs it.
+    const fp = members.every((m) => m.likelyFalsePositive) ? members.find((m) => m.likelyFalsePositive)?.likelyFalsePositive : undefined;
+    if (fp) merged.likelyFalsePositive = fp;
+    else delete merged.likelyFalsePositive;
     if (cwe.length > 0) merged.cwe = cwe;
     if (owasp.length > 0) merged.owasp = owasp;
     if (fix) merged.fix = fix;
@@ -190,6 +195,8 @@ export function toAegisFinding(f: NormalizedFinding): AegisFinding {
     ...(f.context ? { context: f.context } : {}),
     ...(f.originalSeverity ? { originalSeverity: f.originalSeverity } : {}),
     ...(f.projectNote ? { projectNote: f.projectNote } : {}),
+    ...(f.confidence ? { confidence: f.confidence } : {}),
+    ...(f.likelyFalsePositive ? { likelyFalsePositive: f.likelyFalsePositive } : {}),
   };
 }
 
@@ -208,6 +215,8 @@ export function fromAegisFinding(a: AegisFinding): NormalizedFinding {
     ...(a.context ? { context: a.context } : {}),
     ...(a.originalSeverity ? { originalSeverity: a.originalSeverity } : {}),
     ...(a.projectNote ? { projectNote: a.projectNote } : {}),
+    ...(a.confidence ? { confidence: a.confidence } : {}),
+    ...(a.likelyFalsePositive ? { likelyFalsePositive: a.likelyFalsePositive } : {}),
     fingerprint: a.fingerprint,
     ...(a.fix ? { fix: a.fix } : {}),
     ...(a.cwe.length > 0 ? { cwe: a.cwe } : {}),

@@ -77,8 +77,8 @@ Versions and (for binaries) sha256-pinned URLs live in `scanners-manifest.json`.
 
 `aegis tools install [tool]` (no tool = all four) installs at the pin and never uses Homebrew:
 
-1. Trivy and TruffleHog: download the platform archive, verify sha256, extract atomically into `~/.aegis/bin/<tool>/<version>/<platform>/` (`AEGIS_TOOLS_DIR` overrides the `bin` root; a temp file lock avoids concurrent downloads). A failed download is an error that names the pin and suggests an unpinned `brew install` you can run yourself.
-2. Semgrep and zizmor (`python-tool` entries): `pipx install <tool>==<pin>`, then `uv tool install <tool>==<pin>` (`src/lib/provisioner/python-tool.ts`).
+1. Trivy and TruffleHog: download the platform archive, verify sha256, extract atomically into `~/.aegis/bin/<tool>/<version>/<platform>/` (`<AEGIS_HOME>/bin` by default, `AEGIS_TOOLS_DIR` overrides it; a temp file lock avoids concurrent downloads). A first install creates `AEGIS_HOME` at `0700`, so the catalog that shares it is not refused later. A failed download is an error that names the pin and suggests an unpinned build you can install yourself (`brew` on macOS, the release page elsewhere).
+2. Semgrep and zizmor (`python-tool` entries): `pipx install <tool>==<pin>`, then `uv tool install <tool>==<pin>`, with pipx and uv pointed at `<tool root>/python/` so the commands land in `<tool root>/python/bin` (`src/lib/provisioner/python-tool.ts`). One of pipx or uv must be installed.
 3. With `--ci`, the install fails unless the tool now resolving reports exactly the pin; without it, a mismatch is a warning.
 
 `aegis tools status` lists state (`installed`, `system`, `outdated`, `not_installed`) and path. `aegis tools remove <tool>` deletes a provisioned tree. Auto-update before a scan is opt-in: exactly `AEGIS_TOOLS_AUTO_UPDATE=1` (tested); it also installs at the pin.
@@ -101,7 +101,7 @@ Gitleaks and njsscan are optional and not provisioned.
 
 | Path | Role |
 |------|------|
-| `scan-cache/` | Semgrep and Trivy stdout cache (`0700` / `0600`). TruffleHog is never cached. |
+| `scan-cache/` | Legacy raw stdout cache. Aegis no longer reads or writes scanner results here; the cleanup path still purges old entries. |
 
 Aegis does not write into `.opencode/`, hook directories, or a Docker sandbox. Those installers were removed.
 

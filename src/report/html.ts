@@ -76,6 +76,7 @@ function renderTags(f: NormalizedFinding): string {
   const note = contextNote(f);
   if (note) parts.push(note);
   if (f.projectNote) parts.push(f.projectNote);
+  if (f.likelyFalsePositive) parts.push(`likely false positive (low confidence): ${f.likelyFalsePositive}`);
   return parts.length > 0 ? `<div class="msg">${escapeHtml(parts.join(" · "))}</div>` : "";
 }
 
@@ -260,7 +261,9 @@ function renderFooter(report: ScanReport): string {
   const parts = [
     `aegis-security-agent${report.toolVersion ? ` v${report.toolVersion}` : ""}`,
     `${report.scanners.length} scanners`,
-    report.filesScanned != null ? `${report.filesScanned} files scanned` : null,
+    report.filesScanned != null && report.coverage?.builtinsRan !== false
+      ? `${report.filesScanned} files read by built-in rules`
+      : null,
     report.durationMs != null ? `${formatDuration(report.durationMs)} total` : null,
     `${report.findings.length} findings`,
     report.rawFindingCount != null && report.rawFindingCount !== report.findings.length

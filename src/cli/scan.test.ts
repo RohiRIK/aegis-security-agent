@@ -82,7 +82,7 @@ describe("runScan never gates", () => {
       const [dateDir] = await readdir(join(home, repoDir!));
       const [runDir] = await readdir(join(home, repoDir!, dateDir!));
       const files = await readdir(join(home, repoDir!, dateDir!, runDir!));
-      expect(files.sort()).toEqual(["report.html", "report.json", "report.sarif", "summary.json"]);
+      expect(files.sort()).toEqual(["metadata.json", "report.html", "report.json", "report.sarif", "summary.json"]);
       const doc = await Bun.file(join(home, repoDir!, dateDir!, runDir!, "report.json")).json();
       expect(doc.schema).toBe("aegis/v2");
       // The planted key's text never reaches the canonical report.

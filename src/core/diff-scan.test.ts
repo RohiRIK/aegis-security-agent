@@ -244,7 +244,7 @@ describe("scanDirectory with diff", () => {
     const onlyTrivy: ToolLocator = (tool) => (tool === "trivy" ? "/fake/trivy" : null);
     const ensure = spyOn(manager, "ensureLatest").mockResolvedValue(undefined);
     const run = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue({
-      status: "ok", exitCode: 0, stdout: "{}", stderr: "", degraded: false, durationMs: 1,
+      status: "ok", exitCode: 0, stdout: JSON.stringify({ Results: [{ Target: "web/package-lock.json", Class: "lang-pkgs", Type: "npm" }] }), stderr: "", degraded: false, durationMs: 1,
     });
     try {
       const report = await scanDirectory(dir, { locate: onlyTrivy, diff: {} });

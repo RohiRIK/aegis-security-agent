@@ -1,6 +1,9 @@
 #!/usr/bin/env bun
 
 import { mkdir } from "node:fs/promises";
+import { commitDefine } from "./build-commit.ts";
+
+const define = await commitDefine();
 
 const targets = [
   {
@@ -35,6 +38,7 @@ for (const { target, output } of targets) {
       "src/cli/index.ts",
       "--outfile",
       output,
+      ...define,
     ],
     stdout: "inherit",
     stderr: "inherit",

@@ -9,7 +9,7 @@ import {
   trufflehogArgv,
   type ScannerResult,
 } from "../lib/scanner.ts";
-import type { CoverageExclusions, ScanCoverage, ScannerRun } from "../report/types.ts";
+import type { CoverageExclusions, ScanCoverage, ScannerRun, TargetConfigUse } from "../report/types.ts";
 import type { ExternalTool } from "./orchestrator.ts";
 
 /**
@@ -134,15 +134,24 @@ export function buildCoverage(input: {
   filesScanned: number;
   excluded: CoverageExclusions;
   scanners: ScannerRun[];
+  targetConfig?: TargetConfigUse;
+  selection?: { only: string[]; disabled: string[]; enableAll: boolean };
 }): ScanCoverage {
+  const ran = (s: ScannerRun) => s.status !== "skipped" && s.status !== "nothing-to-scan";
   return {
     mode: input.diff ? "diff" : "full",
     ...(input.diff ? { baseRef: input.diff.baseRef, mergeBase: input.diff.mergeBase, changedFiles: input.diff.changedFiles } : {}),
     ...(input.fallbackReason ? { fallbackReason: input.fallbackReason } : {}),
     ...(input.revision ? { commitSha: input.revision.sha, dirty: input.revision.dirty } : {}),
+    builtinsRan: input.scanners.some((s) => s.version === "builtin" && s.status !== "skipped"),
     filesScanned: input.filesScanned,
     excluded: input.excluded,
-    toolsRun: input.scanners.filter((s) => s.status !== "skipped").map((s) => s.name),
+    toolsRun: input.scanners.filter(ran).map((s) => s.name),
     toolsSkipped: input.scanners.filter((s) => s.status === "skipped").map((s) => ({ name: s.name, reason: skipReason(s) })),
+    toolsNothingToScan: input.scanners.filter((s) => s.status === "nothing-to-scan").map((s) => ({ name: s.name, reason: s.detail ?? "nothing to scan" })),
+    ...(input.targetConfig ? { targetConfig: input.targetConfig } : {}),
+    ...(input.selection && (input.selection.only.length || input.selection.disabled.length || input.selection.enableAll)
+      ? { scannerSelection: { only: [...input.selection.only], disabled: [...input.selection.disabled], enableAll: input.selection.enableAll } }
+      : {}),
   };
 }

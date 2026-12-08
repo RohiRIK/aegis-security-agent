@@ -325,7 +325,7 @@ describe("renderReportHtml — recommendations and footer", () => {
       report({ toolVersion: "0.3.0", filesScanned: 109, durationMs: 18400 }),
     );
     expect(html).toContain("aegis-security-agent v0.3.0");
-    expect(html).toContain("109 files scanned");
+    expect(html).toContain("109 files read by built-in rules");
     expect(html).toContain("18.4 s total");
   });
 

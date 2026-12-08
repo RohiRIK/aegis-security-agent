@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -217,6 +217,24 @@ describe("aegis report <run>", () => {
     expect(await runReport(parseReportFlags(["latest", "-o", dest]))).toBe(0);
     expect(await Bun.file(dest).text()).toContain("# Aegis scan");
     expect((await stat(dest)).mode & 0o777).toBe(0o600);
+  });
+
+  test("refuses changed catalog bytes by ID or explicit path", async () => {
+    const dir = await catalog("010000");
+    const path = join(dir, "report.json");
+    await writeFile(path, JSON.stringify({ schema: "aegis/v2", findings: [], tools: [] }));
+    for (const ref of ["demo/2026-12-04/010000", path]) {
+      expect(await runReport(parseReportFlags([ref, "--format", "json"]))).toBe(1);
+    }
+    expect(out).toEqual([]);
+  });
+
+  test("legacy reports remain viewable with an unverified warning", async () => {
+    const dir = await catalog("010000");
+    await unlink(join(dir, "metadata.json"));
+    expect(await runReport(parseReportFlags(["latest"]))).toBe(0);
+    expect(out.join("")).toContain("# Aegis scan — demo");
+    expect(errSpy.mock.calls.flat().join("")).toContain("Unverified");
   });
 
   test("exit 1 for an unknown run, 2 for a usage error", async () => {

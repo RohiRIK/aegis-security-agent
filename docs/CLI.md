@@ -17,12 +17,14 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
     help     Show this help, or aegis help <command> for one command
 
   Flags
-    --version, -V  Print the Aegis version
+    --version, -V  Print the Aegis version and the commit it was built from
     --help, -h     Show this help
 
   Run aegis <command> --help for that command's flags.
   Every --flag <value> also accepts --flag=<value>.
 ```
+
+`aegis --version` prints the version and the commit, e.g. `1.0.0 (abc1234)`, so an npm package, a plugin marketplace clone and a dev checkout that share a version can be told apart. The npm package and compiled binaries embed the commit at build time (`scripts/build.ts`); a source checkout asks git for its own `HEAD`; otherwise it prints `1.0.0 (commit unknown)`.
 
 `aegis` with no arguments prints the same help and exits 0. `aegis help <command>` is the same as `aegis <command> --help`. An unknown command (also after `help`) prints an error and exits **2**. The old top-level `aegis status` alias is gone; use `aegis tools status`.
 
@@ -88,16 +90,17 @@ A skipped tool shows `skipped` with a reason starting `diff mode:`, and the repo
 
 ### Scanner selection
 
-`--scanners`, `--scanner-disable` and `--scanner-enable-all` apply to **every** tool and built-in family by name: `semgrep`, `trivy`, `trufflehog`, `zizmor`, `gitleaks`, `njsscan`, `custom-patterns`, `gitleaks-replacement`, `path-traversal`, `hardcoded-ip`, `weak-crypto`, `network-exposure`, `agent-config`. A disabled tool is shown as `skipped` with "disabled by …".
+`--scanners`, `--scanner-disable` and `--scanner-enable-all` apply to **every** tool and built-in family by name: `semgrep`, `trivy`, `trufflehog`, `zizmor`, `gitleaks`, `njsscan`, `custom-patterns`, `gitleaks-replacement`, `path-traversal`, `hardcoded-ip`, `weak-crypto`, `network-exposure`, `agent-config`. A tool that is turned off is shown as `skipped` with the switch that did it: `disabled by --scanner-disable`, `not selected: --scanners lists only …`, or `disabled by the target's aegis-rules.json` (only when that file was honoured). The report's Coverage section records the selection and whether the target's configuration was read (`honoured`, or ignored by `--ignore-target-config` or because the target is a cloned git URL).
 
 Precedence: `--scanner-disable` > `--scanners` > `--scanner-enable-all` > `aegis-rules.json` `enabled` > default on.
 
 ### Timeouts, crashes and missing tools
 
 - Every tool runs in parallel under its own budget: Semgrep 120 s, Trivy 60 s, TruffleHog 90 s, zizmor 60 s, Gitleaks 90 s, njsscan 120 s. `--timeout <seconds>` replaces the budget for every external tool (values above 86400 are clamped to 86400). The built-in families have no timeout.
-- A tool that runs past its budget is killed and reported as `timeout`. Each tool runs in its own process group: the group gets SIGTERM, and SIGKILL two seconds later if anything is still alive, so helper processes (Semgrep's workers) do not outlive the scan. A tool that exits with an unexpected code (anything other than 0, or 0/1 for Semgrep and njsscan; zizmor's exit 3 "no inputs collected" is a clean run with nothing to audit) is reported as `error` with its exit code and the last lines of its stderr, and its output is not parsed. Both are listed in `degraded` and in the summary line. The scan still exits 0 unless you pass `--strict-tools`.
+- A tool that runs past its budget is killed and reported as `timeout`. Each tool runs in its own process group: the group gets SIGTERM, and SIGKILL two seconds later if anything is still alive, so helper processes (Semgrep's workers) do not outlive the scan. A tool that exits with an unexpected code (anything other than 0, or 0/1 for Semgrep and njsscan; zizmor's exit 3 "no inputs collected" is not an error) is reported as `error` with its exit code and the last lines of its stderr, and its output is not parsed. Both are listed in `degraded` and in the summary line. The scan still exits 0 unless you pass `--strict-tools`.
+- A tool that ran but found no input of its kind is `nothing-to-scan`, not `ok`: Trivy when it finds no lockfile with packages and no Terraform, CloudFormation, Kubernetes, Helm or Dockerfile; zizmor when there are no workflows, actions or Dependabot files. Its `detail` says what was missing, and Coverage lists it under "Nothing to scan" instead of "Tools run".
 - A tool that is not installed is `skipped (not installed)` with an install hint (`aegis tools install <name>` for the core tools). It is listed in `skipped`, not `degraded`.
-- Detection: the provisioned pin under `AEGIS_TOOLS_DIR` first (Trivy, TruffleHog), then `PATH`.
+- Detection: the copy `aegis tools install` put under the tool root (`<AEGIS_HOME>/bin`, or `AEGIS_TOOLS_DIR`) first, then `PATH`. That covers Trivy and TruffleHog (`<root>/<tool>/<version>/<platform>/`) and Semgrep and zizmor (`<root>/python/bin/`). Gitleaks and njsscan are optional and only found on `PATH`.
 
 ### TruffleHog verification
 
@@ -108,7 +111,7 @@ TruffleHog always runs with `--no-update`, so it cannot replace its own sha256-p
 - Local path: used in place. The target is `realpath`'d. `aegis-rules.json` and `.aegisignore` at the target root are honoured unless you pass `--ignore-target-config` (see [Target config trust](#target-config-trust) and the [README](../README.md#rules-configuration-aegis-rulesjson)).
 - Git URL (`http(s)`, `git://`, `ssh://`, or `git@host:path`): refused unless `--allow-untrusted`. Then a shallow clone (`--depth 1`) into a `0700` temp directory, optional `--branch` / `--subpath` (confined to the clone root), size check after clone (default 2048 MB), cleanup in `finally`, plus a sweep of `aegis-clone-*` temp dirs older than 24 hours. The `git clone` process is tracked with the scanners, and temp-clone cleanup is registered as soon as the directory is created, so SIGINT / SIGTERM during the clone stops git and removes the directory. The clone's own `aegis-rules.json` and `.aegisignore` are ignored.
 - File paths in findings are made relative to the scan root, then `exclude_paths` is applied and findings are de-duplicated across tools (see [SCHEMA.md](SCHEMA.md#de-duplication)).
-- Catalog (unless `--no-catalog`): `~/.aegis/<repo>/<YYYY-MM-DD>/<HHMMSS>/` containing `report.json`, `report.html`, `report.sarif` and `summary.json`. The date and `HHMMSS` segments are **UTC**. Override the root with `AEGIS_HOME`.
+- Catalog (unless `--no-catalog`): `~/.aegis/<repo>/<YYYY-MM-DD>/<HHMMSS>/` containing `report.json`, `report.html`, `report.sarif` and `summary.json`. The date and `HHMMSS` segments are **UTC**. Override the root with `AEGIS_HOME`. The root must be private (a directory you own, mode `0700`): Aegis creates it at `0700` when it is missing, and tightens a folder you made with a plain `mkdir` (`0755`) that is empty **or, for the default `AEGIS_HOME` when `AEGIS_TOOLS_DIR` is unset, holds only the tool directory `bin`** (a real directory you own, e.g. from an earlier `aegis tools install`, with neither the folder nor `bin` is group/other-writable) to `0700`, saying so on stderr. Any other folder that is not private stops the scan with exit 3 and an error that names the folder, its mode and the fix, e.g. `catalog directory /path is not private (mode 0755); Aegis needs mode 0700. Fix it with: chmod 700 /path`.
 - `--out <file>` writes one more report; the format comes from the extension (`.md`/`.markdown`, `.sarif`, `.json`, anything else HTML). The file is created with mode `0600`, and an existing file is tightened to `0600`, like the catalog. `aegis report --output` does the same.
 - Findings on test, fixture, QA, benchmark, example and prose-document paths are kept but marked `context: test|example|docs` and capped at `low` (a secret in a document keeps its severity) (the tool's severity stays in `originalSeverity`); see [SCHEMA.md](SCHEMA.md#path-context).
 - A tool that ran but reported its own problems stays `ok` and gets a `warning`, printed on stderr and kept in every report. For Semgrep it names files it could only partly parse. For a built-in family it names the rules that hit the cap of 5 reported matches per rule per file, with the number of matches left out, and says when the 2000-finding cap cut the walk short (on the families whose findings filled the cap, not on every family). A run whose built-in walk read **no** file at all carries a warning on every built-in family, because an empty result is not a clean one.
@@ -203,7 +206,7 @@ The old behaviour (convert `.aegis/audit.jsonl` `aegis/v1` events to SARIF, `--i
 | `aegis tools status` | Table of state, version and path. States: `installed` (at the pin), `outdated` (a different version), `system` (found on `PATH`, not provisioned), `not_installed`. |
 | `aegis tools remove <name>` | Removes a provisioned binary tree. Exit 2 if no tool is given. |
 
-Install never uses Homebrew, on any platform. Trivy and TruffleHog come from the sha256-pinned release archives in `scanners-manifest.json`; Semgrep and zizmor from `pipx install <tool>==<pin>`, falling back to `uv tool install <tool>==<pin>`. If a pinned download fails, the error says so and suggests `brew install <tool>` as an unpinned alternative you can run yourself. Exit codes: 0 all installed, 1 at least one failed, 2 usage error (unknown tool, subcommand or flag).
+Install never uses Homebrew, on any platform. Trivy and TruffleHog come from the sha256-pinned release archives in `scanners-manifest.json`; Semgrep and zizmor from `pipx install <tool>==<pin>`, falling back to `uv tool install <tool>==<pin>`. Semgrep and zizmor need **pipx or uv** on `PATH`; Aegis points them at the tool root (`PIPX_HOME`, `PIPX_BIN_DIR`, `UV_TOOL_DIR`, `UV_TOOL_BIN_DIR` under `<tool root>/python/`), so nothing goes to `~/.local/bin`, and the install output names the installer it used. A Semgrep or zizmor already on `PATH` at the pinned version is used as is. When neither pipx nor uv is found the error says so and links to both. If a pinned download fails, the error says so and suggests an unpinned alternative for your OS (`brew install <tool>` on macOS, the project's release page elsewhere). Before installing, `aegis tools install` makes sure `AEGIS_HOME` is private (unless `AEGIS_TOOLS_DIR` is set): it creates a missing one at `0700`, and tightens an existing one that is empty, or holds only `bin` (a real directory you own) when neither the folder nor `bin` is group/other-writable, to `0700`, with a stderr notice. An `AEGIS_HOME` with any other entry that is not private is refused, with an error naming the folder, its mode and `chmod 700`; so is a symlinked one, which says to point `AEGIS_HOME` at the real directory (`AEGIS_HOME=$(realpath …)`) or replace the link. The install output ends with the tool root and the optional scanners (Gitleaks, njsscan) that `aegis tools` never installs, with whether each is on `PATH` and an install hint for your OS; `aegis tools status` lists them too. Exit codes: 0 all installed, 1 at least one failed, 2 usage error (unknown tool, subcommand or flag).
 
 Auto-update of provisioned tools before a scan is **off** unless `AEGIS_TOOLS_AUTO_UPDATE=1` (exactly `1`).
 
@@ -211,8 +214,8 @@ Auto-update of provisioned tools before a scan is **off** unless `AEGIS_TOOLS_AU
 
 | Variable | Effect |
 |----------|--------|
-| `AEGIS_HOME` | Catalog root (default `~/.aegis`) |
-| `AEGIS_TOOLS_DIR` | Provisioned binary root (default `~/.aegis/bin`) |
+| `AEGIS_HOME` | Catalog root and default tool root parent (default `~/.aegis`); must be private (`0700`) |
+| `AEGIS_TOOLS_DIR` | Tool root for `aegis tools` (default `<AEGIS_HOME>/bin`): Trivy and TruffleHog archives, and Semgrep and zizmor installed by pipx or uv under `python/` |
 | `AEGIS_TOOLS_AUTO_UPDATE` | Set to `1` to let a scan re-install a provisioned tool that is not at its pin. Any other value, or unset, means off |
 | `AEGIS_BIN` | Used by `deploy/cron/aegis-scan.sh` (default: `bun $HOME/projects/aegis-security-agent/dist/cli/index.js`) and by the Claude Code plugin's `plugin/scripts/aegis` (first choice when set). A command line, split on spaces |
 | `AEGIS_SOURCE` | Used only by the Claude Code plugin: a checkout of this repository, run as `bun $AEGIS_SOURCE/src/cli/index.ts` |

@@ -15,7 +15,7 @@
 
 ## Quick start
 
-You'll need [Bun](https://bun.sh/) 1.4.5 or newer. Install [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/) so Aegis can provision Semgrep and zizmor.
+You'll need [Bun](https://bun.sh/) 1.4.5 or newer. Install [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/) so Aegis can provision Semgrep and zizmor; `aegis tools install` puts every tool under `~/.aegis/bin` (or `$AEGIS_HOME/bin`), next to the catalog.
 
 From the repository you want to scan:
 

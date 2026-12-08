@@ -1,6 +1,5 @@
-import { homedir } from "node:os";
 import { join } from "node:path";
-import type { ScannerName, Platform } from "./types";
+import { getToolsDir, type ScannerName, type Platform } from "./types";
 
 type PlatformInfo = { os: string; arch: string };
 
@@ -49,6 +48,5 @@ export function resolveDownloadUrl(urlTemplate: string, version: string, platfor
 }
 
 export function getToolPath(scanner: ScannerName, version: string, platform: Platform): string {
-  const toolsDir = process.env.AEGIS_TOOLS_DIR?.trim() || join(homedir(), ".aegis", "bin");
-  return `${join(toolsDir, scanner, version, platform)}/`;
+  return `${join(getToolsDir(), scanner, version, platform)}/`;
 }

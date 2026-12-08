@@ -6,7 +6,7 @@ Aegis itself is MIT ([LICENSE](../LICENSE)).
 
 ## Core tools (provisioned by `aegis tools`)
 
-`aegis tools install` (no arguments, or `--all`) installs **Trivy**, **TruffleHog**, **Semgrep** and **zizmor** at their manifest pins; `aegis tools install <name>` installs one. Homebrew is never used, so a Mac gets the pins too. See [CLI.md](CLI.md#aegis-tools---help) for flags and `AEGIS_TOOLS_DIR`.
+`aegis tools install` (no arguments, or `--all`) installs **Trivy**, **TruffleHog**, **Semgrep** and **zizmor** at their manifest pins; `aegis tools install <name>` installs one. Homebrew is never used, so a Mac gets the pins too. Everything goes under one tool root, `<AEGIS_HOME>/bin` (default `~/.aegis/bin`, or `AEGIS_TOOLS_DIR`): the Trivy and TruffleHog archives, and Semgrep and zizmor through **pipx or uv**, one of which must be installed (`<tool root>/python/bin`). The install output names the installer used. Unless `AEGIS_TOOLS_DIR` is set, the install also makes sure `AEGIS_HOME` is private: a missing one is created at `0700`, and an existing one that is empty, or holds only `bin` (a real directory you own) when neither the folder nor `bin` is group/other-writable, is tightened to `0700` with a stderr notice. One with any other entry that is not private is refused. Gitleaks and njsscan are optional and never installed by `aegis tools` (see below). See [CLI.md](CLI.md#aegis-tools---help) for flags and `AEGIS_TOOLS_DIR`.
 
 A core tool that is not installed is reported as **skipped (not installed)** with an install hint; one that times out or crashes is **degraded** with its error. See [CLI.md](CLI.md#timeouts-crashes-and-missing-tools).
 
@@ -29,7 +29,7 @@ A core tool that is not installed is reported as **skipped (not installed)** wit
 
   The packs used are listed in the Semgrep row of the report. Many rules in the IaC packs are `WARNING` severity, which the `ERROR`-only filter drops; Trivy (below) is the main IaC check.
 - **Licence:** The Semgrep engine is LGPL. Registry rules are fetched at runtime under the Semgrep Rules License; Aegis does not vendor rule text.
-- **Network:** Downloads rule packs from the Semgrep registry when those configs are used. `--metrics=off` turns off Semgrep's usage metrics. Your source stays on the machine. Results may be cached under `<cwd>/.aegis/scan-cache` (`0700` / `0600`, TTL 10 minutes).
+- **Network:** Downloads rule packs from the Semgrep registry when those configs are used. `--metrics=off` turns off Semgrep's usage metrics. Your source stays on the machine. Aegis does not cache raw scanner stdout.
 - **Install:** Manifest pin **1.158.0**: `pipx install semgrep==1.158.0`, falling back to `uv tool install semgrep==1.158.0`. Python tools are pinned **by version only**: there is no archive hash to check (unlike Trivy and TruffleHog), so integrity rests on PyPI and your pip configuration.
 - **If missing:** **skipped (not installed)**, with the hint `aegis tools install semgrep`; other scanners still run.
 
@@ -41,7 +41,7 @@ A core tool that is not installed is reported as **skipped (not installed)** wit
   - **Misconfigurations:** MEDIUM and up, from Trivy's built-in checks for Terraform, CloudFormation, Kubernetes manifests, Helm charts and Dockerfiles. Examples: security groups open to `0.0.0.0/0` (`AWS-0107`), `hostNetwork: true` (`KSV-0009`), a container that runs as root or can escalate privileges (`KSV-0012`, `KSV-0001`), a Dockerfile with no non-root `USER` (`DS-0002`) or exposing port 22 (`DS-0004`). MEDIUM is included because many network-exposure and privilege checks are MEDIUM in Trivy; LOW checks (mostly hygiene) are left out. Each finding carries the file, the line Trivy blames (`CauseMetadata.StartLine`, when it gives one), Trivy's check id as `ruleId` (`ID`, or `AVDID` on older Trivy), the check title plus Trivy's message naming the resource, and Trivy's `Resolution` with the check's documentation link as the fix. Only failed checks are reported. The source lines Trivy quotes (`CauseMetadata.Code`) are never copied into a finding.
   - **Not covered:** Docker Compose files (Trivy has no Compose checks; Semgrep's `p/docker-compose` pack is added instead), and checks that need the whole cluster, such as a namespace with no `NetworkPolicy`.
 - **Licence:** Apache-2.0.
-- **Network:** Downloads Trivy's vulnerability database and its misconfiguration checks bundle (from `ghcr.io`); if the checks bundle cannot be downloaded, Trivy falls back to the checks built into the binary. Your project is not uploaded. Stdout may be cached under `<cwd>/.aegis/scan-cache` (TTL 1 hour).
+- **Network:** Downloads Trivy's vulnerability database and its misconfiguration checks bundle (from `ghcr.io`); if the checks bundle cannot be downloaded, Trivy falls back to the checks built into the binary. Your project is not uploaded. Aegis does not cache raw scanner stdout; Trivy's own database cache is separate.
 - **Install:** Manifest pin **0.70.0**, sha256-pinned GitHub release archives into `~/.aegis/bin/trivy/0.70.0/<platform>/`, on every platform (also when `brew` is present).
 - **If missing:** **skipped (not installed)**; neither dependency CVEs nor IaC misconfigurations are checked.
 
@@ -86,7 +86,10 @@ Findings in SKILL.md, CLAUDE.md and AGENTS.md keep their severity: these files a
 
 ## Optional tools already wired (not provisioned)
 
-If the binary is on `PATH`, `aegis scan` runs it. If not, the scanner is marked **skipped** (not degraded). `aegis tools` will not install these.
+If the binary is on `PATH`, `aegis scan` runs it. If not, the scanner is marked **skipped** (not degraded) with an install hint for your OS. `aegis tools` will not install these; `aegis tools install` and `aegis tools status` list them with whether each is on `PATH`.
+
+- **Gitleaks:** `brew install gitleaks` on macOS; on Linux, a release binary from https://github.com/gitleaks/gitleaks/releases or your distribution's package.
+- **njsscan:** `pipx install njsscan` (or `uv tool install njsscan`) on any OS.
 
 | Tool | What Aegis uses it for | Licence |
 |------|------------------------|---------|

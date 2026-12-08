@@ -68,7 +68,7 @@ describe("scanDirectory", () => {
       selection: { ...emptySelection(), only: ["weak-crypto"] },
     });
     const byName = Object.fromEntries(report.scanners.map((s) => [s.name, s]));
-    expect(byName.semgrep!.detail).toContain("disabled");
+    expect(byName.semgrep!.detail).toBe("not selected: --scanners lists only weak-crypto");
     expect(byName.semgrep!.installHint).toBeUndefined();
     expect(byName["weak-crypto"]!.status).toBe("ok");
     expect(byName["custom-patterns"]!.status).toBe("skipped");

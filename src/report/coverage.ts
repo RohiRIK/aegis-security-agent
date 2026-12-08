@@ -1,5 +1,12 @@
 import type { ScanReport } from "./types.ts";
 
+const TARGET_CONFIG_TEXT: Record<NonNullable<ScanReport["coverage"]>["targetConfig"] & string, string> = {
+  "honoured": "honoured: the target's aegis-rules.json, .aegisignore and .gitignore were read",
+  "ignored-flag": "ignored (--ignore-target-config): the target's aegis-rules.json, .aegisignore and .gitignore were not read",
+  "ignored-remote": "ignored (cloned git URL): the target's aegis-rules.json, .aegisignore and .gitignore were not read",
+  "ignored": "ignored: the target's aegis-rules.json, .aegisignore and .gitignore were not read",
+};
+
 /** One row of the Coverage section: a label and plain text (callers escape it for their format). */
 export type CoverageRow = { label: string; value: string };
 
@@ -37,13 +44,30 @@ export function coverageRows(report: ScanReport): CoverageRow[] {
       : "not a git checkout (no revision)",
   });
 
-  const ex = cov.excluded;
-  rows.push({ label: "Files scanned", value: `${cov.filesScanned} (read by the built-in rules)` });
-  rows.push({
-    label: "Excluded",
-    value: `${ex.ignoreRules} path(s) by ignore rules (exclude_paths, .aegisignore, .gitignore), ${ex.oversized} oversized, ${ex.binary} binary, ${ex.other} lockfile/minified/symlink`,
-  });
+  if (cov.builtinsRan === false) {
+    rows.push({ label: "Built-in file coverage", value: "Not applicable: built-in rules did not run. External scanner file counts are not tracked here." });
+  } else {
+    const ex = cov.excluded;
+    rows.push({ label: "Files read by built-in rules", value: String(cov.filesScanned) });
+    rows.push({
+      label: "Excluded by built-in rules",
+      value: `${ex.ignoreRules} path(s) by ignore rules (exclude_paths, .aegisignore, .gitignore), ${ex.oversized} oversized, ${ex.binary} binary, ${ex.other} lockfile/minified/symlink`,
+    });
+  }
+  if (cov.targetConfig) rows.push({ label: "Target configuration", value: TARGET_CONFIG_TEXT[cov.targetConfig] });
+  const sel = cov.scannerSelection;
+  if (sel) {
+    const parts = [
+      ...(sel.only.length ? [`--scanners ${sel.only.join(",")}`] : []),
+      ...(sel.disabled.length ? [`--scanner-disable ${sel.disabled.join(",")}`] : []),
+      ...(sel.enableAll ? ["--scanner-enable-all"] : []),
+    ];
+    rows.push({ label: "Scanner selection", value: parts.join(" ") });
+  }
   rows.push({ label: "Tools run", value: cov.toolsRun.length > 0 ? cov.toolsRun.join(", ") : "none" });
+  if (cov.toolsNothingToScan && cov.toolsNothingToScan.length > 0) {
+    rows.push({ label: "Nothing to scan", value: cov.toolsNothingToScan.map((t) => `${t.name} (${t.reason})`).join("; ") });
+  }
   rows.push({
     label: "Tools skipped",
     value: cov.toolsSkipped.length > 0 ? cov.toolsSkipped.map((t) => `${t.name} (${t.reason})`).join("; ") : "none",

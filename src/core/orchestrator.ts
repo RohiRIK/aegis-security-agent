@@ -2,6 +2,8 @@ import { realpath } from "node:fs/promises";
 import { basename } from "node:path";
 
 import { changedFilesSince, gitRevision, runGit } from "../lib/git.ts";
+import { captureNpmEvidence } from "./npm-capture.ts";
+import { npmLock, trivyCoveredNpm, trivyFoundNoTargets, trivyOutputSchema } from "../report/npm-evidence.ts";
 import {
   SCANNER_BUDGETS,
   SEMGREP_CONFIGS,
@@ -14,6 +16,7 @@ import {
   type ScannerResult,
 } from "../lib/scanner.ts";
 import { resolveToolPath } from "../lib/provisioner/manager.ts";
+import { optionalInstallHint } from "./optional-tools.ts";
 import {
   createPathExcluder,
   MAX_BUILTIN_FINDINGS,
@@ -22,6 +25,7 @@ import {
   type CappedMatches,
 } from "./builtin-scan.ts";
 import { dedupeFindings, relativizeFinding } from "./dedupe.ts";
+import { withConfidence } from "./confidence.ts";
 import { buildCoverage, planDiffRun, runOnFiles, scannableFiles } from "./diff-scan.ts";
 import {
   gitleaksArgv,
@@ -42,6 +46,7 @@ import {
   enabledBuiltins,
   entropyOverride,
   isScannerEnabled,
+  disabledReason,
   loadRulesConfig,
   severityOverride,
   type RulesConfig,
@@ -66,8 +71,8 @@ export const INSTALL_HINTS: Record<ExternalTool, string> = {
   trivy: "aegis tools install trivy",
   trufflehog: "aegis tools install trufflehog",
   zizmor: "aegis tools install zizmor",
-  gitleaks: "optional: brew install gitleaks (not provisioned by aegis tools)",
-  njsscan: "optional: pipx install njsscan (not provisioned by aegis tools)",
+  gitleaks: optionalInstallHint("gitleaks"),
+  njsscan: optionalInstallHint("njsscan"),
 };
 
 /**
@@ -105,6 +110,12 @@ export type ScanDirectoryOptions = {
    * is read only when this is true, too (it can hide tracked files likewise).
    */
   trustTargetConfig?: boolean;
+  /**
+   * Why the target's own configuration was not read, for the report:
+   * `flag` (`--ignore-target-config`) or `remote` (a cloned git URL). Only
+   * used when `trustTargetConfig` is false.
+   */
+  targetConfigIgnoredBy?: "flag" | "remote";
   /** Per-tool timeout override in ms (`--timeout`); default is each tool's own budget. */
   timeoutMs?: number;
   /** Opt in to TruffleHog live verification (`--verify-secrets`). Off by default. */
@@ -127,6 +138,7 @@ type ScannerOutcome = {
   run: ScannerRun;
   findings: NormalizedFinding[];
   degraded: boolean;
+  coveredNpmLock?: boolean;
 };
 
 /** Last non-empty stderr lines, trimmed, for the report. Tools' stderr never carries secret values. */
@@ -158,6 +170,12 @@ export function classifyResult(tool: ExternalTool, result: ScannerResult): { sta
   return { status: "ok" };
 }
 
+/** A tool run that finished, fresh or from the scanner cache (a cached result keeps its stdout, stderr and exit code). */
+const finished = (result: ScannerResult): boolean => result.status === "ok" || result.status === "cached";
+
+/** Status of a tool that ran but found no input of its kind (no workflows, no lockfile or IaC file). */
+export const NOTHING_TO_SCAN = "nothing-to-scan";
+
 function skippedRun(name: string, detail: string, extra?: Partial<ScannerRun>): ScannerOutcome {
   return {
     run: { name, version: extra?.version ?? "—", status: "skipped", durationMs: 0, detail, ...extra },
@@ -174,9 +192,9 @@ type ExternalSpec = {
   /** The tool's own warnings about the run (coverage gaps), shown with its status. */
   warnings?: (stdout: string, dir: string, stderr: string) => string | undefined;
   /**
-   * A non-zero exit that means "nothing to scan" rather than a crash. Returns
-   * the note to show in place of the tool's detail; the run is then `ok` with
-   * no findings.
+   * A result that means "nothing to scan" (no inputs for this tool) rather
+   * than a clean run or a crash. Returns the note to show in place of the
+   * tool's detail; the run is then `nothing-to-scan` with no findings.
    */
   nothingToScan?: (result: ScannerResult) => string | undefined;
 };
@@ -195,11 +213,11 @@ type ExternalSpec = {
  * dropped by the parser (`minVulnSeverity`), since a lockfile easily carries
  * dozens of them.
  */
-export function trivyFsArgs(dir: string): string[] {
-  return ["fs", "--scanners", "vuln,misconfig", "--severity", "MEDIUM,HIGH,CRITICAL", "--format", "json", dir];
+export function trivyFsArgs(dir: string, evidence = false): string[] {
+  return ["fs", "--scanners", "vuln,misconfig", "--severity", "MEDIUM,HIGH,CRITICAL", "--format", "json", ...(evidence ? ["--list-all-pkgs"] : []), dir];
 }
 
-function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolean; semgrepPacks: readonly string[] }): ExternalSpec[] {
+function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolean; semgrepPacks: readonly string[]; npmEvidence: boolean }): ExternalSpec[] {
   return [
     {
       tool: "semgrep",
@@ -212,8 +230,14 @@ function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolea
       tool: "trivy",
       detail:
         "dependency CVEs from lockfiles (HIGH,CRITICAL) and IaC misconfigurations in Terraform, CloudFormation, Kubernetes, Helm and Dockerfiles (MEDIUM,HIGH,CRITICAL)",
-      run: (dir, timeoutMs) => wrapTrivy(trivyFsArgs(dir), { timeoutMs }),
+      run: (dir, timeoutMs) => wrapTrivy(trivyFsArgs(dir, opts.npmEvidence), { timeoutMs, fresh: opts.npmEvidence }),
       parse: (stdout) => trivyToNormalized(stdout, "", { minVulnSeverity: "high" }),
+      // Trivy exits 0 with no Results when it found no lockfile with packages
+      // and no IaC file: that is "nothing to scan", not a clean "ok".
+      nothingToScan: (result) =>
+        finished(result) && OK_EXIT_CODES.trivy.includes(result.exitCode) && trivyFoundNoTargets(result.stdout)
+          ? "nothing to scan: no dependency lockfile with packages and no Terraform, CloudFormation, Kubernetes, Helm or Dockerfile found"
+          : undefined,
     },
     {
       tool: "trufflehog",
@@ -232,7 +256,7 @@ function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolea
       parse: (stdout, dir) => zizmorToNormalized(stdout, dir),
       warnings: (_stdout, _dir, stderr) => zizmorWarnings(stderr),
       nothingToScan: (result) =>
-        result.status === "ok" && zizmorFoundNoInputs(result.exitCode, result.stderr)
+        finished(result) && zizmorFoundNoInputs(result.exitCode, result.stderr)
           ? "no GitHub Actions workflows, actions or Dependabot files to audit"
           : undefined,
     },
@@ -260,7 +284,7 @@ async function runExternal(
 ): Promise<ScannerOutcome> {
   const { tool } = spec;
   if (!isScannerEnabled(tool, options.selection, options.config)) {
-    return skippedRun(tool, "disabled by --scanners/--scanner-disable or aegis-rules.json");
+    return skippedRun(tool, disabledReason(tool, options.selection, options.config));
   }
   if (!options.locate(tool)) {
     return skippedRun(tool, `skipped (not installed) — ${spec.detail}`, {
@@ -285,7 +309,8 @@ async function runExternal(
 
   const result = await run();
   const emptyNote = spec.nothingToScan?.(result);
-  const { status, error } = emptyNote ? { status: "ok", error: undefined } : classifyResult(tool, result);
+  const { status, error } = emptyNote ? { status: NOTHING_TO_SCAN, error: undefined } : classifyResult(tool, result);
+  const outputSchemaVersion = tool === "trivy" && (status === "ok" || status === NOTHING_TO_SCAN) ? trivyOutputSchema(result.stdout) : undefined;
   const failed = status === "error" || status === "timeout";
   const findings = failed || emptyNote ? [] : spec.parse(result.stdout, dir);
   const warning = failed ? undefined : spec.warnings?.(result.stdout, dir, result.stderr);
@@ -298,9 +323,11 @@ async function runExternal(
       detail: emptyNote ?? detail,
       ...(error ? { error } : {}),
       ...(warning ? { warning } : {}),
+      ...(outputSchemaVersion !== undefined ? { outputSchemaVersion } : {}),
     },
     findings,
     degraded: failed,
+    ...(tool === "trivy" && result.status === "ok" && status === "ok" && trivyCoveredNpm(result.stdout) ? { coveredNpmLock: true } : {}),
   };
 }
 
@@ -393,7 +420,7 @@ async function runBuiltins(
   const outcomes = BUILTIN_SCANNERS.map((name): ScannerOutcome => {
     const rules = rulesForScanner(name);
     if (!active.includes(name)) {
-      return skippedRun(name, "disabled by --scanners/--scanner-disable or aegis-rules.json", {
+      return skippedRun(name, disabledReason(name, selection, config), {
         version: "builtin",
         ruleCount: rules.length,
       });
@@ -457,11 +484,7 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
     isScannerEnabled("semgrep", selection, config) && locate("semgrep")
       ? await semgrepPacksFor(dir, { excludePaths: config.exclude_paths })
       : [...SEMGREP_CONFIGS];
-  const specs = externalSpecs({
-    verifySecrets: options?.verifySecrets ?? false,
-    trustTargetConfig: options?.trustTargetConfig ?? false,
-    semgrepPacks,
-  });
+
 
   // `exclude_paths` is applied once, to every scanner. The built-in walker
   // already skipped these files; the external scanners did not, and dropping
@@ -476,6 +499,14 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
 
   // What the project is and ships, read before any finding is judged.
   const project = await detectProjectProfile(dir);
+  const npmBefore = !options?.diff && !isExcluded(npmLock) && isScannerEnabled("trivy", selection, config) && locate("trivy")
+    ? await captureNpmEvidence(dir, await gitRevision(dir)) : undefined;
+  const specs = externalSpecs({
+    verifySecrets: options?.verifySecrets ?? false,
+    trustTargetConfig: options?.trustTargetConfig ?? false,
+    semgrepPacks,
+    npmEvidence: npmBefore !== undefined,
+  });
 
   const [builtinResult, ...externals] = await Promise.all([
     runBuiltins(dir, selection, config, options?.trustTargetConfig ?? false, changed),
@@ -493,8 +524,10 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
   }));
 
   const raw = outcomes.flatMap((o) => o.findings);
-  const findings = dedupeFindings(raw);
+  const findings = withConfidence(dedupeFindings(raw));
   const scanners = outcomes.map((o) => o.run);
+  const revision = await gitRevision(dir);
+  const npmAfter = npmBefore && externals.some(o => o.coveredNpmLock) ? await captureNpmEvidence(dir, revision) : undefined;
 
   return {
     repo: basename(dir),
@@ -508,15 +541,18 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
     degraded: outcomes.filter((o) => o.degraded).map((o) => o.run.name),
     skipped: outcomes.filter((o) => o.run.status === "skipped" && o.run.installHint).map((o) => o.run.name),
     scanners,
+    ...(npmAfter && npmBefore?.revision === npmAfter.revision && npmBefore.digest === npmAfter.digest ? { npmEvidence: npmAfter } : {}),
     durationMs: performance.now() - t0,
     filesScanned: builtinResult.filesScanned,
     coverage: buildCoverage({
       ...(selected?.ok ? { diff: { baseRef: selected.baseRef, mergeBase: selected.mergeBase, changedFiles: selected.files.length } } : {}),
       ...(selected && !selected.ok ? { fallbackReason: selected.reason } : {}),
-      revision: await gitRevision(dir),
+      revision,
       filesScanned: builtinResult.filesScanned,
       excluded: builtinResult.excluded,
       scanners,
+      targetConfig: options?.trustTargetConfig ? "honoured" : options?.targetConfigIgnoredBy === "flag" ? "ignored-flag" : options?.targetConfigIgnoredBy === "remote" ? "ignored-remote" : "ignored",
+      selection,
     }),
     project,
   };

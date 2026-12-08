@@ -53,10 +53,14 @@ The coverage statement, also rendered as the **Coverage** section of the HTML an
 | `fallbackReason` | string? | Set when `--diff` was given but a diff was impossible (not a git work tree, no commits, no default branch, git URL target); `mode` is then `full` |
 | `commitSha` | string? | Full `HEAD` sha; absent outside git |
 | `dirty` | boolean? | `true` when the work tree had uncommitted or untracked changes, so the scanned files are not exactly `commitSha`; absent outside git |
-| `filesScanned` | number | Files the built-in walker read (same as the top-level `filesScanned`) |
+| `builtinsRan` | boolean? | Whether any built-in rule family ran. Absent in older reports. When false, the counts from the built-in walker are not applicable and do not describe external scanners. |
+| `filesScanned` | number | Files the built-in walker read (same as the top-level `filesScanned`). Not a total across scanners. |
 | `excluded` | object | Files the built-in walker left out: `ignoreRules` (paths hidden by `exclude_paths`, `.aegisignore` or `.gitignore`; a hidden directory counts once), `oversized` (over 2 MiB), `binary` (binary extension or NUL byte), `other` (lockfiles, minified bundles, symlinks). Vendored and build directories (`node_modules`, `dist`, …) are not walked and not counted. In diff mode only changed files are counted |
-| `toolsRun` | string[] | Tools and built-in families whose status is not `skipped` (a `timeout` or `error` ran but is listed in `degraded`) |
-| `toolsSkipped` | object[] | `{ name, reason }` for every skipped tool: `not installed (<hint>)`, `disabled by …`, or a `diff mode: …` reason |
+| `toolsRun` | string[] | Tools and built-in families that ran and examined input: status not `skipped` and not `nothing-to-scan` (a `timeout` or `error` ran but is listed in `degraded`) |
+| `toolsSkipped` | object[] | `{ name, reason }` for every skipped tool: `not installed (<hint>)`, `disabled by --scanner-disable`, `not selected: --scanners lists only …`, `disabled by the target's aegis-rules.json` (only when that file was honoured), or a `diff mode: …` reason |
+| `toolsNothingToScan` | object[]? | `{ name, reason }` for every tool that ran but found no input of its kind (Trivy: no lockfile with packages and no IaC file; zizmor: no workflows). Absent in older reports |
+| `targetConfig` | string? | Whether the target's `aegis-rules.json`, `.aegisignore` and `.gitignore` were read: `honoured`, `ignored-flag` (`--ignore-target-config`), `ignored-remote` (cloned git URL) or `ignored`. Absent in older reports |
+| `scannerSelection` | object? | `{ only, disabled, enableAll }` from `--scanners` / `--scanner-disable` / `--scanner-enable-all`, when any was given |
 | `aegisVersion` | string? | Aegis version that produced the run |
 
 ### `tools[]`
@@ -65,7 +69,7 @@ The coverage statement, also rendered as the **Coverage** section of the HTML an
 |-------|------|---------|
 | `name` | string | `semgrep`, `trivy`, `trufflehog`, `zizmor`, `gitleaks`, `njsscan`, or a built-in family |
 | `version` | string | Tool version (`builtin` for the regex families, `not installed`, or `—` when disabled) |
-| `status` | string | `ok`, `cached`, `timeout`, `error`, or `skipped` |
+| `status` | string | `ok`, `cached`, `nothing-to-scan` (ran, but found no input of its kind; `detail` says what was missing), `timeout`, `error`, or `skipped` |
 | `durationMs` | number | Run time for this tool |
 | `detail` | string | What the tool was configured to do (rule packs, flags, verification on/off) |
 | `ruleCount` | number? | Built-in families only |
@@ -95,6 +99,8 @@ The coverage statement, also rendered as the **Coverage** section of the HTML an
 | `context` | string? | `test` or `example` when `file` is on such a path (see [Path context](#path-context)) |
 | `originalSeverity` | string? | The tool's or rule's severity before the path-context cap or a project-profile change; set only when one lowered it |
 | `projectNote` | string? | What the project profile says about where the finding sits, e.g. "this workflow publishes the container image ghcr.io/x/y" |
+| `confidence` | string? | `low` for a likely false positive or a test, example or docs path; `high` for exact evidence (a TruffleHog-verified secret, a Trivy match on an installed package version); otherwise the tool's own rating when it gives one (zizmor), else `medium`. Repetition across tools does not raise it |
+| `likelyFalsePositive` | string? | Why a built-in hint thinks the finding is a false positive: SHA-1 in a WebSocket handshake, a DER public key (an extension manifest `key`), a storage-key prefix, or an address in an HTML `placeholder=`. The finding is still reported, with `confidence: "low"` |
 
 ## Path context
 
@@ -135,7 +141,8 @@ Small companion file in each run directory, for cron jobs and dashboards that sh
 | `tools` | One entry per tool: `name`, `version`, `status`, plus `error`, `warning`, `installHint`, or `reason` (why a disabled tool was skipped) when set |
 | `degraded` | Tools that timed out or crashed |
 | `skipped` | Tools not installed |
-| `disabled` | Tools turned off by `--scanners` / `--scanner-disable` / `aegis-rules.json` |
+| `disabled` | Tools turned off by `--scanners` / `--scanner-disable` / an honoured `aegis-rules.json` (`tools[].reason` says which) |
+| `nothingToScan` | Tools that ran but found no input of their kind |
 | `warnings` | Tools that ran but reported problems of their own (`tools[].warning`) |
 | `coverage` | The document's `coverage` object, when present |
 

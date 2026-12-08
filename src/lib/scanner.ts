@@ -392,6 +392,7 @@ async function writeScannerCache(scanner: string, key: string, result: ScannerRe
 export type WrapOptions = {
   /** Overrides the tool's default budget from `SCANNER_BUDGETS`. */
   timeoutMs?: number;
+  fresh?: boolean;
 };
 
 /**
@@ -439,6 +440,9 @@ export async function wrapSemgrep(filePath: string, options?: SemgrepWrapOptions
 }
 
 export async function wrapTrivy(args: string[], options?: WrapOptions): Promise<ScannerResult> {
+  if (options?.fresh) {
+    return scannerRunner.runScannerWithTimeout([await resolveScanner("trivy"), ...args], options.timeoutMs ?? SCANNER_BUDGETS.trivy);
+  }
   const config = args.join("|");
   const { key, cached } = await readScannerCache("trivy", config, args);
 

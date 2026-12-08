@@ -1,10 +1,18 @@
+import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { buildEnv } from "../base.ts";
-import type { ProvisionResult } from "./types.ts";
+import { pythonBinDir, pythonToolEnv, type ProvisionResult } from "./types.ts";
 
 /**
  * Python-packaged scanners (Semgrep, zizmor) are installed at their manifest
  * pin with pipx, falling back to uv. Never via Homebrew: brew installs its
  * own latest, which would silently replace the pin.
+ *
+ * pipx and uv are pointed at the Aegis tool root (`<AEGIS_HOME>/bin/python`,
+ * see `pythonToolEnv`), so the commands land in `<tools>/python/bin` rather
+ * than `~/.local/bin`. One of pipx or uv must be installed; the install output
+ * names the one that was used, and the error says so when neither is found.
  */
 
 type AvailabilityResult = {
@@ -21,9 +29,9 @@ async function readStreamText(stream: ReadableStream<Uint8Array> | null | undefi
   return new Response(stream).text();
 }
 
-async function spawnCommand(argv: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+async function spawnCommand(argv: string[], extraEnv?: Record<string, string>): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   const proc = Bun.spawn(argv, {
-    env: buildEnv(),
+    env: { ...buildEnv(), ...extraEnv },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -40,18 +48,30 @@ export function extractVersion(output: string): string {
   return match?.[0] ?? output.trim();
 }
 
+/** The copy Aegis installed under the tool root, when there is one. */
+export function aegisPythonToolPath(name: string): string | null {
+  const local = join(pythonBinDir(), name);
+  return existsSync(local) ? local : null;
+}
+
 async function whichTool(name: string): Promise<string> {
   const result = await spawnCommand(["which", name]);
   return result.exitCode === 0 ? result.stdout : "";
 }
 
+/** The Aegis-installed copy first, then `PATH`. */
+async function locateTool(name: string): Promise<string> {
+  return aegisPythonToolPath(name) ?? (await whichTool(name));
+}
+
 export async function isPythonToolAvailable(name: string): Promise<AvailabilityResult> {
-  const path = await whichTool(name);
+  const local = aegisPythonToolPath(name);
+  const path = local ?? (await whichTool(name));
   if (!path) {
     return { available: false, version: "", path: "" };
   }
 
-  const versionResult = await spawnCommand([name, "--version"]);
+  const versionResult = await spawnCommand([local ?? name, "--version"]);
   if (versionResult.exitCode !== 0 || !versionResult.stdout) {
     return { available: false, version: "", path };
   }
@@ -59,30 +79,40 @@ export async function isPythonToolAvailable(name: string): Promise<AvailabilityR
   return { available: true, version: extractVersion(versionResult.stdout), path };
 }
 
+const MISSING = 127;
+
 export async function provisionPythonTool(name: string, version: string): Promise<ProvisionResult> {
   const available = await isPythonToolAvailable(name);
   if (available.available && available.version === version) {
-    return { success: true, toolPath: available.path };
+    return { success: true, toolPath: available.path, via: "already installed at the pin" };
   }
 
-  const pipx = await spawnCommand(["pipx", "install", `${name}==${version}`]).catch((e: unknown) => ({
-    exitCode: 127,
-    stdout: "",
-    stderr: e instanceof Error ? e.message : String(e),
-  }));
+  const env = pythonToolEnv();
+  await mkdir(env.PIPX_BIN_DIR!, { recursive: true, mode: 0o700 }).catch(() => {});
+  const spec = `${name}==${version}`;
+  const attempt = (argv: string[]) =>
+    spawnCommand(argv, env).catch((e: unknown) => ({
+      exitCode: MISSING,
+      stdout: "",
+      stderr: e instanceof Error ? e.message : String(e),
+    }));
+
+  const pipx = await attempt(["pipx", "install", spec]);
   if (pipx.exitCode === 0) {
-    const installedPath = await whichTool(name);
-    return { success: true, toolPath: installedPath || name };
+    return { success: true, toolPath: (await locateTool(name)) || name, via: `pipx install ${spec}` };
   }
 
-  const uv = await spawnCommand(["uv", "tool", "install", `${name}==${version}`]).catch((e: unknown) => ({
-    exitCode: 127,
-    stdout: "",
-    stderr: e instanceof Error ? e.message : String(e),
-  }));
+  const uv = await attempt(["uv", "tool", "install", spec]);
   if (uv.exitCode === 0) {
-    const installedPath = await whichTool(name);
-    return { success: true, toolPath: installedPath || name };
+    return { success: true, toolPath: (await locateTool(name)) || name, via: `uv tool install ${spec}` };
+  }
+
+  if (pipx.exitCode === MISSING && uv.exitCode === MISSING) {
+    return {
+      success: false,
+      toolPath: "",
+      error: `${name} needs pipx or uv to install, and neither was found on PATH. Install uv (https://docs.astral.sh/uv/getting-started/installation/) or pipx (https://pipx.pypa.io/), then run aegis tools install ${name} again.`,
+    };
   }
 
   const errors = [pipx.stderr, uv.stderr].filter(Boolean).join("\n");
@@ -91,6 +121,6 @@ export async function provisionPythonTool(name: string, version: string): Promis
   return {
     success: false,
     toolPath: "",
-    error: `Could not install ${name}==${version} with pipx or uv. Install one of them, or run: pipx install ${name}==${version}${suffix}`,
+    error: `Could not install ${spec} with pipx or uv. Install one of them, or run: pipx install ${spec}${suffix}`,
   };
 }

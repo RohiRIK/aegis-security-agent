@@ -1,6 +1,3 @@
-import { appendFileSync } from "node:fs";
-import { dirname } from "node:path";
-
 export type CommandResult = {
   exitCode: number;
   stdout: string;
@@ -123,26 +120,4 @@ export async function deleteFileIfExists(filePath: string): Promise<void> {
   if (await fileExists(filePath)) {
     await Bun.file(filePath).delete();
   }
-}
-
-export async function appendText(filePath: string, text: string): Promise<void> {
-  await ensureDir(dirname(filePath));
-  appendFileSync(filePath, text, { encoding: "utf-8" });
-}
-
-export function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'"'"'`)}'`;
-}
-
-export async function readStdinText(): Promise<string> {
-  return await Bun.stdin.text();
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-export function getString(record: Record<string, unknown>, key: string): string | undefined {
-  const value = record[key];
-  return typeof value === "string" ? value : undefined;
 }

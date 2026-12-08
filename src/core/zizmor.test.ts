@@ -210,14 +210,16 @@ describe("scanDirectory with zizmor", () => {
     }
   });
 
-  test("a repo with no workflows is a clean ok run, not a degraded one", async () => {
+  test("a repo with no workflows is a nothing-to-scan run, not ok and not degraded", async () => {
     const dir = await tempRepo();
     const { restore } = stubRun({ exitCode: 3, stdout: "", stderr: "fatal: no audit was performed\nerror: no inputs collected\n" });
     try {
       const report = await scanDirectory(dir, { locate: onlyZizmor });
       const z = report.scanners.find((s) => s.name === "zizmor")!;
-      expect(z.status).toBe("ok");
+      expect(z.status).toBe("nothing-to-scan");
       expect(z.detail).toContain("no GitHub Actions workflows");
+      expect(report.coverage!.toolsRun).not.toContain("zizmor");
+      expect(report.coverage!.toolsNothingToScan!.map((t) => t.name)).toContain("zizmor");
       expect(z.error).toBeUndefined();
       expect(report.degraded).toEqual([]);
     } finally {
@@ -235,7 +237,7 @@ describe("scanDirectory with zizmor", () => {
     try {
       const report = await scanDirectory(dir, { locate: onlyZizmor });
       const z = report.scanners.find((s) => s.name === "zizmor")!;
-      expect(z.status).toBe("ok");
+      expect(z.status).toBe("nothing-to-scan");
       expect(z.warning).toContain("1 workflow/action file(s) could not be parsed");
     } finally {
       restore();
