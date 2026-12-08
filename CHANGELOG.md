@@ -12,6 +12,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`aegis --version` (also `-V` and `aegis version`) now prints the commit** in the form `<version> (<commit>)`, for example `1.0.0 (4939905)`, or `<version> (commit unknown)` when no commit can be determined. Scripts or tools that parse the bare version from this output need to accept the suffix. (#33)
 - **Scanner tools now live under `<AEGIS_HOME>/bin`** (default `~/.aegis/bin`; `AEGIS_TOOLS_DIR` still overrides the tool root). Semgrep and zizmor are installed with pipx or uv into `python/bin` under the tool root (by default `<AEGIS_HOME>/bin/python/bin`). As before, one of pipx or uv must be installed. Before, Trivy and TruffleHog went to `~/.aegis/bin` and Semgrep and zizmor to pipx's or uv's default location (usually `~/.local/bin`). A Semgrep or zizmor already on `PATH` at the pinned version is still used, but copies installed earlier elsewhere may need `aegis tools install` again to be provisioned under the new tool root. If you set `AEGIS_HOME` to something other than `~/.aegis`, Trivy and TruffleHog installed earlier under `~/.aegis/bin` are no longer found; run `aegis tools install` again or set `AEGIS_TOOLS_DIR=~/.aegis/bin`. `aegis tools install` now also requires `AEGIS_HOME` to be private when the tools go in the default `<AEGIS_HOME>/bin` (that is, when `AEGIS_TOOLS_DIR` is not set): it creates a missing one at `0700` and tightens an empty one (or one holding only `bin`, when neither is group- or other-writable); any other `AEGIS_HOME` that is not private, including a group- or other-writable one, is refused with an error that names the folder and how to fix it (for a group- or other-accessible folder, its mode and `chmod 700 <dir>`). (#33)
 
+## [1.0.1](https://github.com/RohiRIK/aegis-security-agent/compare/aegis-security-agent-v1.0.0...aegis-security-agent-v1.0.1) (2026-12-08)
+
+
+### Features
+
+* add a Hermes Agent plugin ([d0019ac](https://github.com/RohiRIK/aegis-security-agent/commit/d0019ac4162023a647d28787d9a8f71088bc42ae))
+* **catalog:** save and verify private report integrity ([c692cc2](https://github.com/RohiRIK/aegis-security-agent/commit/c692cc278eae160c8dde7c4936b64bc5d1eaea74))
+* **cli:** add private scan history and multi-run integrity timeline ([73c08f2](https://github.com/RohiRIK/aegis-security-agent/commit/73c08f2970fa9b2c8cb40e133c5632a5702d8e85))
+* **compare:** verify root npm dependency fixes with revision-bound evidence ([ebd5fbf](https://github.com/RohiRIK/aegis-security-agent/commit/ebd5fbffeb759ca306d84b8f039aca1a0150c835))
+* **review:** add provenance, evidence triage, and private drafts ([12c375f](https://github.com/RohiRIK/aegis-security-agent/commit/12c375fafde9613a6381664901b3a05b4e509a8d))
+* verify and review evidence across saved Aegis scans ([f34ff32](https://github.com/RohiRIK/aegis-security-agent/commit/f34ff32b92177a3fc2af9f128b4f394e9e612aff))
+
+
+### Bug Fixes
+
+* address review of the first-run QA fixes ([4b0c52f](https://github.com/RohiRIK/aegis-security-agent/commit/4b0c52f2a852c931a3cdb7c87226b1ed7264c49f))
+* address round 2 review of the first-run QA fixes ([0ffcf98](https://github.com/RohiRIK/aegis-security-agent/commit/0ffcf9844fa191e80165b1d9efb627838b9fbb8c))
+* first-run friction in catalog, tools, version, triage, drafts, coverage and compare ([4939905](https://github.com/RohiRIK/aegis-security-agent/commit/493990561348027e22f815738f6693210ad2a72d))
+* first-run friction in catalog, tools, version, triage, drafts, coverage and compare ([edc29ae](https://github.com/RohiRIK/aegis-security-agent/commit/edc29ae141d237458b32a1a5e51778ad4ac6d9ca))
+* piped output, Semgrep version check, Claude settings outside .claude/, rule false positives; add project profile ([bf44d02](https://github.com/RohiRIK/aegis-security-agent/commit/bf44d02094b2775630e80576f5626d31c5f235fb))
+* **report:** clarify coverage for external-only scans ([53918d5](https://github.com/RohiRIK/aegis-security-agent/commit/53918d5482d88136e9a8b604b00ec44c9e7ac4c1))
+* **report:** clarify coverage for external-only scans ([89dd57a](https://github.com/RohiRIK/aegis-security-agent/commit/89dd57a82407768d78635c80ed7c54b52ce512b1))
+* **report:** verify catalog bytes before rendering ([c48cdb0](https://github.com/RohiRIK/aegis-security-agent/commit/c48cdb09e5e3a2a78066fcbb89d6d4871857ddfe))
+
+
+### Miscellaneous Chores
+
+* **release:** ship first-run QA fixes as 1.0.1 ([5ab8956](https://github.com/RohiRIK/aegis-security-agent/commit/5ab89563e3d442b05af7fe8eea7167a78c4d4992))
+
 ## [1.0.0](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.0.0) (2026-12-04)
 
 Aegis 1.0 is a scan-and-report tool. One command runs Semgrep, Trivy, TruffleHog and zizmor next to 129 built-in rules, and writes one de-duplicated `aegis/v2` report (JSON, HTML, Markdown, SARIF) with CWE and OWASP Top 10 labels. It never blocks, gates or approves anything: `aegis scan` exits `0` whenever the scan ran.
