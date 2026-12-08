@@ -151,6 +151,7 @@ function parseTool(raw: unknown): ScannerRun {
     ...(optStr(t.installHint) ? { installHint: optStr(t.installHint)! } : {}),
     ...(optStr(t.error) ? { error: optStr(t.error)! } : {}),
     ...(optStr(t.warning) ? { warning: optStr(t.warning)! } : {}),
+    ...(Number.isSafeInteger(t.outputSchemaVersion) && Number(t.outputSchemaVersion) > 0 ? { outputSchemaVersion: Number(t.outputSchemaVersion) } : {}),
   };
 }
 

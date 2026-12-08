@@ -3,7 +3,7 @@ import { basename } from "node:path";
 
 import { changedFilesSince, gitRevision, runGit } from "../lib/git.ts";
 import { captureNpmEvidence } from "./npm-capture.ts";
-import { npmLock, trivyCoveredNpm } from "../report/npm-evidence.ts";
+import { npmLock, trivyCoveredNpm, trivyOutputSchema } from "../report/npm-evidence.ts";
 import {
   SCANNER_BUDGETS,
   SEMGREP_CONFIGS,
@@ -289,6 +289,7 @@ async function runExternal(
   const result = await run();
   const emptyNote = spec.nothingToScan?.(result);
   const { status, error } = emptyNote ? { status: "ok", error: undefined } : classifyResult(tool, result);
+  const outputSchemaVersion = tool === "trivy" && status === "ok" ? trivyOutputSchema(result.stdout) : undefined;
   const failed = status === "error" || status === "timeout";
   const findings = failed || emptyNote ? [] : spec.parse(result.stdout, dir);
   const warning = failed ? undefined : spec.warnings?.(result.stdout, dir, result.stderr);
@@ -301,6 +302,7 @@ async function runExternal(
       detail: emptyNote ?? detail,
       ...(error ? { error } : {}),
       ...(warning ? { warning } : {}),
+      ...(outputSchemaVersion !== undefined ? { outputSchemaVersion } : {}),
     },
     findings,
     degraded: failed,

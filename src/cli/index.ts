@@ -11,6 +11,7 @@ const HELP_TEXT = [
   `    ${c.cyan("report")}   ${c.dim("Render a catalogued scan as html, md, sarif or json")}`,
   `    ${c.cyan("history")}  ${c.dim("List private saved scan references")}`,
   `    ${c.cyan("compare")}  ${c.dim("Inspect a timeline of selected saved scans")}`,
+  `    ${c.cyan("review")}   ${c.dim("Inspect provenance, prioritize findings, or draft a private note")}`,
   `    ${c.cyan("tools")}    ${c.dim("Install (at pinned versions), show the status of, or remove scanner tools")}`,
   `    ${c.cyan("help")}     ${c.dim("Show this help, or aegis help <command> for one command")}`,
   "",
@@ -57,6 +58,11 @@ const SCAN_HELP_TEXT = [
 /** Prints one command's help (with the banner) and returns its exit code. */
 async function printCommandHelp(command: string): Promise<number> {
   switch (command) {
+    case "review": {
+      const { REVIEW_HELP } = await import("./review.ts");
+      println(REVIEW_HELP);
+      return 0;
+    }
     case "history":
     case "compare": {
       const { HISTORY_HELP, COMPARE_HELP } = await import("./history.ts");
@@ -127,6 +133,11 @@ async function main(): Promise<number> {
       if (wantsHelp(args)) return await printCommandHelp(command);
       const { runHistory, runCompare } = await import("./history.ts");
       return await (command === "history" ? runHistory(args) : runCompare(args));
+    }
+    case "review": {
+      if (wantsHelp(args)) return await printCommandHelp("review");
+      const { runReview } = await import("./review.ts");
+      return await runReview(args);
     }
     case "scan": {
       if (wantsHelp(args)) return await printCommandHelp("scan");

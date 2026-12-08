@@ -33,6 +33,10 @@ test("private history lists runs without finding data; comparison keeps the chan
     expect(compared.out.indexOf(refs[0]!)).toBeLessThan(compared.out.indexOf(refs[1]!));
     expect(compared.out).toContain("integrity-mismatch");
     expect(compared.out.match(/Inconclusive/g)).toHaveLength(2);
+    const unverifiedReview = await run("review", "triage", refs[1]!);
+    expect(unverifiedReview.code).toBe(1);
+    expect(unverifiedReview.out).toBe("");
+    expect(unverifiedReview.err).toContain("integrity-mismatch");
     expect((await run("compare", refs[0]!, refs[0]!)).code).toBe(2);
     expect((await run("compare")).code).toBe(2);
   } finally { await rm(root, { recursive: true, force: true }); }

@@ -19,6 +19,8 @@ export type ScannerRun = {
   error?: string;
   /** Set when the tool ran but reported problems of its own (e.g. Semgrep files it could only partly parse). */
   warning?: string;
+  /** Native output schema number, not a ruleset or advisory DB version. */
+  outputSchemaVersion?: number;
 };
 
 export type ScanReport = {

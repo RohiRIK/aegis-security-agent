@@ -16,7 +16,7 @@ if [ "$1" = --version ]; then printf 'Version: 0.70.0\\n'; exit 0; fi
 for dir do :; done
 if [ "$AEGIS_TEST_SKIP_TARGET" = yes ]; then printf '%s\\n' '{"Results":[]}'; exit 0; fi
 if grep -q '"1.0.0"' "$dir/package-lock.json"; then
-  printf '%s\\n' '{"Results":[{"Class":"lang-pkgs","Type":"npm","Target":"package-lock.json","Vulnerabilities":[{"VulnerabilityID":"CVE-2099-1234","Severity":"HIGH","PkgName":"example-package","InstalledVersion":"1.0.0","FixedVersion":"1.0.1"}]}]}'
+  printf '%s\\n' '{"SchemaVersion":2,"Results":[{"Class":"lang-pkgs","Type":"npm","Target":"package-lock.json","Vulnerabilities":[{"VulnerabilityID":"CVE-2099-1234","Severity":"HIGH","PkgName":"example-package","Title":"DO-NOT-COPY-RAW-SCANNER-TEXT","InstalledVersion":"1.0.0","FixedVersion":"1.0.1"}]}]}'
 else
   printf '%s\\n' '{"Results":[{"Class":"lang-pkgs","Type":"npm","Target":"package-lock.json"}]}'
 fi
@@ -36,6 +36,15 @@ fi
     }
     const scan = async (skip = false) => JSON.parse(await run([process.execPath, cli, "scan", repo, "--scanners", "trivy", "--summary"], skip ? { AEGIS_TEST_SKIP_TARGET: "yes" } : {})).catalogPath.slice(home.length + 1) as string;
     await save("1.0.0"); const before = await scan();
+    const source = JSON.parse(await run([process.execPath, cli, "review", "provenance", before]));
+    expect(source.result.tools.find((t: { scanner: string }) => t.scanner === "trivy")).toMatchObject({ outputSchemaVersion: 2, advisoryDatabaseRevision: "unknown" });
+    const ranked = JSON.parse(await run([process.execPath, cli, "review", "triage", before]));
+    expect(ranked.result[0]).toMatchObject({ ordinal: 1, evidence: "revision-bound lockfile and scanner", relevance: "production reachability unknown" });
+    const draft = await run([process.execPath, cli, "review", "note", before, "1"]);
+    expect(draft).toContain("private review only");
+    expect(draft).toContain("1.0.1");
+    expect(draft).not.toContain("DO-NOT-COPY-RAW-SCANNER-TEXT");
+    expect(draft).not.toContain(repo);
     await save("1.0.1"); const after = await scan();
     const comparable = await run([process.execPath, cli, "compare", before, after]);
     expect(comparable).toContain("Fix evidence found");

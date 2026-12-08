@@ -48,6 +48,14 @@ export function trivyCoveredNpm(stdout: string): boolean {
   } catch { return false; }
 }
 
+export function trivyOutputSchema(stdout: string): number | undefined {
+  try {
+    const value: unknown = JSON.parse(stdout);
+    const v = record(value) ? value.SchemaVersion : undefined;
+    return typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : undefined;
+  } catch { return undefined; }
+}
+
 const cleanNpm = (doc: AegisReportDocument) => doc.coverage?.mode === "full" && doc.coverage.dirty === false &&
   doc.npmEvidence !== undefined && doc.npmEvidence.revision === doc.coverage.commitSha && !doc.degraded.includes("trivy") && !doc.skipped.includes("trivy") &&
   doc.tools.filter(t => t.name === "trivy").length === 1 && doc.tools.some(t => t.name === "trivy" && t.status === "ok");
