@@ -44,6 +44,23 @@ jobs:
       - name: Build
         run: bun run build
 
+  packed-staged:
+    name: Packed staged check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bash scripts/check-packed-staged.sh
+
   docs-sync:
     name: docs-sync
     runs-on: ubuntu-latest

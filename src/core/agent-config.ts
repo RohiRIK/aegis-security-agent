@@ -91,6 +91,8 @@ export function agentConfigKind(path: string, content?: string): AgentConfigKind
 const RULES: Record<string, AgentConfigRule> = Object.fromEntries(AGENT_CONFIG_RULES.map((r) => [r.id, r]));
 
 export type AgentConfigScanOptions = {
+  /** Allow inline rule suppressions (default true). */
+  useInlineIgnores?: boolean;
   /** Pins every finding to one severity (`aegis-rules.json` `severity`). */
   severityPin?: Severity;
   /** Cap per rule per file (default 5). */
@@ -128,7 +130,7 @@ class Emitter {
     const key = `${ruleId}:${line ?? 0}`;
     if (this.seen.has(key)) return;
     this.seen.add(key);
-    if (line != null && this.lines[line - 1]?.includes(IGNORE_MARKER)) return;
+    if (this.options.useInlineIgnores !== false && line != null && this.lines[line - 1]?.includes(IGNORE_MARKER)) return;
 
     const fullId = `${AGENT_CONFIG_SCANNER}/${ruleId}`;
     const max = this.options.maxMatchesPerRulePerFile ?? 5;

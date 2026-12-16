@@ -36,6 +36,24 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
 - Colour: ANSI colour codes are written only when stdout is a terminal. `NO_COLOR` (any non-empty value) turns them off, and `FORCE_COLOR` (anything but empty or `0`) turns them on, for example in a CI log that renders colour.
 - Help goes to stdout and exits 0. Errors and progress go to stderr. Machine-readable output (`scan --json`, `scan --summary`, `report`) is the only thing on stdout.
 
+## Staged check
+
+`aegis check --staged [--json]` reads the regular-file Git blobs selected
+for the commit, not their working-tree counterparts. It checks whole staged
+text files, not just added lines. Binary files are counted as out of scope and
+deleted files are ignored. Unmerged or unsupported entries, unreadable content
+and budget limits make coverage incomplete.
+
+This initial profile runs only built-in rules, with no external tools, network
+downloads, target rule overrides or Git hooks installed. Dependency advisory
+and language-pack coverage are not included. The command leaves the working
+tree and index unchanged.
+
+Exit codes: **0** passed this profile; **1** high/critical finding (blocked);
+**2** invalid usage; **3** incomplete coverage. If a run has both a blocking
+finding and coverage gaps, exit 1 takes precedence and JSON retains the gaps.
+The existing diff scan is unchanged and is not a substitute for staged checking.
+
 ## `aegis scan --help`
 
 ```
