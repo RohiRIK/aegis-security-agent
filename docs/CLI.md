@@ -54,6 +54,21 @@ Exit codes: **0** passed this profile; **1** high/critical finding (blocked);
 finding and coverage gaps, exit 1 takes precedence and JSON retains the gaps.
 The existing diff scan is unchanged and is not a substitute for staged checking.
 
+### Opt-in pre-commit hook
+
+Run `aegis hook install --launcher /absolute/path/to/aegis` from the root of
+a regular Git checkout. Use a stable, trusted Aegis launcher from outside the
+checkout, not a one-off npm cache path. The hook uses the absolute Bun and Aegis
+paths so Git clients need not find Bun on PATH. If either moves, commits fail
+until you reinstall the hook or remove it.
+
+The installer does not overwrite existing hooks, follow an alternate hooks
+directory, or support linked worktrees or submodules. If you already have a
+hook manager, integrate `aegis check --staged` using that manager instead.
+Aegis only installs the hook when asked. The hook never downloads anything or
+changes code, and a blocked or incomplete check prevents the commit. To remove
+it, inspect the file and delete only the Aegis-managed pre-commit hook.
+
 ## `aegis scan --help`
 
 ```
