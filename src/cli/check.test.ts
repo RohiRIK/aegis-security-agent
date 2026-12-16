@@ -77,3 +77,24 @@ test("out-of-budget text does not pass", async () => {
   git(repo, "add", "--", "too-long.txt");
   expect((await stagedCheck(repo)).status).toBe("incomplete");
 });
+
+test("staged npm metadata advertises a pack but never reports unrun checks as coverage", async () => {
+  const repo = fixture();
+  writeFileSync(join(repo, "package.json"), '{"name":"fixture","private":true}\n');
+  git(repo, "add", "--", "package.json");
+  const normal = await stagedCheck(repo);
+  expect(normal.status).toBe("passed");
+  expect(normal.packs).toContainEqual({ id: "npm-advisory", required: false, status: "not-run",
+    scope: "staged-npm-dependency-metadata" });
+  const required = await stagedCheck(repo, ["npm-advisory"]);
+  expect(required.status).toBe("incomplete");
+  expect(required.packs[1]?.required).toBe(true);
+  expect(required.gaps).toContainEqual({ reason: "required pack npm-advisory did not run" });
+});
+
+test("a required unavailable pack remains incomplete even on an empty index", async () => {
+  const repo = fixture();
+  const required = await stagedCheck(repo, ["npm-advisory"]);
+  expect(required.status).toBe("incomplete");
+  expect(required.packs[0]?.status).toBe("complete");
+});

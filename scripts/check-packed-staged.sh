@@ -52,3 +52,19 @@ test "$incomplete" = 3
 grep -q '"status":"incomplete"' "$tmp/incomplete.json"
 test "$(git rev-list --count HEAD)" = 1
 echo "Packed staged check: clean passed, staged finding blocked, incomplete reported."
+
+git restore --staged unresolved.txt
+printf '%s\n' '{"name":"aegis-fixture","private":true}' > package.json
+git add package.json
+"$cli" check --staged --json > "$tmp/builtin-only.json"
+grep -q '"id":"npm-advisory","required":false,"status":"not-run"' "$tmp/builtin-only.json"
+set +e
+"$cli" check --staged --json --require-pack=npm-advisory > "$tmp/required-pack.json"
+required_pack=$?
+"$cli" check --staged --require-pack unknown-pack > "$tmp/unknown-pack.log" 2>&1
+unknown_pack=$?
+set -e
+test "$required_pack" = 3
+test "$unknown_pack" = 2
+grep -q '"id":"npm-advisory","required":true,"status":"not-run"' "$tmp/required-pack.json"
+echo "Packed staged check: unrun npm coverage is explicit and mandatory absence does not pass."

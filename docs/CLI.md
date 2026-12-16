@@ -54,6 +54,14 @@ Exit codes: **0** passed this profile; **1** high/critical finding (blocked);
 finding and coverage gaps, exit 1 takes precedence and JSON retains the gaps.
 The existing diff scan is unchanged and is not a substitute for staged checking.
 
+Staged JSON reports include per-pack coverage. When npm dependency metadata
+changes, `npm-advisory` is reported as not run: detection is not a scan.
+Pass `--require-pack npm-advisory` to make that absence return exit 3 rather
+than passing the built-in-only profile. The offline npm adapter is not shipped
+yet. An unknown pack identifier is a usage error. Only explicit arguments
+set pack requirements; staged repository settings cannot change them. The
+installed hook currently enforces the built-in profile only.
+
 ### Opt-in pre-commit hook
 
 Run `aegis hook install --launcher /absolute/path/to/aegis` from the root of
