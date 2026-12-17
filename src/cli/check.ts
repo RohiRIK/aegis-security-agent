@@ -1,3 +1,4 @@
+import { describeStagedNpmLock, isNpmLockPath, sha256, type NpmLockInput } from "../core/staged-npm-evidence.ts";
 import { getStagedPackCoverage, isStagedPack, missingRequiredPacks, type PackCoverage, type StagedPack } from "../core/staged-coverage.ts";
 import { gitArgv, safeGitEnv } from "../lib/git.ts";
 import { spawnTracked } from "../lib/scanner.ts";
@@ -32,6 +33,7 @@ type CheckResult = {
   binaryExcluded: number;
   gaps: Gap[];
   packs: PackCoverage[];
+  npmInputEvidence?: { stagedDiffSha256: string; locks: NpmLockInput[] };
   findings: CheckFinding[];
 };
 
@@ -98,6 +100,7 @@ export async function stagedCheck(cwd: string, required: readonly StagedPack[] =
   const result: CheckResult = { schema: "aegis/staged-check-v1", profile: "builtin-text",
     status: "incomplete", scanned: 0, binaryExcluded: 0, gaps: [], packs: [], findings: [] };
   const seen = new Map<string, string>();
+  const npmLocks: NpmLockInput[] = [];
   let changedPaths: string[] = [];
   const findings: NormalizedFinding[] = [];
   const scripts = new Set<string>();
@@ -135,6 +138,7 @@ export async function stagedCheck(cwd: string, required: readonly StagedPack[] =
         result.gaps.push({ path, reason: "staged content is not UTF-8 text" });
         continue;
       }
+      if (isNpmLockPath(path)) npmLocks.push(describeStagedNpmLock(path, oid, bytes, content));
       result.scanned++;
       if (content.split("\n").some((line) => line.length > MAX_LINE)) {
         result.gaps.push({ path, reason: "one or more lines exceed the built-in scan limit" });
@@ -152,6 +156,8 @@ export async function stagedCheck(cwd: string, required: readonly StagedPack[] =
     if (capped.length) result.gaps.push({ reason: "some findings were capped" });
     if (!Buffer.from(initial).equals(Buffer.from(await stagedDiff()))) {
       result.gaps.push({ reason: "staging changed during the check; run it again" });
+    } else if (npmLocks.length) {
+      result.npmInputEvidence = { stagedDiffSha256: sha256(initial), locks: npmLocks };
     }
   } catch (error) {
     result.gaps.push({ reason: error instanceof Error ? error.message : "could not complete the staged check" });
