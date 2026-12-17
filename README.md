@@ -9,9 +9,9 @@
 [![npm version](https://img.shields.io/npm/v/aegis-security-agent.svg)](https://www.npmjs.com/package/aegis-security-agent)
 [![MIT license](https://img.shields.io/badge/license-MIT-245C56.svg)](LICENSE)
 
-**The owl sees. You decide.** Aegis reports findings. It does not apply fixes, approve changes, or fail CI because a finding exists.
+**The owl sees. You decide.** `aegis scan` is report-only. For a local gate, use the separate, opt-in [Aegis Shield](#aegis-shield-opt-in) before committing. Neither mode applies fixes.
 
-[Quick start](#quick-start) · [Read the report](#read-the-report) · [Use it from an agent](#use-it-from-an-agent) · [Documentation](#documentation)
+[Quick start](#quick-start) · [Aegis Shield](#aegis-shield-opt-in) · [Read the report](#read-the-report) · [Use it from an agent](#use-it-from-an-agent) · [Documentation](#documentation)
 
 ## Quick start
 
@@ -27,6 +27,18 @@ aegis report latest
 ```
 
 The first command installs Aegis. The second provisions the four core scanners. The last command reads the saved scan; it doesn't scan again. No server or container runtime is required.
+
+## Aegis Shield (opt-in)
+
+Shield is available in Aegis 1.1.0 and development builds, not in 1.0.x. It checks what Git will commit, not your unstaged edits:
+
+```bash
+aegis check --staged
+```
+
+A high or critical finding returns exit 1. Incomplete required coverage returns exit 3 rather than passing. The [optional pre-commit hook](docs/CLI.md#opt-in-pre-commit-hook) is installed only when you ask, preserves existing hooks and runs the built-in text checks without downloading anything.
+
+For npm advisories, choose the built-in matcher with a separately prepared, authenticated snapshot, or use a trusted installed Trivy with a prepared database. Neither mode downloads during the check. Use the built-in matcher for `npm-shrinkwrap.json` with Trivy 0.70.0: that version was verified on `package-lock.json`, but the shrinkwrap check returned incomplete. npm advisory checks are not enabled by the stock hook. [Offline npm options and coverage](docs/CLI.md#offline-npm-advisory-check).
 
 ## What gets scanned
 
@@ -53,7 +65,7 @@ aegis report latest --min-severity high --limit 20
 aegis report latest --format html -o aegis-report.html
 ```
 
-Use Markdown for a quick review, HTML for a shareable report, JSON for automation, or SARIF for tooling that consumes static-analysis results. Aegis does not return a nonzero exit code on findings. Bad inputs, runs that cannot start, and tool failures with `--strict-tools` are separate from finding severity. If you want a CI gate, define it in your pipeline against the report. [Output formats and exit codes](docs/CLI.md).
+Use Markdown for a quick review, HTML for a shareable report, JSON for automation, or SARIF for tooling that consumes static-analysis results. `aegis scan` does not return a nonzero exit code merely because it found something. Bad inputs, runs that cannot start, and tool failures with `--strict-tools` are separate from finding severity. If you want a CI gate, define it in your pipeline against the report. [Output formats and exit codes](docs/CLI.md).
 
 ## Use it from an agent
 
@@ -83,7 +95,7 @@ hermes plugins enable aegis
 
 ## Upgrading from 0.x
 
-Version 1.0 replaces the old enforcement harness with a report-only scanner. Existing reports remain readable; Aegis no longer installs hooks or plugins into projects. Review any old Aegis hook or OpenCode plugin entries before removing them, and keep entries used by other tools. Replace old policy-based CI gating with a step that reads the report. See the [changelog](CHANGELOG.md) for release details.
+Version 1.0 retired the old enforcement harness. Existing reports remain readable, and normal scans still do not install hooks. Shield's dedicated hook installer is opt-in and does not replace existing hooks. Review any old Aegis hook or OpenCode plugin entries before removing them, and keep entries used by other tools. CI policy can still read the report independently. See the [changelog](CHANGELOG.md) for release details.
 
 ## Documentation
 

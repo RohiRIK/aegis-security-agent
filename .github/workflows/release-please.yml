@@ -14,9 +14,12 @@ on:
         required: true
         type: string
 
+# Least privilege for the workflow token: no step here uses it to write. Release
+# Please acts with the rohirik-release App token minted below, the checkout steps
+# set persist-credentials: false, and npm publish uses NPM_TOKEN. The publish does
+# not use provenance, so id-token is not needed.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   release-please:
@@ -24,10 +27,41 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # Release PRs and tags made with the default GITHUB_TOKEN never trigger other
+      # workflows, so the required `test` and `docs-sync` checks would not run on
+      # the Release PR. A token from the rohirik-release GitHub App does trigger
+      # them. There is deliberately no fallback to github.token: a release PR that
+      # silently gets no CI is the problem this step fixes, so a missing credential
+      # fails the run with a clear message instead.
+      - name: Check release App credentials
+        env:
+          RELEASE_APP_CLIENT_ID: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          missing=""
+          [ -n "$RELEASE_APP_CLIENT_ID" ] || missing="$missing variable RELEASE_APP_CLIENT_ID"
+          [ -n "$RELEASE_APP_PRIVATE_KEY" ] || missing="$missing secret RELEASE_APP_PRIVATE_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error title=Release App credentials missing::Missing:${missing}. Add them under Settings > Secrets and variables > Actions (see CONTRIBUTING.md, Releases)."
+            exit 1
+          fi
+
+      - name: Create release App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          # Ask for only what Release Please needs (open/update the release PR,
+          # create the tag and GitHub Release) instead of everything the App has.
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Release Please
         uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
         id: release
         with:
+          token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 

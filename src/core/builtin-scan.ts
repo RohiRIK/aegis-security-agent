@@ -36,6 +36,8 @@ import { taxonomyFor } from "./rule-taxonomy.ts";
  */
 
 export type BuiltinScanOptions = {
+  /** Allow inline rule suppressions (default true). */
+  useInlineIgnores?: boolean;
   /** Files larger than this are skipped outright (default 2 MiB). */
   maxFileBytes?: number;
   /** Lines longer than this are skipped (minified bundles) (default 2000). */
@@ -386,7 +388,7 @@ export function scanContent(
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i] as string;
       if (line.length === 0 || line.length > maxLineLength) continue;
-      if (line.includes(IGNORE_MARKER)) continue;
+      if (options?.useInlineIgnores !== false && line.includes(IGNORE_MARKER)) continue;
 
       for (const rule of rules) {
         rule.regex.lastIndex = 0;
@@ -471,6 +473,7 @@ export function scanAgentConfigFile(
   const startedAt = timings ? performance.now() : 0;
   const scanOptions: AgentConfigScanOptions = {
     severityPin: options?.severityOverrides?.["agent-config"],
+    useInlineIgnores: options?.useInlineIgnores,
     maxMatchesPerRulePerFile: options?.maxMatchesPerRulePerFile ?? DEFAULTS.maxMatchesPerRulePerFile,
     onCapped: (ruleId, omitted) => capped?.push({ ruleId, file: path, omitted }),
   };

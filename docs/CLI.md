@@ -36,6 +36,66 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
 - Colour: ANSI colour codes are written only when stdout is a terminal. `NO_COLOR` (any non-empty value) turns them off, and `FORCE_COLOR` (anything but empty or `0`) turns them on, for example in a CI log that renders colour.
 - Help goes to stdout and exits 0. Errors and progress go to stderr. Machine-readable output (`scan --json`, `scan --summary`, `report`) is the only thing on stdout.
 
+## Staged check
+
+`aegis check --staged [--json]` reads the regular-file Git blobs selected
+for the commit, not their working-tree counterparts. It checks whole staged
+text files, not just added lines. Binary files are counted as out of scope and
+deleted files are ignored. Unmerged or unsupported entries, unreadable content
+and budget limits make coverage incomplete.
+
+The default staged profile runs only built-in text rules. It never downloads
+anything, installs a hook, or applies target-specific overrides. Optional npm
+advisory scanning is described below; other language packs are not included.
+Neither mode changes the working tree or Git index.
+
+Exit codes: **0** passed this profile; **1** high/critical finding (blocked);
+**2** invalid usage; **3** incomplete coverage. If a run has both a blocking
+finding and coverage gaps, exit 1 takes precedence and JSON retains the gaps.
+The existing diff scan is unchanged and is not a substitute for staged checking.
+
+### Offline npm advisory check
+
+Choose how to check dependencies from the Staged Git index:
+
+- **Built-in:** add `--npm-cache /absolute/cache --npm-manifest-sha256 SHA256`.
+  No separate scanner or runtime dependency is installed. This uses a prepared,
+  authenticated local advisory snapshot, not a live registry audit.
+- **Installed Trivy:** add `--npm-engine trivy --npm-trivy /absolute/trivy
+  --npm-cache /absolute/trivy-cache`. Use a trusted binary and a fresh local
+  Trivy database outside the checkout. Aegis isolates the staged lockfile and
+  disables updates, telemetry, and repository-supplied scanner settings.
+
+Selecting either engine makes its coverage mandatory. Neither downloads a
+database or falls back to the other engine. If coverage is incomplete, the
+check cannot pass. Without an engine, the JSON pack remains `not-run`; the
+optional `--require-pack npm-advisory` then returns exit 3. The installed hook
+continues to use text rules only.
+
+Both modes intentionally cover canonical public npm registry entries in
+staged version-3 lockfiles. In the tested Trivy 0.70.0, `package-lock.json`
+was covered but `npm-shrinkwrap.json` returned incomplete. For shrinkwrap,
+select the built-in matcher; there is no silent fallback. Workspaces, aliases, prerelease versions, unsupported
+lock formats, or a changed manifest without a matching staged lock are not
+treated as clean. JSON includes the engine and a digest of the staged input, not
+a guarantee about unstaged files or the freshness of upstream advisories.
+See [Offline npm evidence](./STAGED-NPM-EVIDENCE.md) for the data format.
+
+### Opt-in pre-commit hook
+
+Run `aegis hook install --launcher /absolute/path/to/aegis` from the root of
+a regular Git checkout. Use a stable, trusted Aegis launcher from outside the
+checkout, not a one-off npm cache path. The hook uses the absolute Bun and Aegis
+paths so Git clients need not find Bun on PATH. If either moves, commits fail
+until you reinstall the hook or remove it.
+
+The installer does not overwrite existing hooks, follow an alternate hooks
+directory, or support linked worktrees or submodules. If you already have a
+hook manager, integrate `aegis check --staged` using that manager instead.
+Aegis only installs the hook when asked. The hook never downloads anything or
+changes code, and a blocked or incomplete check prevents the commit. To remove
+it, inspect the file and delete only the Aegis-managed pre-commit hook.
+
 ## `aegis scan --help`
 
 ```

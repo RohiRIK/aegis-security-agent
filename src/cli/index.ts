@@ -8,6 +8,8 @@ const HELP_TEXT = [
   "",
   `  ${c.bold("Commands")}`,
   `    ${c.cyan("scan")}     ${c.dim("Run the scanners on a directory or git URL and catalog the report (never blocks)")}`,
+  `    ${c.cyan("check")}    ${c.dim("Check only staged Git content with built-in rules")}`,
+  `    ${c.cyan("hook")}     ${c.dim("Opt in to the staged pre-commit check")}`,
   `    ${c.cyan("report")}   ${c.dim("Render a catalogued scan as html, md, sarif or json")}`,
   `    ${c.cyan("history")}  ${c.dim("List private saved scan references")}`,
   `    ${c.cyan("compare")}  ${c.dim("Inspect a timeline of selected saved scans")}`,
@@ -58,6 +60,16 @@ const SCAN_HELP_TEXT = [
 /** Prints one command's help (with the banner) and returns its exit code. */
 async function printCommandHelp(command: string): Promise<number> {
   switch (command) {
+    case "hook": {
+      const { HOOK_HELP } = await import("./hook.ts");
+      println(HOOK_HELP);
+      return 0;
+    }
+    case "check": {
+      const { CHECK_HELP } = await import("./check.ts");
+      println(CHECK_HELP);
+      return 0;
+    }
     case "review": {
       const { REVIEW_HELP } = await import("./review.ts");
       println(REVIEW_HELP);
@@ -139,6 +151,16 @@ async function main(): Promise<number> {
       if (wantsHelp(args)) return await printCommandHelp("review");
       const { runReview } = await import("./review.ts");
       return await runReview(args);
+    }
+    case "hook": {
+      if (wantsHelp(args)) return await printCommandHelp("hook");
+      const { runHook } = await import("./hook.ts");
+      return await runHook(args);
+    }
+    case "check": {
+      if (wantsHelp(args)) return await printCommandHelp("check");
+      const { runCheck } = await import("./check.ts");
+      return await runCheck(args);
     }
     case "scan": {
       if (wantsHelp(args)) return await printCommandHelp("scan");
