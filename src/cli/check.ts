@@ -1,3 +1,5 @@
+import { prepareStagedTrivy } from "../core/staged-npm-trivy.ts";
+import { loadBuiltinNpmCache, matchStagedNpm, stagedManifestAgrees } from "../core/staged-npm-builtin.ts";
 import { describeStagedNpmLock, isNpmLockPath, sha256, type NpmLockInput } from "../core/staged-npm-evidence.ts";
 import { getStagedPackCoverage, isStagedPack, missingRequiredPacks, type PackCoverage, type StagedPack } from "../core/staged-coverage.ts";
 import { gitArgv, safeGitEnv } from "../lib/git.ts";
@@ -6,12 +8,14 @@ import { scanPath, scanContent, scanAgentConfigFile, type CappedMatches } from "
 import { applyPathContext } from "../core/path-context.ts";
 import type { NormalizedFinding } from "../core/findings.ts";
 
-export const CHECK_HELP = `Usage: aegis check --staged [--json] [--require-pack <id>]
+export const CHECK_HELP = `Usage: aegis check --staged [--json] [--require-pack <id>] [--npm-engine builtin|trivy]
 
 Check staged Git blobs with Aegis's built-in rules. No working-tree reads,
-external tool downloads, hooks installed, or code changes. Language packs and
-dependency scanning are not part of this built-in profile. The optional
-coverage requirement accepts builtin-text or npm-advisory (not yet runnable).
+external tool downloads, hooks installed, or code changes. Select the built-in
+offline npm matcher with --npm-engine builtin --npm-cache <absolute-dir>
+--npm-manifest-sha256 <digest>, or use an installed Trivy with --npm-engine
+trivy --npm-cache <absolute-dir> --npm-trivy <absolute-executable>.
+Without an engine, npm is not run. Neither engine updates its cache.
 
 Exit: 0 passed · 1 blocked on high/critical · 2 usage · 3 incomplete coverage`;
 
@@ -22,6 +26,7 @@ const MAX_LINE = 2000;
 const SCAN_OPTIONS = { useInlineIgnores: false };
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
+type NpmOptions = { directory: string } & ({id: "builtin"; pin: string} | {id: "trivy"; binary: string});
 type Gap = { path?: string; reason: string };
 type Entry = { path: string; oid: string };
 type CheckFinding = { path: string; line?: number; rule: string; severity: NormalizedFinding["severity"]; message: string };
@@ -33,6 +38,7 @@ type CheckResult = {
   binaryExcluded: number;
   gaps: Gap[];
   packs: PackCoverage[];
+  npmEngine?: { id: NpmOptions["id"]; manifestSha256?: string };
   npmInputEvidence?: { stagedDiffSha256: string; locks: NpmLockInput[] };
   findings: CheckFinding[];
 };
@@ -96,11 +102,13 @@ function entries(raw: string): { files: Entry[]; gaps: Gap[]; paths: string[] } 
   return { files, gaps, paths };
 }
 
-export async function stagedCheck(cwd: string, required: readonly StagedPack[] = []): Promise<CheckResult> {
+export async function stagedCheck(cwd: string, required: readonly StagedPack[] = [], npm?: NpmOptions): Promise<CheckResult> {
   const result: CheckResult = { schema: "aegis/staged-check-v1", profile: "builtin-text",
     status: "incomplete", scanned: 0, binaryExcluded: 0, gaps: [], packs: [], findings: [] };
   const seen = new Map<string, string>();
   const npmLocks: NpmLockInput[] = [];
+  let npmStatus: PackCoverage["status"] = npm ? "incomplete" : "not-run";
+  const npmFindings: CheckFinding[] = [];
   let changedPaths: string[] = [];
   const findings: NormalizedFinding[] = [];
   const scripts = new Set<string>();
@@ -154,7 +162,47 @@ export async function stagedCheck(cwd: string, required: readonly StagedPack[] =
       if (content !== undefined) findings.push(...scanAgentConfigFile(path, content, SCAN_OPTIONS, undefined, capped, true).findings);
     }
     if (capped.length) result.gaps.push({ reason: "some findings were capped" });
+    if (npm) {
+      result.npmEngine = { id: npm.id };
+      npmStatus = "incomplete";
+      try {
+        const root = UTF8.decode(await git(cwd, ["rev-parse", "--show-toplevel"], 4096)).replace(/\r?\n$/, "");
+        const cache = npm.id === "builtin" ? await loadBuiltinNpmCache(root, npm.directory, npm.pin) : null;
+        const trivy = npm.id === "trivy" ? await prepareStagedTrivy(root, npm.binary, npm.directory) : null;
+        if (cache) result.npmEngine.manifestSha256 = cache.manifestSha256;
+        // A changed manifest without its matching changed lock cannot be called checked.
+        const unsupported = paths.some((path) => {
+          if (isNpmLockPath(path)) return !npmLocks.some((lock) => lock.path === path && lock.shape === "v3-root-entry");
+          if (!/(?:^|\/)package\.json$/.test(path)) return false;
+          const prefix = path.slice(0, -"package.json".length);
+          const manifest = seen.get(path);
+          const locks = npmLocks.filter((lock) => lock.path === prefix + "package-lock.json" ||
+            lock.path === prefix + "npm-shrinkwrap.json");
+          return manifest === undefined || locks.length !== 1 || locks[0]?.shape !== "v3-root-entry" ||
+            !stagedManifestAgrees(manifest, seen.get(locks[0].path)!);
+        });
+        const maxLocks = trivy ? 4 : 128;
+        let complete = npmLocks.length > 0 && npmLocks.length <= maxLocks && !unsupported;
+        for (const lock of npmLocks.slice(0, maxLocks)) {
+          if (lock.shape !== "v3-root-entry") continue;
+          const content = seen.get(lock.path)!;
+          const match = cache ? matchStagedNpm(content, cache.entries) :
+            await trivy!(lock.path.endsWith("npm-shrinkwrap.json") ? "npm-shrinkwrap.json" : "package-lock.json", content);
+          if (match.incomplete) complete = false;
+          for (const finding of match.findings) {
+            if (npmFindings.length === 2048) { complete = false; break; }
+            npmFindings.push({ path: lock.path, rule: finding.id, severity: finding.severity,
+              message: `${finding.name}@${finding.version} matches the ${npm.id} offline advisory snapshot` });
+          }
+        }
+        if (complete) npmStatus = "complete";
+      } catch {
+        result.gaps.push({ reason: "selected npm engine could not verify the cache, lockfile, or scan result" });
+      }
+    }
     if (!Buffer.from(initial).equals(Buffer.from(await stagedDiff()))) {
+      if (npm) npmStatus = "incomplete";
+      npmFindings.length = 0;
       result.gaps.push({ reason: "staging changed during the check; run it again" });
     } else if (npmLocks.length) {
       result.npmInputEvidence = { stagedDiffSha256: sha256(initial), locks: npmLocks };
@@ -163,13 +211,17 @@ export async function stagedCheck(cwd: string, required: readonly StagedPack[] =
     result.gaps.push({ reason: error instanceof Error ? error.message : "could not complete the staged check" });
   }
   result.packs = getStagedPackCoverage(changedPaths, required, result.gaps.length === 0);
+  const npmCoverage = result.packs.find((pack) => pack.id === "npm-advisory");
+  if (npm && npmCoverage) npmCoverage.status = npmStatus;
   for (const id of missingRequiredPacks(result.packs)) {
-    if (id !== "builtin-text") result.gaps.push({ reason: "required pack " + id + " did not run" });
+    if (id !== "builtin-text") result.gaps.push({ reason: "required pack " + id +
+      (npmCoverage?.status === "not-run" ? " did not run" : " did not complete") });
   }
   result.findings = findings.map(applyPathContext).map((f) => ({
     path: f.location?.file ?? "", ...(f.location?.startLine ? { line: f.location.startLine } : {}),
     rule: f.ruleId, severity: f.severity, message: f.message,
   }));
+  result.findings.push(...npmFindings);
   result.status = result.findings.some((f) => f.severity === "critical" || f.severity === "high")
     ? "blocked" : result.gaps.length ? "incomplete" : "passed";
   return result;
@@ -179,6 +231,7 @@ export async function runCheck(args: string[]): Promise<number> {
   let staged = false;
   let json = false;
   let invalid = false;
+  const npmArgs = new Map<string, string>();
   const require: StagedPack[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -188,23 +241,40 @@ export async function runCheck(args: string[]): Promise<number> {
       const value = arg === "--require-pack" ? args[++i] : arg.slice("--require-pack=".length);
       if (!value || !isStagedPack(value) || require.includes(value)) invalid = true;
       else require.push(value);
+    } else if (arg && /^--npm-(?:engine|cache|manifest-sha256|trivy)(?:=|$)/.test(arg)) {
+      const eq = arg.indexOf("=");
+      const key = eq === -1 ? arg : arg.slice(0, eq);
+      const value = eq === -1 ? args[++i] : arg.slice(eq + 1);
+      if (!value || value.startsWith("--") || npmArgs.has(key)) invalid = true;
+      else npmArgs.set(key, value);
     } else invalid = true;
+  }
+  let npm: NpmOptions | undefined;
+  if (npmArgs.size) {
+    const id = npmArgs.get("--npm-engine") ?? "builtin";
+    const directory = npmArgs.get("--npm-cache");
+    const pin = npmArgs.get("--npm-manifest-sha256");
+    const binary = npmArgs.get("--npm-trivy");
+    if (id === "builtin" && directory && pin && !binary) npm = { id, directory, pin };
+    else if (id === "trivy" && directory && binary && !pin) npm = { id, directory, binary };
+    else invalid = true;
   }
   if (!staged || invalid) {
     process.stderr.write(CHECK_HELP + "\n");
     return 2;
   }
-  const result = await stagedCheck(process.cwd(), require);
+  if (npm && !require.includes("npm-advisory")) require.push("npm-advisory");
+  const result = await stagedCheck(process.cwd(), require, npm);
   if (json) {
     process.stdout.write(JSON.stringify(result) + "\n");
   } else {
-    process.stdout.write(`Aegis staged: ${result.status} (${result.scanned} text files checked, ${result.binaryExcluded} binary files excluded; built-in rules only)\n`);
+    process.stdout.write(`Aegis staged: ${result.status} (${result.scanned} text files checked, ${result.binaryExcluded} binary files excluded)\n`);
     for (const { path, line, rule, severity, message } of result.findings) {
       process.stdout.write(`  ${severity.toUpperCase()} ${JSON.stringify(path)}${line ? ":" + line : ""} [${rule}] ${message}\n`);
     }
     for (const pack of result.packs) {
-      if (pack.status === "not-run") {
-        process.stdout.write("  " + pack.id + ": not run (no staged adapter available)\n");
+      if (pack.id === "npm-advisory") {
+        process.stdout.write("  " + pack.id + ": " + pack.status + (result.npmEngine ? " (" + result.npmEngine.id + ")" : "") + "\n");
       }
     }
     for (const { path, reason } of result.gaps) {

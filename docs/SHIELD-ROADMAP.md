@@ -8,7 +8,8 @@ flowchart LR
     A[Read the Git index] --> B[Built-in staged verdict]
     B --> C[Opt-in pre-commit hook]
     B --> D[Scanner pack contract and pinned cache]
-    D --> E[Language and infrastructure packs]
+    D --> N[Offline npm: built-in or installed Trivy]
+    N --> E[More language and infrastructure packs]
     A --> F[Reviewed dependency patch and rescan]
     D --> F
     B --> G[Packaged Git smoke: Linux and macOS]
@@ -28,6 +29,8 @@ flowchart LR
 | G | Pack/install the CLI artifact on Linux and macOS, then exercise it through actual Git commits with synthetic input. Measure repeat-run performance on a known small diff; target ≤5 seconds after preparation. |
 | H–I | Same local CLI and verdict for humans and skills. Optional CI integration and an install-free synthetic demo. Only a redacted receipt is intended for sharing. |
 
-The first slice is A–B and the G smoke. It does not install a hook in the
-user's repository, provision packs, or modify code. Keep TypeScript/Bun until
-measurements identify a packaging or runtime bottleneck.
+The npm slice supports two opt-in engines: a built-in matcher with authenticated
+prepared data, and installed Trivy with a prepared database. It does not
+provision data, change the default hook, or apply a fix. Next is node F,
+followed by broader pack coverage. Keep TypeScript/Bun until measurements
+identify a packaging or runtime bottleneck.

@@ -114,3 +114,58 @@ test("npm input evidence binds to the staged lockfile, not its working-tree repl
   expect(different.npmInputEvidence?.locks[0]).toMatchObject({ shape: "unsupported" });
   expect(different.packs[1]?.status).toBe("not-run");
 });
+
+async function npmCache(entries: unknown[], now = Date.now()) {
+  const { sha256 } = await import("../core/staged-npm-evidence.ts");
+  const directory = mkdtempSync(join(tmpdir(), "aegis-npm-cache-"));
+  repos.push(directory);
+  const payload = Buffer.from(JSON.stringify({schema: "aegis/npm-advisories-v1", entries}));
+  const manifest = Buffer.from(JSON.stringify({schema: "aegis/offline-npm-cache-v1", payloadSha256: sha256(payload),
+    payloadBytes: payload.length, preparedAtMs: now - 1000, expiresAtMs: now + 60_000}));
+  writeFileSync(join(directory, "manifest.json"), manifest);
+  writeFileSync(join(directory, "advisories.json"), payload);
+  return { id: "builtin" as const, directory, pin: sha256(manifest) };
+}
+
+function npmLock(version: string, options: {alias?: string; declared?: string} = {}) {
+  const name = options.alias ?? "example-fixture";
+  return JSON.stringify({lockfileVersion: 3, packages: {
+    "": { dependencies: {"example-fixture": options.declared ?? version} },
+    "node_modules/example-fixture": { name, version, resolved: "https://registry.npmjs.org/" + name + "/-/" + name + "-" + version + ".tgz" },
+  }});
+}
+
+test("built-in npm matcher blocks staged entries and ignores the unstaged replacement", async () => {
+  const repo = fixture(), path = join(repo, "package-lock.json");
+  const cache = await npmCache([{ id: "FIXTURE-1", name: "example-fixture", from: "1.0.0", fixed: "1.1.0", severity: "high" }]);
+  writeFileSync(path, npmLock("1.0.0"));
+  git(repo, "add", "package-lock.json");
+  writeFileSync(path, npmLock("1.1.0"));
+  const blocked = await stagedCheck(repo, ["npm-advisory"], cache);
+  expect(blocked.status).toBe("blocked");
+  expect(blocked.npmEngine).toEqual({id:"builtin", manifestSha256:cache.pin});
+  expect(blocked.findings).toContainEqual({path:"package-lock.json", rule:"FIXTURE-1", severity:"high",
+    message:"example-fixture@1.0.0 matches the builtin offline advisory snapshot"});
+  git(repo, "add", "package-lock.json");
+  const fixed = await stagedCheck(repo, ["npm-advisory"], cache);
+  expect(fixed.status).toBe("passed");
+  expect(fixed.packs[1]?.status).toBe("complete");
+});
+
+test("built-in npm matcher treats stale, mismatched, missing or unsupported evidence as incomplete", async () => {
+  const repo = fixture();
+  const cache = await npmCache([]);
+  const stale = await npmCache([], Date.now() - 120_000);
+  writeFileSync(join(repo, "package-lock.json"), npmLock("1.1.0"));
+  git(repo, "add", "package-lock.json");
+  for (const options of [stale, {...cache, pin:"f".repeat(64)}, {...cache, directory:repo}]) {
+    expect((await stagedCheck(repo, ["npm-advisory"], options)).status).toBe("incomplete");
+  }
+  writeFileSync(join(repo, "package.json"), '{"dependencies":{"example-fixture":"2.0.0"}}');
+  git(repo, "add", "package.json");
+  expect((await stagedCheck(repo, ["npm-advisory"], cache)).status).toBe("incomplete");
+  git(repo, "rm", "-f", "--cached", "package.json");
+  writeFileSync(join(repo, "package-lock.json"), npmLock("1.1.0", {alias:"other-package"}));
+  git(repo, "add", "package-lock.json");
+  expect((await stagedCheck(repo, ["npm-advisory"], cache)).status).toBe("incomplete");
+});

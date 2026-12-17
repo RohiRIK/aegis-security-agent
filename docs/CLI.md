@@ -44,30 +44,40 @@ text files, not just added lines. Binary files are counted as out of scope and
 deleted files are ignored. Unmerged or unsupported entries, unreadable content
 and budget limits make coverage incomplete.
 
-This initial profile runs only built-in rules, with no external tools, network
-downloads, target rule overrides or Git hooks installed. Dependency advisory
-and language-pack coverage are not included. The command leaves the working
-tree and index unchanged.
+The default staged profile runs only built-in text rules. It never downloads
+anything, installs a hook, or applies target-specific overrides. Optional npm
+advisory scanning is described below; other language packs are not included.
+Neither mode changes the working tree or Git index.
 
 Exit codes: **0** passed this profile; **1** high/critical finding (blocked);
 **2** invalid usage; **3** incomplete coverage. If a run has both a blocking
 finding and coverage gaps, exit 1 takes precedence and JSON retains the gaps.
 The existing diff scan is unchanged and is not a substitute for staged checking.
 
-Staged JSON reports include per-pack coverage. When npm dependency metadata
-changes, `npm-advisory` is reported as not run: detection is not a scan.
-Pass `--require-pack npm-advisory` to make that absence return exit 3 rather
-than passing the built-in-only profile. The offline npm adapter is not shipped
-yet. An unknown pack identifier is a usage error. Only explicit arguments
-set pack requirements; staged repository settings cannot change them. The
-installed hook currently enforces the built-in profile only.
+### Offline npm advisory check
 
-For staged npm lockfiles read successfully, JSON also contains input evidence:
-a staged-diff digest and per-lockfile Git object and SHA-256. It is emitted only
-when the staged diff still matches at the end of the check. Version 3 with a
-root package entry is recognized; unsupported or malformed shapes do not become
-coverage. Evidence is local metadata, not a public receipt, authenticity proof,
-advisory result, or indication that repo contents were sent anywhere.
+Choose how to check dependencies from the Staged Git index:
+
+- **Built-in:** add `--npm-cache /absolute/cache --npm-manifest-sha256 SHA256`.
+  No separate scanner or runtime dependency is installed. This uses a prepared,
+  authenticated local advisory snapshot, not a live registry audit.
+- **Installed Trivy:** add `--npm-engine trivy --npm-trivy /absolute/trivy
+  --npm-cache /absolute/trivy-cache`. Use a trusted binary and a fresh local
+  Trivy database outside the checkout. Aegis isolates the staged lockfile and
+  disables updates, telemetry, and repository-supplied scanner settings.
+
+Selecting either engine makes its coverage mandatory. Neither downloads a
+database or falls back to the other engine. If coverage is incomplete, the
+check cannot pass. Without an engine, the JSON pack remains `not-run`; the
+optional `--require-pack npm-advisory` then returns exit 3. The installed hook
+continues to use text rules only.
+
+Both modes intentionally cover canonical public npm registry entries in
+staged version-3 lockfiles. Workspaces, aliases, prerelease versions, unsupported
+lock formats, or a changed manifest without a matching staged lock are not
+treated as clean. JSON includes the engine and a digest of the staged input, not
+a guarantee about unstaged files or the freshness of upstream advisories.
+See [Offline npm evidence](./STAGED-NPM-EVIDENCE.md) for the data format.
 
 ### Opt-in pre-commit hook
 
