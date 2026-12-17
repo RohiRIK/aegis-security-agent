@@ -1,14 +1,16 @@
+import { getStagedPackCoverage, isStagedPack, missingRequiredPacks, type PackCoverage, type StagedPack } from "../core/staged-coverage.ts";
 import { gitArgv, safeGitEnv } from "../lib/git.ts";
 import { spawnTracked } from "../lib/scanner.ts";
 import { scanPath, scanContent, scanAgentConfigFile, type CappedMatches } from "../core/builtin-scan.ts";
 import { applyPathContext } from "../core/path-context.ts";
 import type { NormalizedFinding } from "../core/findings.ts";
 
-export const CHECK_HELP = `Usage: aegis check --staged [--json]
+export const CHECK_HELP = `Usage: aegis check --staged [--json] [--require-pack <id>]
 
 Check staged Git blobs with Aegis's built-in rules. No working-tree reads,
 external tool downloads, hooks installed, or code changes. Language packs and
-dependency scanning are not part of this built-in profile.
+dependency scanning are not part of this built-in profile. The optional
+coverage requirement accepts builtin-text or npm-advisory (not yet runnable).
 
 Exit: 0 passed · 1 blocked on high/critical · 2 usage · 3 incomplete coverage`;
 
@@ -29,6 +31,7 @@ type CheckResult = {
   scanned: number;
   binaryExcluded: number;
   gaps: Gap[];
+  packs: PackCoverage[];
   findings: CheckFinding[];
 };
 
@@ -69,16 +72,18 @@ async function git(cwd: string, args: string[], maxBytes: number): Promise<Uint8
   }
 }
 
-function entries(raw: string): { files: Entry[]; gaps: Gap[] } {
+function entries(raw: string): { files: Entry[]; gaps: Gap[]; paths: string[] } {
   const files: Entry[] = [];
   const gaps: Gap[] = [];
-  if (raw === "") return { files, gaps };
+  const paths: string[] = [];
+  if (raw === "") return { files, gaps, paths };
   const records = raw.split("\0");
   if (records.pop() !== "" || records.length % 2) throw new Error("Unexpected staged index format");
   for (let i = 0; i < records.length; i += 2) {
     const meta = /^:[0-7]{6} ([0-7]{6}) [0-9a-f]{40,64} ([0-9a-f]{40,64}) ([ADMTUXB])$/.exec(records[i]!);
     const path = records[i + 1]!;
     if (!meta || !path) throw new Error("Unexpected staged index entry");
+    paths.push(path);
     if (meta[3] === "D") continue;
     if (!/^(A|M|T)$/.test(meta[3]!) || !/^100(644|755)$/.test(meta[1]!) || /^0+$/.test(meta[2]!)) {
       gaps.push({ path, reason: "unsupported or unmerged index entry" });
@@ -86,13 +91,14 @@ function entries(raw: string): { files: Entry[]; gaps: Gap[] } {
     }
     files.push({ path, oid: meta[2]! });
   }
-  return { files, gaps };
+  return { files, gaps, paths };
 }
 
-export async function stagedCheck(cwd: string): Promise<CheckResult> {
+export async function stagedCheck(cwd: string, required: readonly StagedPack[] = []): Promise<CheckResult> {
   const result: CheckResult = { schema: "aegis/staged-check-v1", profile: "builtin-text",
-    status: "incomplete", scanned: 0, binaryExcluded: 0, gaps: [], findings: [] };
+    status: "incomplete", scanned: 0, binaryExcluded: 0, gaps: [], packs: [], findings: [] };
   const seen = new Map<string, string>();
+  let changedPaths: string[] = [];
   const findings: NormalizedFinding[] = [];
   const scripts = new Set<string>();
   const capped: CappedMatches[] = [];
@@ -100,7 +106,8 @@ export async function stagedCheck(cwd: string): Promise<CheckResult> {
     "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=none", "--"], 1024 * 1024);
   try {
     const initial = await stagedDiff();
-    const { files, gaps } = entries(UTF8.decode(initial));
+    const { files, gaps, paths } = entries(UTF8.decode(initial));
+    changedPaths = paths;
     result.gaps.push(...gaps);
     if (files.length > MAX_FILES) result.gaps.push({ reason: `more than ${MAX_FILES} staged files` });
     let total = 0;
@@ -149,6 +156,10 @@ export async function stagedCheck(cwd: string): Promise<CheckResult> {
   } catch (error) {
     result.gaps.push({ reason: error instanceof Error ? error.message : "could not complete the staged check" });
   }
+  result.packs = getStagedPackCoverage(changedPaths, required, result.gaps.length === 0);
+  for (const id of missingRequiredPacks(result.packs)) {
+    if (id !== "builtin-text") result.gaps.push({ reason: "required pack " + id + " did not run" });
+  }
   result.findings = findings.map(applyPathContext).map((f) => ({
     path: f.location?.file ?? "", ...(f.location?.startLine ? { line: f.location.startLine } : {}),
     rule: f.ruleId, severity: f.severity, message: f.message,
@@ -159,18 +170,36 @@ export async function stagedCheck(cwd: string): Promise<CheckResult> {
 }
 
 export async function runCheck(args: string[]): Promise<number> {
-  if (!args.includes("--staged") || args.some((arg) => arg !== "--staged" && arg !== "--json") ||
-      args.length !== new Set(args).size) {
+  let staged = false;
+  let json = false;
+  let invalid = false;
+  const require: StagedPack[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--staged" && !staged) staged = true;
+    else if (arg === "--json" && !json) json = true;
+    else if (arg === "--require-pack" || arg?.startsWith("--require-pack=")) {
+      const value = arg === "--require-pack" ? args[++i] : arg.slice("--require-pack=".length);
+      if (!value || !isStagedPack(value) || require.includes(value)) invalid = true;
+      else require.push(value);
+    } else invalid = true;
+  }
+  if (!staged || invalid) {
     process.stderr.write(CHECK_HELP + "\n");
     return 2;
   }
-  const result = await stagedCheck(process.cwd());
-  if (args.includes("--json")) {
+  const result = await stagedCheck(process.cwd(), require);
+  if (json) {
     process.stdout.write(JSON.stringify(result) + "\n");
   } else {
     process.stdout.write(`Aegis staged: ${result.status} (${result.scanned} text files checked, ${result.binaryExcluded} binary files excluded; built-in rules only)\n`);
     for (const { path, line, rule, severity, message } of result.findings) {
       process.stdout.write(`  ${severity.toUpperCase()} ${JSON.stringify(path)}${line ? ":" + line : ""} [${rule}] ${message}\n`);
+    }
+    for (const pack of result.packs) {
+      if (pack.status === "not-run") {
+        process.stdout.write("  " + pack.id + ": not run (no staged adapter available)\n");
+      }
     }
     for (const { path, reason } of result.gaps) {
       process.stdout.write(`  coverage: ${path ? JSON.stringify(path) + ": " : ""}${reason}\n`);
