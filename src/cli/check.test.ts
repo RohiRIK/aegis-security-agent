@@ -169,3 +169,16 @@ test("built-in npm matcher treats stale, mismatched, missing or unsupported evid
   git(repo, "add", "package-lock.json");
   expect((await stagedCheck(repo, ["npm-advisory"], cache)).status).toBe("incomplete");
 });
+
+test("missing transitive npm entry cannot pass a required pack and does not downgrade independent text coverage", async () => {
+  const repo = fixture();
+  const cache = await npmCache([]);
+  const lock = JSON.parse(npmLock("1.1.0"));
+  lock.packages["node_modules/example-fixture"].dependencies = {"missing-fixture":"1.0.0"};
+  writeFileSync(join(repo, "package-lock.json"), JSON.stringify(lock));
+  git(repo, "add", "package-lock.json");
+  const result = await stagedCheck(repo, ["npm-advisory"], cache);
+  expect(result.status).toBe("incomplete");
+  expect(result.packs.map((p) => p.status)).toEqual(["complete", "incomplete"]);
+  expect(result.gaps).toContainEqual({path:"package-lock.json",reason:"staged npm lock has unresolved required dependency entries"});
+});

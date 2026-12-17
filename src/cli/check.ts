@@ -109,6 +109,7 @@ export async function stagedCheck(cwd: string, required: readonly StagedPack[] =
   const npmLocks: NpmLockInput[] = [];
   let npmStatus: PackCoverage["status"] = npm ? "incomplete" : "not-run";
   const npmFindings: CheckFinding[] = [];
+  const npmGraphGaps: Gap[] = [];
   let changedPaths: string[] = [];
   const findings: NormalizedFinding[] = [];
   const scripts = new Set<string>();
@@ -189,6 +190,9 @@ export async function stagedCheck(cwd: string, required: readonly StagedPack[] =
           const match = cache ? matchStagedNpm(content, cache.entries) :
             await trivy!(lock.path.endsWith("npm-shrinkwrap.json") ? "npm-shrinkwrap.json" : "package-lock.json", content);
           if (match.incomplete) complete = false;
+          if (match.unresolvedRequired) npmGraphGaps.push({
+            path: lock.path, reason: "staged npm lock has unresolved required dependency entries",
+          });
           for (const finding of match.findings) {
             if (npmFindings.length === 2048) { complete = false; break; }
             npmFindings.push({ path: lock.path, rule: finding.id, severity: finding.severity,
@@ -203,6 +207,7 @@ export async function stagedCheck(cwd: string, required: readonly StagedPack[] =
     if (!Buffer.from(initial).equals(Buffer.from(await stagedDiff()))) {
       if (npm) npmStatus = "incomplete";
       npmFindings.length = 0;
+      npmGraphGaps.length = 0;
       result.gaps.push({ reason: "staging changed during the check; run it again" });
     } else if (npmLocks.length) {
       result.npmInputEvidence = { stagedDiffSha256: sha256(initial), locks: npmLocks };
@@ -211,6 +216,7 @@ export async function stagedCheck(cwd: string, required: readonly StagedPack[] =
     result.gaps.push({ reason: error instanceof Error ? error.message : "could not complete the staged check" });
   }
   result.packs = getStagedPackCoverage(changedPaths, required, result.gaps.length === 0);
+  result.gaps.push(...npmGraphGaps);
   const npmCoverage = result.packs.find((pack) => pack.id === "npm-advisory");
   if (npm && npmCoverage) npmCoverage.status = npmStatus;
   for (const id of missingRequiredPacks(result.packs)) {
