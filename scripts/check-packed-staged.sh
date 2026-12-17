@@ -5,21 +5,28 @@ trap 'rm -rf -- "$tmp"' EXIT
 npm pack --pack-destination "$tmp" --silent
 packages=("$tmp"/*.tgz)
 test "${#packages[@]}" -eq 1
-mkdir -p "$tmp/install" "$tmp/repo"
-npm --prefix "$tmp/install" install --ignore-scripts --no-audit --no-fund "${packages[0]}"
-cli="$tmp/install/node_modules/.bin/aegis"
+prefix="$tmp/permanent Aegis's install"
+mkdir -p "$prefix" "$tmp/repo"
+npm --prefix "$prefix" install --ignore-scripts --no-audit --no-fund "${packages[0]}"
+cli="$prefix/node_modules/.bin/aegis"
 "$cli" --version
 cd "$tmp/repo"
 git init -q
 git config user.name "Aegis fixture"
 git config user.email "fixture@example.invalid"
-git config core.hooksPath "$tmp/repo/.git/hooks"
-printf '#!/bin/sh\nexec "%s" check --staged\n' "$cli" > .git/hooks/pre-commit
-chmod 700 .git/hooks/pre-commit
+"$cli" hook install --launcher "$cli"
+test -x .git/hooks/pre-commit
+cp .git/hooks/pre-commit "$tmp/original-hook"
+if "$cli" hook install --launcher "$cli"; then
+  echo "Installer accepted an existing hook" >&2
+  exit 1
+fi
+cmp .git/hooks/pre-commit "$tmp/original-hook"
 printf 'safe\n' > staged.txt
 git add staged.txt
 printf '%s\n' '-----BEGIN PRIVATE KEY-----' 'fake-fixture-only' '-----END PRIVATE KEY-----' > staged.txt
-git commit -qm "safe staged commit"
+git_only="$(dirname "$(command -v git)")"
+PATH="$git_only:/usr/bin:/bin" git commit -qm "safe staged commit"
 git add staged.txt
 printf 'safe in working tree only\n' > staged.txt
 if git commit -qm "must be blocked"; then
