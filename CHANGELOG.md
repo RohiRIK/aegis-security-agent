@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Allow staged npm advisory checks through a dependency-free built-in matcher
   or explicitly selected, preinstalled Trivy. Both use prepared local data
   without downloading anything at check time; missing evidence cannot pass.
+- Report incomplete staged npm coverage if either engine sees an unresolved
+  required dependency or an orphaned nested lock entry.
 
 ## [1.0.1](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.0.1) (2026-12-08)
 

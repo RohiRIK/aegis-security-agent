@@ -47,7 +47,7 @@ export async function prepareStagedTrivy(root: string, binary: string, cache: st
       now - updated > 7 * 24 * 60 * 60 * 1000 || !(await lstat(join(db, "db", "trivy.db"))).isFile()) throw new Error();
   return async (lockName: "package-lock.json" | "npm-shrinkwrap.json", content: string) => {
     const input = stagedRegistryPackages(content);
-    if (input.packages.length === 0) return { findings: [], incomplete: true };
+    if (input.packages.length === 0) return { findings: [], incomplete: true, unresolvedRequired: input.unresolvedRequired };
     const dir = await mkdtemp(join(tempBase, "aegis-trivy-staged-"));
     try {
       const path = join(dir, lockName);
@@ -66,7 +66,7 @@ export async function prepareStagedTrivy(root: string, binary: string, cache: st
       try { if (await proc.exited !== 0) throw new Error(); } finally { clearTimeout(timer); }
       const report: unknown = JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(await readBounded(out, 24 * 1024 * 1024)));
       const parsed = parseStagedTrivy(report, input.packages, lockName);
-      return { findings: parsed.findings, incomplete: input.incomplete || parsed.incomplete };
+      return { findings: parsed.findings, incomplete: input.incomplete || parsed.incomplete, unresolvedRequired: input.unresolvedRequired };
     } finally {
       await rm(dir, {recursive: true, force: true});
     }

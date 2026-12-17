@@ -37,6 +37,10 @@ tested adapter version; other versions that cannot provide the expected
 evidence do not pass. At most four changed lockfiles are sent to Trivy per
 check. The built-in path has no Trivy dependency.
 
-Both adapters deliberately report incomplete coverage for unsupported
-inputs rather than claiming a clean result. Neither route uses the other as
+Both adapters share the same required-dependency graph check. A missing locked
+dependency, missing required peer, or orphaned nested entry is incomplete even
+if the advisory engine can scan other entries. Uninstalled optional dependencies
+are not required. This is a structural check of the supported lockfile
+inventory, not an npm install or a validation of every dependency range.
+Neither adapter claims a clean result for unsupported inputs. Neither route uses the other as
 a silent fallback. See [CLI](./CLI.md#offline-npm-advisory-check) for selection.

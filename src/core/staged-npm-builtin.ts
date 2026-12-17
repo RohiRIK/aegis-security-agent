@@ -70,37 +70,86 @@ export async function loadBuiltinNpmCache(root: string, directory: string, pin: 
   return { entries, manifestSha256: verification.manifestSha256 };
 }
 
-/** Small, offline matcher. Anything outside canonical registry lock entries stays incomplete. */
-export function stagedRegistryPackages(text: string): { packages: { name: string; version: string }[]; incomplete: boolean } {
+const MAX_MODULE_DEPTH = 24;
+const NODE_MODULES = "node_modules/";
+const validName = (name: string): boolean => name.length <= 214 && component.test(name);
+
+/**
+ * Verify the required edges of the supported node_modules layout. Walk from
+ * the closest npm installation location toward the root. No I/O or registry
+ * resolution, and no claims about unsupported workspace/alias layouts.
+ */
+function requiredEdgesResolve(
+  owners: ReadonlyMap<string, {entry: RecordValue; ancestors: string[]}>,
+): boolean {
+  let edges = 0;
+  for (const [path, {entry, ancestors}] of owners) {
+    const declarations = path === ""
+      ? ["dependencies", "devDependencies", "peerDependencies"] as const
+      : ["dependencies", "peerDependencies"] as const;
+    const optional = entry.optionalDependencies;
+    const peerMeta = entry.peerDependenciesMeta;
+    if ((optional !== undefined && !record(optional)) || (peerMeta !== undefined && !record(peerMeta))) return false;
+    if (record(optional) && Object.entries(optional).some(([name, spec]) => !validName(name) || typeof spec !== "string" || !spec.trim())) return false;
+
+    for (const section of declarations) {
+      const deps = entry[section];
+      if (deps === undefined) continue;
+      if (!record(deps)) return false;
+      for (const [name, spec] of Object.entries(deps)) {
+        if (++edges > 50_000 || !validName(name) || typeof spec !== "string" || !spec.trim()) return false;
+        // Optional dependencies override regular declarations of the same
+        // name. A peer is optional only when its peer metadata says so.
+        if (section === "dependencies" && record(optional) && Object.hasOwn(optional, name)) continue;
+        if (section === "peerDependencies" && record(peerMeta) && Object.hasOwn(peerMeta, name)) {
+          const meta = peerMeta[name];
+          if (!record(meta) || (meta.optional !== undefined && typeof meta.optional !== "boolean")) return false;
+          if (meta.optional === true) continue;
+        }
+        // A non-root peer is satisfied beside or above its consumer, not by
+        // a private copy nested under the consuming package.
+        const locations = section === "peerDependencies" && path !== "" ? ancestors.slice(1) : ancestors;
+        if (!locations.some((parent) => owners.has((parent ? parent + "/" : "") + NODE_MODULES + name))) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** Anything outside canonical registry lock entries stays incomplete. */
+export function stagedRegistryPackages(text: string): {
+  packages: { name: string; version: string }[]; incomplete: boolean; unresolvedRequired: boolean;
+} {
   const doc: unknown = JSON.parse(text);
   if (!record(doc) || doc.lockfileVersion !== 3 || !record(doc.packages) ||
       !Object.hasOwn(doc.packages, "") || !record(doc.packages[""])) throw new Error();
   let incomplete = false;
-  const root = doc.packages[""];
-  for (const section of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
-    const deps = root[section];
-    if (deps === undefined) continue;
-    if (!record(deps) || Object.keys(deps).some((name) => name.length > 214 || !component.test(name) ||
-        !Object.hasOwn(doc.packages as RecordValue, "node_modules/" + name))) incomplete = true;
-  }
+  const owners = new Map<string, {entry: RecordValue; ancestors: string[]}>([["", {entry:doc.packages[""], ancestors:[""]}]]);
   const packages: { name: string; version: string }[] = [];
   const paths = Object.keys(doc.packages);
   if (paths.length > 12_000) throw new Error();
   for (const path of paths) {
     if (path === "") continue;
-    const match = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)$/.exec(path);
-    const name = match?.[1];
+    const parts = path.length <= 4096 && path.startsWith(NODE_MODULES)
+      ? path.slice(NODE_MODULES.length).split("/" + NODE_MODULES) : [];
+    const name = parts.at(-1);
     const pkg = doc.packages[path];
-    if (!name || name.length > 214 || !component.test(name) || !record(pkg) ||
+    if (!name || parts.length > MAX_MODULE_DEPTH || !parts.every(validName) || !record(pkg) ||
         (pkg.name !== undefined && pkg.name !== name) || pkg.link || pkg.inBundle ||
         typeof pkg.version !== "string" || !version.test(pkg.version) || typeof pkg.resolved !== "string" ||
         pkg.resolved !== "https://registry.npmjs.org/" + name + "/-/" + name.split("/").at(-1) + "-" + pkg.version + ".tgz") {
       incomplete = true;
       continue;
     }
+    const ancestors = parts.map((_, i) => NODE_MODULES + parts.slice(0, i + 1).join("/" + NODE_MODULES)).reverse();
+    ancestors.push("");
+    owners.set(path, {entry:pkg, ancestors});
     packages.push({name, version: pkg.version});
   }
-  return {packages, incomplete};
+  // Each nested install slot must also have its enclosing package represented.
+  const orphaned = [...owners.values()].some(({ancestors}) => ancestors.slice(1).some((parent) => !owners.has(parent)));
+  const unresolvedRequired = orphaned || !requiredEdgesResolve(owners);
+  return {packages, incomplete: incomplete || unresolvedRequired, unresolvedRequired};
 }
 
 export function matchStagedNpm(text: string, entries: ReadonlyMap<string, readonly Advisory[]>) {
@@ -117,7 +166,7 @@ export function matchStagedNpm(text: string, entries: ReadonlyMap<string, readon
       }
     }
   }
-  return { findings: [...findings.values()], incomplete };
+  return { findings: [...findings.values()], incomplete, unresolvedRequired: input.unresolvedRequired };
 }
 
 /** A lock for a staged manifest must agree about root dependency declarations. */
