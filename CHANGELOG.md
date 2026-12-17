@@ -7,11 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Add Aegis Shield: `aegis check --staged` examines the Git index and blocks high or critical findings. Missing required coverage has a distinct exit status. Its optional pre-commit hook checks staged text, keeps existing hooks intact, and does not install scanners during a commit. Ordinary `aegis scan` stays report-only.
 - Allow staged npm advisory checks through a dependency-free built-in matcher
   or explicitly selected, preinstalled Trivy. Both use prepared local data
   without downloading anything at check time; missing evidence cannot pass.
 - Report incomplete staged npm coverage if either engine sees an unresolved
   required dependency or an orphaned nested lock entry.
+- npm advisory checks remain opt-in. Use the built-in engine for `npm-shrinkwrap.json` with Trivy 0.70.0, which returned incomplete in the shrinkwrap verification. No scanner or database is downloaded during a staged check.
 
 ## [1.0.1](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.0.1) (2026-12-08)
 

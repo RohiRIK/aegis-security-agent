@@ -73,7 +73,9 @@ optional `--require-pack npm-advisory` then returns exit 3. The installed hook
 continues to use text rules only.
 
 Both modes intentionally cover canonical public npm registry entries in
-staged version-3 lockfiles. Workspaces, aliases, prerelease versions, unsupported
+staged version-3 lockfiles. In the tested Trivy 0.70.0, `package-lock.json`
+was covered but `npm-shrinkwrap.json` returned incomplete. For shrinkwrap,
+select the built-in matcher; there is no silent fallback. Workspaces, aliases, prerelease versions, unsupported
 lock formats, or a changed manifest without a matching staged lock are not
 treated as clean. JSON includes the engine and a digest of the staged input, not
 a guarantee about unstaged files or the freshness of upstream advisories.
