@@ -1,0 +1,180 @@
+import { gitArgv, safeGitEnv } from "../lib/git.ts";
+import { spawnTracked } from "../lib/scanner.ts";
+import { scanPath, scanContent, scanAgentConfigFile, type CappedMatches } from "../core/builtin-scan.ts";
+import { applyPathContext } from "../core/path-context.ts";
+import type { NormalizedFinding } from "../core/findings.ts";
+
+export const CHECK_HELP = `Usage: aegis check --staged [--json]
+
+Check staged Git blobs with Aegis's built-in rules. No working-tree reads,
+external tool downloads, hooks installed, or code changes. Language packs and
+dependency scanning are not part of this built-in profile.
+
+Exit: 0 passed · 1 blocked on high/critical · 2 usage · 3 incomplete coverage`;
+
+const MAX_FILES = 128;
+const MAX_BLOB = 2 * 1024 * 1024;
+const MAX_TOTAL = 16 * 1024 * 1024;
+const MAX_LINE = 2000;
+const SCAN_OPTIONS = { useInlineIgnores: false };
+const UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+type Gap = { path?: string; reason: string };
+type Entry = { path: string; oid: string };
+type CheckFinding = { path: string; line?: number; rule: string; severity: NormalizedFinding["severity"]; message: string };
+type CheckResult = {
+  schema: "aegis/staged-check-v1";
+  profile: "builtin-text";
+  status: "passed" | "blocked" | "incomplete";
+  scanned: number;
+  binaryExcluded: number;
+  gaps: Gap[];
+  findings: CheckFinding[];
+};
+
+async function git(cwd: string, args: string[], maxBytes: number): Promise<Uint8Array> {
+  const child = spawnTracked(gitArgv(...args), {
+    cwd,
+    env: safeGitEnv({ GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1", GIT_CONFIG_COUNT: "0",
+      GIT_CONFIG_PARAMETERS: undefined, GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0" }),
+  });
+  const read = async () => {
+    const stream = child.stdout.getReader();
+    const parts: Uint8Array[] = [];
+    let len = 0;
+    try {
+      for (;;) {
+        const { done, value } = await stream.read();
+        if (done) break;
+        len += value.byteLength;
+        if (len > maxBytes) {
+          child.kill();
+          await stream.cancel();
+          throw new Error("Git output exceeded the scan limit");
+        }
+        parts.push(value);
+      }
+    } finally {
+      stream.releaseLock();
+    }
+    return Buffer.concat(parts, len);
+  };
+  const deadline = setTimeout(() => child.kill("SIGKILL"), 3000);
+  try {
+    const [status, stdout] = await Promise.all([child.exited, read(), new Response(child.stderr).arrayBuffer()]);
+    if (status !== 0) throw new Error("Git could not read the staged content");
+    return stdout;
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+function entries(raw: string): { files: Entry[]; gaps: Gap[] } {
+  const files: Entry[] = [];
+  const gaps: Gap[] = [];
+  if (raw === "") return { files, gaps };
+  const records = raw.split("\0");
+  if (records.pop() !== "" || records.length % 2) throw new Error("Unexpected staged index format");
+  for (let i = 0; i < records.length; i += 2) {
+    const meta = /^:[0-7]{6} ([0-7]{6}) [0-9a-f]{40,64} ([0-9a-f]{40,64}) ([ADMTUXB])$/.exec(records[i]!);
+    const path = records[i + 1]!;
+    if (!meta || !path) throw new Error("Unexpected staged index entry");
+    if (meta[3] === "D") continue;
+    if (!/^(A|M|T)$/.test(meta[3]!) || !/^100(644|755)$/.test(meta[1]!) || /^0+$/.test(meta[2]!)) {
+      gaps.push({ path, reason: "unsupported or unmerged index entry" });
+      continue;
+    }
+    files.push({ path, oid: meta[2]! });
+  }
+  return { files, gaps };
+}
+
+export async function stagedCheck(cwd: string): Promise<CheckResult> {
+  const result: CheckResult = { schema: "aegis/staged-check-v1", profile: "builtin-text",
+    status: "incomplete", scanned: 0, binaryExcluded: 0, gaps: [], findings: [] };
+  const seen = new Map<string, string>();
+  const findings: NormalizedFinding[] = [];
+  const scripts = new Set<string>();
+  const capped: CappedMatches[] = [];
+  const stagedDiff = () => git(cwd, ["diff", "--cached", "--raw", "--no-abbrev", "-z", "--no-renames",
+    "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=none", "--"], 1024 * 1024);
+  try {
+    const initial = await stagedDiff();
+    const { files, gaps } = entries(UTF8.decode(initial));
+    result.gaps.push(...gaps);
+    if (files.length > MAX_FILES) result.gaps.push({ reason: `more than ${MAX_FILES} staged files` });
+    let total = 0;
+    for (const { path, oid } of files.slice(0, MAX_FILES)) {
+      findings.push(...scanPath(path));
+      const size = Number(UTF8.decode(await git(cwd, ["cat-file", "-s", oid], 64)).trim());
+      if (!Number.isSafeInteger(size) || size < 0 || size > MAX_BLOB || total + size > MAX_TOTAL) {
+        result.gaps.push({ path, reason: "staged blob exceeds the size budget" });
+        continue;
+      }
+      const bytes = await git(cwd, ["cat-file", "blob", oid], MAX_BLOB);
+      if (bytes.length !== size) {
+        result.gaps.push({ path, reason: "staged blob size changed" });
+        continue;
+      }
+      total += bytes.length;
+      if (bytes.includes(0)) {
+        result.binaryExcluded++;
+        continue;
+      }
+      let content: string;
+      try {
+        content = UTF8.decode(bytes);
+      } catch {
+        result.gaps.push({ path, reason: "staged content is not UTF-8 text" });
+        continue;
+      }
+      result.scanned++;
+      if (content.split("\n").some((line) => line.length > MAX_LINE)) {
+        result.gaps.push({ path, reason: "one or more lines exceed the built-in scan limit" });
+      }
+      seen.set(path, content);
+      findings.push(...scanContent(path, content, SCAN_OPTIONS, undefined, capped));
+      const agent = scanAgentConfigFile(path, content, SCAN_OPTIONS, undefined, capped);
+      findings.push(...agent.findings);
+      for (const script of agent.scripts) scripts.add(script);
+    }
+    for (const path of scripts) {
+      const content = seen.get(path);
+      if (content !== undefined) findings.push(...scanAgentConfigFile(path, content, SCAN_OPTIONS, undefined, capped, true).findings);
+    }
+    if (capped.length) result.gaps.push({ reason: "some findings were capped" });
+    if (!Buffer.from(initial).equals(Buffer.from(await stagedDiff()))) {
+      result.gaps.push({ reason: "staging changed during the check; run it again" });
+    }
+  } catch (error) {
+    result.gaps.push({ reason: error instanceof Error ? error.message : "could not complete the staged check" });
+  }
+  result.findings = findings.map(applyPathContext).map((f) => ({
+    path: f.location?.file ?? "", ...(f.location?.startLine ? { line: f.location.startLine } : {}),
+    rule: f.ruleId, severity: f.severity, message: f.message,
+  }));
+  result.status = result.findings.some((f) => f.severity === "critical" || f.severity === "high")
+    ? "blocked" : result.gaps.length ? "incomplete" : "passed";
+  return result;
+}
+
+export async function runCheck(args: string[]): Promise<number> {
+  if (!args.includes("--staged") || args.some((arg) => arg !== "--staged" && arg !== "--json") ||
+      args.length !== new Set(args).size) {
+    process.stderr.write(CHECK_HELP + "\n");
+    return 2;
+  }
+  const result = await stagedCheck(process.cwd());
+  if (args.includes("--json")) {
+    process.stdout.write(JSON.stringify(result) + "\n");
+  } else {
+    process.stdout.write(`Aegis staged: ${result.status} (${result.scanned} text files checked, ${result.binaryExcluded} binary files excluded; built-in rules only)\n`);
+    for (const { path, line, rule, severity, message } of result.findings) {
+      process.stdout.write(`  ${severity.toUpperCase()} ${JSON.stringify(path)}${line ? ":" + line : ""} [${rule}] ${message}\n`);
+    }
+    for (const { path, reason } of result.gaps) {
+      process.stdout.write(`  coverage: ${path ? JSON.stringify(path) + ": " : ""}${reason}\n`);
+    }
+  }
+  return result.status === "passed" ? 0 : result.status === "blocked" ? 1 : 3;
+}
