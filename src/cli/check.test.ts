@@ -98,3 +98,19 @@ test("a required unavailable pack remains incomplete even on an empty index", as
   expect(required.status).toBe("incomplete");
   expect(required.packs[0]?.status).toBe("complete");
 });
+
+test("npm input evidence binds to the staged lockfile, not its working-tree replacement", async () => {
+  const repo = fixture();
+  const path = join(repo, "package-lock.json");
+  writeFileSync(path, JSON.stringify({ lockfileVersion: 3, packages: { "": {}, "node_modules/example": { version: "1.0.0" } } }));
+  git(repo, "add", "--", "package-lock.json");
+  const original = await stagedCheck(repo);
+  expect(original.npmInputEvidence?.locks[0]).toMatchObject({ shape: "v3-root-entry", packageEntries: 1 });
+  writeFileSync(path, '{"lockfileVersion": 2, "packages":{}}');
+  expect((await stagedCheck(repo)).npmInputEvidence).toEqual(original.npmInputEvidence);
+  git(repo, "add", "--", "package-lock.json");
+  const different = await stagedCheck(repo);
+  expect(different.npmInputEvidence?.stagedDiffSha256).not.toBe(original.npmInputEvidence?.stagedDiffSha256);
+  expect(different.npmInputEvidence?.locks[0]).toMatchObject({ shape: "unsupported" });
+  expect(different.packs[1]?.status).toBe("not-run");
+});

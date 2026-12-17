@@ -62,6 +62,13 @@ yet. An unknown pack identifier is a usage error. Only explicit arguments
 set pack requirements; staged repository settings cannot change them. The
 installed hook currently enforces the built-in profile only.
 
+For staged npm lockfiles read successfully, JSON also contains input evidence:
+a staged-diff digest and per-lockfile Git object and SHA-256. It is emitted only
+when the staged diff still matches at the end of the check. Version 3 with a
+root package entry is recognized; unsupported or malformed shapes do not become
+coverage. Evidence is local metadata, not a public receipt, authenticity proof,
+advisory result, or indication that repo contents were sent anywhere.
+
 ### Opt-in pre-commit hook
 
 Run `aegis hook install --launcher /absolute/path/to/aegis` from the root of
