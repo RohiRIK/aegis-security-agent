@@ -1,22 +1,42 @@
-# Offline npm evidence contract
+# Offline npm advisory evidence
 
-The staged check recognizes the shape of npm lockfiles without installing
-packages, resolving URLs, or acting on their contents. It captures the Git
-object and content hash from the same staged read as the built-in check. This
-is not proof that a dependency or lockfile is safe. The advisory pack remains
-not run; the hook still runs only the built-in profile.
+The staged check reads Git objects, not the working tree. Its JSON records the
+staged-diff digest, lockfile digests and selected engine. It still verifies that
+the staged diff did not change during the check. The hook remains text-only
+unless an operator integrates the explicit command in their own hook manager.
 
-A separate future preparation step can supply a bounded offline advisory
-payload and its versioned manifest. The cache verifier accepts only bytes
-matching an independently authenticated manifest digest from operator-owned
-configuration. The manifest binds payload size, SHA-256 and expiry.
-A digest shipped alongside the cache or selected by the target repo is not
-an authenticity check. Missing, stale, future-dated or mismatched bytes
-are never grounds for a passing required advisory pack.
+## Built-in engine
 
-The current verifier is a tested, pure contract. No cache provisioning,
-payload interpretation, scanner invocation, freshness update, or runtime
-advisory evidence is wired up. The next implementation must prove that a
-verified engine actually completed its defensive check on the captured
-staged lockfile against the verified cache before changing the coverage
-state. No downloading during a commit.
+The cache directory is absolute and outside the checkout. It contains
+`manifest.json` and `advisories.json`. The digest supplied via
+`--npm-manifest-sha256` must come from an independently authenticated,
+operator-owned source. A digest supplied by the repository or the cache
+itself is not an authenticity check.
+
+The manifest has schema `aegis/offline-npm-cache-v1`, payload size
+`payloadBytes`, `payloadSha256`, and UTC epoch milliseconds
+`preparedAtMs` / `expiresAtMs`. The maximum validity period is seven days.
+The payload has schema `aegis/npm-advisories-v1` and an `entries` array of
+records with `id`, npm `name`, inclusive `from`, optional exclusive `fixed`,
+and `severity` (low, medium, high or critical). A missing `fixed` means the
+interval is open-ended. Use one record per affected interval. This version
+compares stable numeric versions only. Aegis verifies and consumes data; it
+does not fetch, curate or publish an advisory feed. A passing verdict is
+limited to the operator's supplied snapshot.
+
+## Installed Trivy
+
+Prepare the official Trivy database separately, outside any commit, using
+your installed Trivy. Pass absolute paths to its executable and prepared
+cache. Aegis rejects missing or expired database metadata. It passes only the
+staged lockfile into a temporary directory with its own explicit scanner config,
+ignores and environment. Aegis disables database updates, version checks and
+telemetry, then verifies that Trivy reports the intended npm package inventory.
+Use only an operator-trusted installation and cache. Trivy 0.70.0 is the first
+tested adapter version; other versions that cannot provide the expected
+evidence do not pass. At most four changed lockfiles are sent to Trivy per
+check. The built-in path has no Trivy dependency.
+
+Both adapters deliberately report incomplete coverage for unsupported
+inputs rather than claiming a clean result. Neither route uses the other as
+a silent fallback. See [CLI](./CLI.md#offline-npm-advisory-check) for selection.
