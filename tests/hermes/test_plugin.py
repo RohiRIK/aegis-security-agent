@@ -94,7 +94,7 @@ class PackageLayoutTest(unittest.TestCase):
 
     def test_manifest_version_matches_package_json(self):
         version = json.loads((ROOT / "package.json").read_text())["version"]
-        self.assertIn(f"version: {version} # x-release-please-version\n", (PLUGIN_DIR / "plugin.yaml").read_text())
+        self.assertIn(f"version: {version}\n", (PLUGIN_DIR / "plugin.yaml").read_text())
 
 
 class ResolveTest(unittest.TestCase):
