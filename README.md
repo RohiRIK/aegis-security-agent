@@ -30,7 +30,7 @@ The first command installs Aegis. The second provisions the four core scanners. 
 
 ## Aegis Shield (opt-in)
 
-Shield is available in Aegis 1.1.0 and development builds, not in 1.0.x. It checks what Git will commit, not your unstaged edits:
+Shield targets Aegis 1.1.0. It is present in this source tree, not in the 1.0.x npm packages. It checks what Git will commit, not your unstaged edits:
 
 ```bash
 aegis check --staged
@@ -51,6 +51,10 @@ For npm advisories, choose the built-in matcher with a separately prepared, auth
 | Agent configuration | Built-in rules check supported agent settings, hooks, MCP definitions, and instruction files. |
 
 The checks run in parallel with per-tool timeouts. Aegis normalizes findings into the [`aegis/v2` schema](docs/SCHEMA.md) and merges overlapping results where it can, retaining which tools reported them. Use `aegis scan --diff` to check changed files instead of running a full scan. See [scanner coverage and network behavior](docs/TOOLS.md) for the details.
+
+### Rules configuration: aegis-rules.json
+
+For local projects, [aegis-rules.json](aegis-rules.json) shows how to configure individual checks. Project rules can affect coverage. Review the local configuration before interpreting a report. See the [CLI reference](docs/CLI.md) for precedence.
 
 ## Read the report
 
@@ -91,7 +95,11 @@ hermes plugins install RohiRIK/aegis-security-agent/hermes-plugin --no-enable
 hermes plugins enable aegis
 ```
 
-`aegis_scan` scans a local folder; `aegis_report` reads a saved scan. The Hermes plugin registers no hooks and runs nothing in the background. [Plugin source](hermes-plugin/).
+`aegis_scan` scans a local folder; `aegis_report` reads a saved scan. The Hermes plugin registers no hooks and runs nothing in the background. [Plugin source](hermes-plugin/) · [Setup and data handling](docs/HERMES.md).
+
+### OpenClaw / ClawHub
+
+The [Aegis report skill](clawhub/aegis-security-agent/SKILL.md) summarizes existing local reports. It requires the CLI and Bun on PATH. It does not run scans or install hooks. This source link is not a registry listing.
 
 ## Upgrading from 0.x
 
