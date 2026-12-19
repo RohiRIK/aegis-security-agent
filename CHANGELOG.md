@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.0) (2026-12-19)
+
+- Add a ClawHub skill for reviewing saved reports. The Hermes integration remains report-only.
+
 - Add Aegis Shield: `aegis check --staged` examines the Git index and blocks high or critical findings. Missing required coverage has a distinct exit status. Its optional pre-commit hook checks staged text, keeps existing hooks intact, and does not install scanners during a commit. Ordinary `aegis scan` stays report-only.
 - Allow staged npm advisory checks through a dependency-free built-in matcher
   or explicitly selected, preinstalled Trivy. Both use prepared local data
