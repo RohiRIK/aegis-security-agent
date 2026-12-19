@@ -95,7 +95,7 @@ hermes plugins install RohiRIK/aegis-security-agent/hermes-plugin --no-enable
 hermes plugins enable aegis
 ```
 
-`aegis_scan` scans a local folder; `aegis_report` reads a saved scan. The Hermes plugin registers no hooks and runs nothing in the background. [Plugin source](hermes-plugin/).
+`aegis_scan` scans a local folder; `aegis_report` reads a saved scan. The Hermes plugin registers no hooks and runs nothing in the background. [Plugin source](hermes-plugin/) · [Setup and data handling](docs/HERMES.md).
 
 ### OpenClaw / ClawHub
 
