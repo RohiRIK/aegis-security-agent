@@ -30,7 +30,7 @@ The first command installs Aegis. The second provisions the four core scanners. 
 
 ## Aegis Shield (opt-in)
 
-Shield targets Aegis 1.1.0. It is present in this source tree, not in the 1.0.x npm packages. It checks what Git will commit, not your unstaged edits:
+Shield requires Aegis 1.1.0 or newer. It checks what Git will commit, not your unstaged edits:
 
 ```bash
 aegis check --staged
@@ -99,7 +99,7 @@ hermes plugins enable aegis
 
 ### OpenClaw / ClawHub
 
-The [Aegis report skill](clawhub/aegis-security-agent/SKILL.md) summarizes existing local reports. It requires the CLI and Bun on PATH. It does not run scans or install hooks. This source link is not a registry listing.
+The [Aegis report skill](clawhub/aegis-security-agent/SKILL.md) summarizes existing local reports. It requires the CLI and Bun on PATH. It does not run scans or install hooks. [Install from ClawHub](https://clawhub.ai/rohirik/aegis-security-agent).
 
 ## Upgrading from 0.x
 

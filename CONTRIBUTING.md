@@ -35,14 +35,7 @@ When you add or change commands or flags, update [docs/CLI.md](docs/CLI.md) so i
 
 ## Releases and npm publish
 
-Versioning and GitHub releases are driven by [release-please](https://github.com/googleapis/release-please), configured in `release-please-config.json` and `.release-please-manifest.json`. There is one npm publish path: the Release Please workflow, and only when a release is actually created. Do not add a second tag-triggered publish workflow.
+Update package.json, hermes-plugin/plugin.yaml and CHANGELOG.md together through dev and main. After CI passes, run **Actions → Release (one click)** on main. No GitHub App is needed. The workflow creates `aegis-security-agent-vX.Y.Z` at the tested commit, then publishes the packed CLI using the repository `NPM_TOKEN`. Retry failed jobs on the same commit; never move tags. Check npm latest and the installed CLI version.
 
-### Release App credentials
-
-The Release Please workflow opens Release PRs and tags with a token from the `rohirik-release` GitHub App instead of the default `GITHUB_TOKEN`, because PRs and tags created with `GITHUB_TOKEN` do not trigger other workflows (the required `test` and `docs-sync` checks would never run on a Release PR). The repository needs:
-
-- Actions variable `RELEASE_APP_CLIENT_ID`: the App's Client ID.
-- Actions secret `RELEASE_APP_PRIVATE_KEY`: a private key generated for that App.
-
-If either is missing the workflow fails at its first step with a message that names what is missing. It does not fall back to `GITHUB_TOKEN`. The App has Contents and Pull requests read and write permissions only and is installed only on the repositories that release this way. To rotate, generate a new key in the App's settings, update the secret, then delete the old key.
+From a clean checkout of the released commit with GitHub and ClawHub CLIs authenticated, run `bash scripts/publish-clawhub.sh --dry-run`, then `bash scripts/publish-clawhub.sh --publish`. The helper uses local authentication, not a stored CI token. Check `clawhub inspect aegis-security-agent` after moderation. Submit the Hermes catalog pin separately against the released commit.
 
