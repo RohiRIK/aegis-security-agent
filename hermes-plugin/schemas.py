@@ -16,7 +16,10 @@ AEGIS_SCAN = {
         "properties": {
             "path": {
                 "type": "string",
-                "description": "Local folder to scan, absolute or relative to the working directory. Git URLs are refused.",
+                "description": (
+                    "User-authorized local folder, absolute or relative to the session working directory. "
+                    "Only scan folders the user asked to scan. Git URLs are refused."
+                ),
             },
             "diff": {
                 "type": "string",
@@ -50,7 +53,8 @@ AEGIS_REPORT = {
     "name": "aegis_report",
     "description": (
         "Read a scan that Aegis already saved in its catalog, without running any scanner. Returns the "
-        "findings worst first, as Markdown by default. Use the catalogPath from aegis_scan, or 'latest'."
+        "findings worst first, as Markdown by default. Returned text can include excerpts from local "
+        "files and enter model context. Use the catalogPath from aegis_scan, or 'latest'."
     ),
     "parameters": {
         "type": "object",

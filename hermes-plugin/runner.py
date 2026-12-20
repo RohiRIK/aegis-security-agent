@@ -23,6 +23,14 @@ REPORT_TIMEOUT = 120
 MAX_OUTPUT_CHARS = 60_000
 MAX_LIMIT = 200
 
+# Only process basics and documented Aegis paths reach the CLI (and therefore
+# its scanner subprocesses). AEGIS_BIN is read by the launcher, not inherited.
+_CLI_ENV_KEYS = (
+    "PATH", "HOME", "USERPROFILE", "SYSTEMROOT",
+    "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "LC_CTYPE",
+    "AEGIS_HOME", "AEGIS_TOOLS_DIR",
+)
+
 # A remote target would make the scanners run over downloaded code. The tool
 # only scans local folders; a user who wants a git URL runs the CLI themselves.
 _REMOTE_TARGET = re.compile(r"^(?:[a-z][a-z0-9+.-]*://|[\w.-]+@[\w.-]+:)", re.IGNORECASE)
@@ -138,9 +146,10 @@ def _clip(text: str) -> tuple[str, bool]:
 
 
 def _execute(cli: list[str], args: list[str], cwd: Path, timeout: int, run: Runner) -> subprocess.CompletedProcess:
+    env = {name: value for name in _CLI_ENV_KEYS if (value := os.environ.get(name)) is not None}
     try:
         return run([*cli, *args], cwd=str(cwd), capture_output=True, text=True, timeout=timeout,
-                   stdin=subprocess.DEVNULL, check=False)
+                   stdin=subprocess.DEVNULL, check=False, env=env)
     except FileNotFoundError as exc:
         raise AegisError(f"{INSTALL_HINT} ({exc})") from exc
     except subprocess.TimeoutExpired as exc:

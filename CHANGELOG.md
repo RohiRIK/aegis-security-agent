@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Restrict what environment variables the Hermes plugin passes to the Aegis CLI, and document which local folders and report content the tools can access.
+
 ## [1.1.0](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.0) (2026-12-19)
 
 - Add a ClawHub skill for reviewing saved reports. The Hermes integration remains report-only.

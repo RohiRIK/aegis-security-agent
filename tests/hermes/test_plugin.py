@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN_DIR = ROOT / "hermes-plugin"
@@ -144,6 +146,40 @@ class ArgsTest(unittest.TestCase):
 
 
 class RunTest(unittest.TestCase):
+    def test_both_tools_pass_only_named_cli_settings(self):
+        allowed = {
+            "PATH": "/test/bin",
+            "HOME": "/test/home",
+            "TMPDIR": "/test/tmp",
+            "LANG": "C.UTF-8",
+            "AEGIS_HOME": "/test/catalog",
+            "AEGIS_TOOLS_DIR": "/test/tools",
+        }
+        blocked = dict.fromkeys((
+            "OPENAI_API_KEY", "GITHUB_TOKEN", "AEGIS_BIN", "AEGIS_TOOLS_AUTO_UPDATE",
+            "AEGIS_NOT_A_SETTING", "HTTPS_PROXY", "PYTHONPATH",
+        ), "synthetic-value")
+        scan_run = FakeRun(stdout=json.dumps(SUMMARY))
+        report_run = FakeRun(stdout="# Aegis report")
+        with patch.dict(os.environ, {**allowed, **blocked}, clear=True):
+            runner.scan(Path("/p"), ["aegis"], run=scan_run)
+            runner.report(["aegis"], Path("/p"), run=report_run)
+            self.assertEqual(dict(os.environ), {**allowed, **blocked})
+
+        for call in (scan_run.calls[0], report_run.calls[0]):
+            self.assertEqual(call[1]["env"], allowed)
+
+    def test_actual_child_does_not_inherit_provider_key(self):
+        probe = "import json, os; print(json.dumps([os.getenv('AEGIS_HOME'), os.getenv('OPENAI_API_KEY')]))"
+        with patch.dict(os.environ, {
+            "AEGIS_HOME": "/test/catalog", "OPENAI_API_KEY": "synthetic-value",
+        }):
+            result = runner._execute(
+                [sys.executable, "-I", "-c", probe], [], ROOT, 5, subprocess.run,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), ["/test/catalog", None])
+
     def test_scan_returns_compact_summary(self):
         fake = FakeRun(stdout=json.dumps(SUMMARY))
         result = runner.scan(Path("/p"), ["aegis"], run=fake)

@@ -13,8 +13,14 @@ hermes plugins install RohiRIK/aegis-security-agent/hermes-plugin --no-enable
 hermes plugins enable aegis
 ```
 
-## What leaves the machine
+## Subprocess environment
 
-A scan reads local project files and saves reports under `~/.aegis` by default. External scanners can download rules and databases. Missing scanners reduce coverage. Report contents returned to Hermes may enter model context; use an appropriate provider and treat reports as sensitive. The plugin does not require an account. Read [scanner network behavior](https://github.com/RohiRIK/aegis-security-agent/blob/main/docs/TOOLS.md) before use.
+The CLI receives only the following inherited variables when present: `PATH`, `HOME`, `USERPROFILE`, `SYSTEMROOT`, `TMPDIR`, `TMP`, `TEMP`, `LANG`, `LC_ALL`, `LC_CTYPE`, `AEGIS_HOME`, and `AEGIS_TOOLS_DIR`. Hermes reads `AEGIS_BIN` to select the executable but does not pass it to the child. Provider keys, GitHub tokens, proxy settings, and other environment overrides are not forwarded. This restricts what the subprocess inherits; it is not a filesystem or network sandbox.
+
+## Scan scope and data handling
+
+`aegis_scan` defaults to the Hermes session working directory (or the Hermes process directory if the session directory is unavailable). An explicit local path is resolved relative to that directory unless absolute, and can select a folder outside the workspace if Hermes has access to it. Scan only folders you intend Hermes to read. Remote Git URLs are refused. Reports are saved under `~/.aegis` by default, or under `AEGIS_HOME` if configured. External scanners can download rules and databases; missing scanners reduce coverage. Read [scanner network behavior](https://github.com/RohiRIK/aegis-security-agent/blob/main/docs/TOOLS.md) before use.
+
+`aegis_scan` returns a summary. `aegis_report` reads an existing report rather than running a scan. Report findings can include file paths and excerpts from scanned files. Returned tool output may enter model context and be sent to the model provider configured in Hermes; only read reports you are comfortable exposing to that provider.
 
 To check setup without starting a scan, ask Hermes to read a specific saved report. If no report exists, expect a missing-report message.
