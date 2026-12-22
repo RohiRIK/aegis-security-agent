@@ -1,8 +1,8 @@
 # Aegis Security Agent — Architecture
 
-Aegis is a scan-and-report orchestrator CLI (`aegis-security-agent`). It shells out to external scanners, runs built-in regex families in-process, de-duplicates their findings, and writes one canonical `aegis/v2` JSON report plus HTML / Markdown / SARIF renderings. It does not run a server, and it never blocks, gates or approves work.
+Aegis is a scan-and-report orchestrator CLI (`aegis-security-agent`). It shells out to external scanners, runs built-in regex families in-process, de-duplicates their findings, and writes one canonical `aegis/v2` JSON report plus HTML / Markdown / SARIF renderings. It does not run a server. A scan reports and never blocks work. The one command that can is opt-in: `aegis check --staged`, and the pre-commit hook `aegis hook` installs, stop a commit with a high or critical finding.
 
-This document describes the tree as it is today (version 1.0.0). Planned work (`explain` / `rules update`) is noted only as planned. The Claude Code plugin is in `plugin/` (see the README). The report schema is in [SCHEMA.md](SCHEMA.md). Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
+This document describes the tree as it is today. Planned work (`explain` / `rules update`) is noted only as planned. The Claude Code plugin is in `plugin/` (see the README). The report schema is in [SCHEMA.md](SCHEMA.md). Command details live in [CLI.md](CLI.md); tool licences and network behaviour in [TOOLS.md](TOOLS.md).
 
 ---
 
@@ -15,7 +15,7 @@ aegis-security-agent/
 ├── bin/
 │   └── aegis.ts                 ← published shim (sh and JS at once: restarts itself with bun, without bunfig.toml or .env), imports ../dist/cli/index.js
 ├── src/
-│   ├── cli/                     ← scan, tools, report, argv dispatch
+│   ├── cli/                     ← scan, check, hook, report, history, compare, review, tools, argv dispatch
 │   ├── core/                    ← orchestrator (scanDirectory), finding types, de-dup, built-in patterns, rules-config, normalizers
 │   ├── lib/                     ← scanner runner, git, provisioner, safe repo reads, UI
 │   ├── report/                  ← aegis/v2 document, HTML + Markdown renderers, catalog writer/reader
@@ -46,7 +46,7 @@ Source, tests, `.github/`, and most of `docs/` are not published. There are no r
 
 - Selection (`--scanners`, `--scanner-disable`, `--scanner-enable-all`, `aegis-rules.json` `enabled`) applies to every tool and family. Disabled → `skipped`.
 - Detection: provisioned pin first, then `PATH` (`Bun.which`). Not installed → `skipped` with an install hint, not degraded.
-- Timeout → `timeout`; unexpected exit code → `error` with the exit code and stderr tail. Both are **degraded** (named in `report.json`, `summary.json`, the HTML banner and the stderr summary) and contribute no findings. The process still exits 0, or 3 with `--strict-tools`.
+- Timeout → `timeout`; unexpected exit code or unreadable output → `error` with the reason. Both are **degraded** (named in `report.json`, `summary.json`, the HTML banner and the stderr summary) and contribute no findings. The process still exits 0, or 3 with `--strict-tools`.
 - TruffleHog always gets `--no-update`, and `--no-verification` unless `--verify-secrets`.
 - A tool that ran but reported its own problems (Semgrep's `errors[]`, e.g. files it could only partly parse) stays `ok` with a `warning`, shown in every report and in `summary.json`.
 - SIGINT / SIGTERM to `aegis scan` stops every running tracked process group (tools, `git clone`, `--version` probes; SIGTERM, SIGKILL after 2 s; a second signal kills at once), removes a temp clone (cleanup is registered as soon as the directory is created), and exits 130 / 143. Tools and the clone run in their own process group, so without this an interrupted scan left Semgrep's workers, a temp clone, or a git process running.
@@ -54,7 +54,7 @@ Source, tests, `.github/`, and most of `docs/` are not published. There are no r
 - Findings are made root-relative, filtered by `exclude_paths` (from a trusted local `aegis-rules.json`; a cloned remote's file is ignored), then de-duplicated across tools (`src/core/dedupe.ts`, rules in [SCHEMA.md](SCHEMA.md#de-duplication)).
 - Exit 0 if the scan ran; 2 on a usage error; 3 if it could not run (bad target, refused git URL, clone failure, size guard, unexpected throw) or, with `--strict-tools`, a tool failed.
 
-Git URL handling, symlink canonicalization, temp-clone cleanup and cache rules are in [SECURITY-HARDENING.md](SECURITY-HARDENING.md).
+Git URL handling, symlink canonicalization, and temp-clone cleanup are in [SECURITY-HARDENING.md](SECURITY-HARDENING.md).
 
 ### Report artifacts
 
@@ -111,7 +111,7 @@ Aegis does not write into `.opencode/`, hook directories, or a Docker sandbox. T
 
 `src/core/patterns.ts` defines 114 regex rules in six families (counts from this tree): `custom-patterns` 35, `gitleaks-replacement` 33, `path-traversal` 11, `hardcoded-ip` 2, `weak-crypto` 15, `network-exposure` 18. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
 
-A seventh, structural family, `agent-config` (15 rules, `src/core/agent-config.ts`, catalog in `agent-config-rules.ts`), parses agent configuration files (Claude settings, hooks, MCP server lists, SKILL.md/CLAUDE.md/AGENTS.md) and the scripts hooks run; `builtin-scan.ts` calls it from the same walk. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
+A seventh, structural family, `agent-config` (15 rules, `src/core/agent-config.ts`, catalog in `agent-config-rules.ts`), parses agent configuration files (Claude settings, hooks, MCP server lists, SKILL.md/CLAUDE.md/AGENTS.md) and the scripts hooks run; `builtin-scan.ts` calls it from the same walk.
 
 Each rule's CWE ids and OWASP Top 10:2021 category live in `src/core/rule-taxonomy.ts`, keyed by ruleId; `scanContent` / `scanPath` copy them onto every finding. `rule-taxonomy.test.ts` fails when a rule has no entry or an entry names a removed rule, and keeps `CWE-798` limited to the secret family (path context reads it as "this is a secret").
 
@@ -135,9 +135,9 @@ Rules that match on shape rather than a vendor prefix carry noise filters, kept 
 
 ---
 
-## 12. npm Publish Pipeline
+## npm Publish Pipeline
 
-The manual `release.yml` workflow validates the selected main commit, builds a tarball, creates a GitHub release with the workflow token and publishes the archive using npm credentials. A signed-in maintainer runs the separate ClawHub helper against the released tag. See [release instructions](../CONTRIBUTING.md#releases-and-npm-publish).
+The manual `release.yml` workflow validates the selected main commit, builds a tarball, creates a GitHub release with the workflow token and publishes the archive to npm. A signed-in maintainer runs the separate ClawHub helper against the released tag. See [release instructions](../CONTRIBUTING.md#releases-and-npm-publish).
 
 ### CI workflow (`ci.yml`)
 
@@ -146,10 +146,12 @@ Runs on every push to `main` and every pull request, with read-only permissions 
 The `test` job:
 
 ```
-checkout → setup Bun → bun install --frozen-lockfile → bunx tsc --noEmit → version sync → bun test → bun run build
+checkout → setup Bun → bun install --frozen-lockfile → bunx tsc --noEmit → version sync → bun test → Hermes plugin tests → bun run build
 ```
 
-A second job, `docs-sync`, fails when `src/cli/**` changes in a pull request (or a push) without a corresponding change to `README.md`, `docs/`, or `CHANGELOG.md`, unless the pull request has the `docs-skip` label. It does not use `pull_request_target`. See [CONTRIBUTING.md](../CONTRIBUTING.md).
+`packed-staged` installs the packed npm archive on Linux and macOS and runs the staged check.
+
+`docs-sync` fails when `src/cli/**` changes in a pull request (or a push) without a corresponding change to `README.md`, `docs/`, or `CHANGELOG.md`, unless the pull request has the `docs-skip` label. It does not use `pull_request_target`. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ---
 
@@ -160,3 +162,6 @@ A second job, `docs-sync`, fails when `src/cli/**` changes in a pull request (or
 | 0.2.1 | Last 0.x on npm (2026-05-09). Security harness with hooks; no `aegis scan`. |
 | 0.3.0 | Never published. Development line for the scanner. |
 | 1.0.0 | First release of the orchestrator contract (`aegis/v2` report, CWE/OWASP mapping, Claude Code plugin). See the README's "Upgrading from 0.x". |
+| 1.1.0 | Staged check and opt-in pre-commit hook, saved scan history, Hermes plugin. |
+
+Later versions are in the [changelog](../CHANGELOG.md).

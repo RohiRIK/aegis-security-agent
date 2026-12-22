@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The npm package no longer ships type declarations, which nothing could import.
 - **`AEGIS_*` variables are no longer read from a `.env` file in the current directory.** Export them in your shell instead.
 
 ## [1.1.1](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.1) (2026-12-20)

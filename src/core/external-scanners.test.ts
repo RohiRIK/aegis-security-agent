@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
   gitleaksArgv,
   gitleaksToNormalized,
-  isScannerAvailable,
   njsscanArgv,
   njsscanToNormalized,
 } from "./external-scanners.ts";
@@ -147,15 +146,5 @@ describe("argv builders", () => {
 
   test("njsscan emits JSON", () => {
     expect(njsscanArgv("/tmp/repo")).toEqual(["njsscan", "--json", "/tmp/repo"]);
-  });
-});
-
-describe("isScannerAvailable", () => {
-  test("reports false for a binary that cannot exist", async () => {
-    expect(await isScannerAvailable("aegis-nonexistent-binary-xyz")).toBe(false);
-  });
-
-  test("reports true for a binary that always exists", async () => {
-    expect(await isScannerAvailable("sh")).toBe(true);
   });
 });

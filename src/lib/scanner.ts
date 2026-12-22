@@ -103,7 +103,7 @@ export function spawnTracked(argv: string[], options?: { cwd?: string; env?: Rec
   return proc;
 }
 
-/** Like `runCommandCapture`, but the child is process-group tracked. */
+/** Runs a command and captures its output; the child is process-group tracked. */
 export async function runTrackedCommandCapture(
   argv: string[],
   options?: { cwd?: string; env?: Record<string, string | undefined> },
@@ -115,11 +115,6 @@ export async function runTrackedCommandCapture(
     new Response(proc.stderr).text(),
   ]);
   return { exitCode, stdout, stderr };
-}
-
-/** How many tool processes are running right now (for tests and diagnostics). */
-export function inFlightScannerCount(): number {
-  return inFlight.size;
 }
 
 /** Stops every running tool's process group (SIGTERM, then SIGKILL after `graceMs`). */
@@ -364,7 +359,7 @@ export const SEMGREP_CONFIGS = ["p/security-audit", "p/secrets", "p/javascript"]
 
 /**
  * Pure flags for the Semgrep scan. `--metrics=off` stops Semgrep's usage
- * telemetry. For an untrusted target, `nosemgrep` comments and `.semgrepignore`
+ * telemetry. For an untrusted target, inline suppression comments and `.semgrepignore`
  * files are not honoured (the second flag is marked internal by Semgrep; a
  * version that drops it fails the run visibly rather than hiding findings).
  */

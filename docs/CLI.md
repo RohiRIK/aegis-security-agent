@@ -2,7 +2,7 @@
 
 This reference follows the source tree. Check `aegis --version` before comparing it with an installed package. Help text below is the literal output of `aegis --help`, `aegis scan --help`, `aegis report --help` and `aegis tools --help`, with the banner and ANSI colours omitted.
 
-The binary is `bin/aegis.ts` (it starts with `#!/bin/sh` and re-executes itself with `bun --no-env-file --config=/dev/null`, so a `bunfig.toml` or `.env` in the current directory cannot change Aegis) and loads `dist/cli/index.js`, so either run `bun src/cli/index.ts …` from a clone or build first and use `bun bin/aegis.ts …` / a global `aegis` after 1.0.0.
+The binary is `bin/aegis.ts` (it starts with `#!/bin/sh` and re-executes itself with `bun --no-env-file --config=/dev/null`, so a `bunfig.toml` or `.env` in the current directory cannot change Aegis) and loads `dist/cli/index.js`, so either run `bun src/cli/index.ts …` from a clone or build first and use `bin/aegis.ts …`, or install the package and use `aegis`.
 
 ## `aegis --help`
 
@@ -12,8 +12,13 @@ The binary is `bin/aegis.ts` (it starts with `#!/bin/sh` and re-executes itself 
 
   Commands
     scan     Run the scanners on a directory or git URL and catalog the report (never blocks)
+    check    Check only staged Git content with built-in rules
+    hook     Opt in to the staged pre-commit check
     report   Render a catalogued scan as html, md, sarif or json
-    tools    Install (at pinned versions), check, or remove scanner tools
+    history  List private saved scan references
+    compare  Inspect a timeline of selected saved scans
+    review   Inspect provenance, prioritize findings, or draft a private note
+    tools    Install (at pinned versions), show the status of, or remove scanner tools
     help     Show this help, or aegis help <command> for one command
 
   Flags
@@ -28,7 +33,7 @@ The binary is `bin/aegis.ts` (it starts with `#!/bin/sh` and re-executes itself 
 
 `aegis` with no arguments prints the same help and exits 0. `aegis help <command>` is the same as `aegis <command> --help`. An unknown command (also after `help`) prints an error and exits **2**. The old top-level `aegis status` alias is gone; use `aegis tools status`.
 
-`aegis --version` (also `-V` and `aegis version`) prints the package version and the commit, e.g. `1.0.0 (abc1234)`, on stdout and exits 0.
+`aegis --version` also works as `-V` and `aegis version`; it prints on stdout and exits 0.
 
 ### Conventions for every command
 
@@ -141,7 +146,7 @@ What each tool does with a diff:
 | Tool | In diff mode |
 |------|--------------|
 | Built-in families | Read only the changed files; every other filter (ignore rules, size, binary, lockfiles) still applies |
-| Semgrep | Runs on the changed files only (uncached), or on the whole target when more than 1000 files changed |
+| Semgrep | Runs on the changed files only, or on the whole target when more than 1000 files changed |
 | TruffleHog | Runs on the changed files only, so a secret added in the change is still checked |
 | Trivy | Lockfiles and manifests describe the whole dependency tree, so Trivy runs on the whole target, but **only when a manifest or lockfile changed** (`package.json`, any lockfile, `go.mod`, `pyproject.toml`, `requirements*.txt`, `pom.xml`, …); otherwise it is skipped with that reason |
 | Gitleaks, njsscan | Skipped (they take one directory only) |

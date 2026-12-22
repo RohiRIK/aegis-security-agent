@@ -720,18 +720,3 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
     ) as Record<BuiltinScannerName, number>,
   };
 }
-
-/** Splits a builtin outcome into per-family finding lists, preserving order. */
-export function groupByScanner(
-  findings: NormalizedFinding[],
-): Record<BuiltinScannerName, NormalizedFinding[]> {
-  const grouped = Object.fromEntries(BUILTIN_SCANNERS.map((s) => [s, [] as NormalizedFinding[]])) as Record<
-    BuiltinScannerName,
-    NormalizedFinding[]
-  >;
-  for (const finding of findings) {
-    const bucket = grouped[finding.scanner as BuiltinScannerName];
-    if (bucket) bucket.push(finding);
-  }
-  return grouped;
-}
