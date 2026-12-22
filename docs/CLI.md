@@ -2,7 +2,7 @@
 
 This reference follows the source tree. Check `aegis --version` before comparing it with an installed package. Help text below is the literal output of `aegis --help`, `aegis scan --help`, `aegis report --help` and `aegis tools --help`, with the banner and ANSI colours omitted.
 
-The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/index.js`, so either run `bun src/cli/index.ts …` from a clone or build first and use `bun bin/aegis.ts …` / a global `aegis` after 1.0.0.
+The binary is `bin/aegis.ts` (it starts with `#!/bin/sh` and re-executes itself with `bun --no-env-file --config=/dev/null`, so a `bunfig.toml` or `.env` in the current directory cannot change Aegis) and loads `dist/cli/index.js`, so either run `bun src/cli/index.ts …` from a clone or build first and use `bun bin/aegis.ts …` / a global `aegis` after 1.0.0.
 
 ## `aegis --help`
 
@@ -189,7 +189,9 @@ A scan target is attacker-controlled input whenever you scan code you did not wr
 | Local path with `--ignore-target-config` | ignored | ignored | ignored |
 | Git URL (`--allow-untrusted`) | always ignored | always ignored | always ignored |
 
-Use `--ignore-target-config` for a local checkout of a repo you do not trust (a PR from a fork, a vendor drop), so the repo cannot silence the scan that judges it. The flags (`--scanners`, `--scanner-disable`) are not affected: they come from you, not from the target.
+An `aegis-rules.json` that is not valid JSON, is not an object, is larger than 2 MB or links outside the target is not used: the scan runs with the defaults, prints a warning, and the report's Coverage section says so (`targetConfig: "invalid-rules"`). A key or scanner name Aegis does not know is named in a warning; the rest of the file applies.
+
+Use `--ignore-target-config` for a local checkout of a repo you do not trust (a PR from a fork, a vendor drop), so the repo cannot silence the scan that judges it. For such a target, and for a git URL, the external tools do not honour the target's own settings either: Semgrep ignores `nosemgrep` comments and `.semgrepignore`, zizmor ignores its config and ignore comments, Trivy, Gitleaks and njsscan run outside the target so they do not pick up `trivy.yaml` or `.trivyignore`, and Gitleaks ignores `.gitleaksignore` and `gitleaks:allow`. Two gaps remain because the tools have no switch for them: `trufflehog:ignore` comments, and a `.gitleaks.toml` or `.njsscan` file in the target. The flags (`--scanners`, `--scanner-disable`) are not affected: they come from you, not from the target.
 
 ### Exit codes
 
@@ -272,6 +274,8 @@ Auto-update of provisioned tools before a scan is **off** unless `AEGIS_TOOLS_AU
 
 ## Environment variables
 
+Set these in your shell. A `.env` file in the current directory is not read, because the current directory is often the repository being scanned.
+
 | Variable | Effect |
 |----------|--------|
 | `AEGIS_HOME` | Catalog root and default tool root parent (default `~/.aegis`); must be private (`0700`) |
@@ -279,6 +283,7 @@ Auto-update of provisioned tools before a scan is **off** unless `AEGIS_TOOLS_AU
 | `AEGIS_TOOLS_AUTO_UPDATE` | Set to `1` to let a scan re-install a provisioned tool that is not at its pin. Any other value, or unset, means off |
 | `AEGIS_BIN` | Used by `deploy/cron/aegis-scan.sh` (default: `bun $HOME/projects/aegis-security-agent/dist/cli/index.js`) and by the Claude Code plugin's `plugin/scripts/aegis` (first choice when set). A command line, split on spaces |
 | `AEGIS_SOURCE` | Used only by the Claude Code plugin: a checkout of this repository, run as `bun $AEGIS_SOURCE/src/cli/index.ts` |
+| `BUN_OPTIONS` | The plugin, cron and Hermes launchers add `--no-env-file --config=/dev/null`, so Bun takes no settings from the scanned directory. Add the same two flags when you run `bun src/cli/index.ts` yourself inside a repository you do not trust |
 | `NO_COLOR` / `FORCE_COLOR` | Turn ANSI colour off / on (default: on only when stdout is a terminal) |
 | `AEGIS_NOTIFY_CMD` | Used only by the cron wrapper. Command run after the batch, with the highest scan exit code and the target count |
 

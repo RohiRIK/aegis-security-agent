@@ -43,12 +43,36 @@ export function safeGitEnv(extra?: Record<string, string | undefined>): Record<s
   };
 }
 
+/**
+ * `-c` flags that switch off every content filter the repo at `dir` configures.
+ * `git status` and `git diff` run `filter.<name>.clean` / `.process` on files
+ * whose stat data changed, and the command comes from the scanned repo's own
+ * `.git/config`. An empty command means "no filter". Submodules have their own
+ * config, so callers also pass `--ignore-submodules=dirty`.
+ *
+ * Throws when a filter name cannot be written as a `-c` key: the caller then
+ * reports no revision instead of running an unknown command.
+ */
+export async function filterOverrides(dir: string): Promise<string[]> {
+  const listed = await runGit(["-C", dir, "config", "--includes", "--name-only", "-z", "--list"]);
+  if (listed.exitCode !== 0) throw new Error("could not read the repository's git configuration");
+  const names = new Set<string>();
+  for (const key of listed.stdout.split("\0")) {
+    const match = /^filter\.([\s\S]+)\.[^.]+$/.exec(key);
+    if (match) names.add(match[1] as string);
+  }
+  return [...names].flatMap((name) => {
+    if (/[=\n]/.test(name)) throw new Error("the repository configures a git filter with an unsupported name");
+    return ["clean=", "smudge=", "process=", "required=false"].flatMap((setting) => ["-c", `filter.${name}.${setting}`]);
+  });
+}
+
 /** Runs `git <args>` with {@link gitArgv} and {@link safeGitEnv}, process-group tracked. */
 export async function runGit(
   args: string[],
-  options?: { cwd?: string },
+  options?: { cwd?: string; configure?: string[] },
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  return runTrackedCommandCapture(gitArgv(...args), { cwd: options?.cwd, env: safeGitEnv() });
+  return runTrackedCommandCapture(gitArgv(...(options?.configure ?? []), ...args), { cwd: options?.cwd, env: safeGitEnv() });
 }
 
 // ---------------------------------------------------------------------------
@@ -66,7 +90,9 @@ export async function gitRevision(dir: string): Promise<GitRevision | null> {
   try {
     const sha = await resolveCommit(dir, "HEAD");
     if (!sha) return null;
-    const status = await runGit(["-C", dir, "status", "--porcelain", "-z", "--untracked-files=normal"]);
+    const status = await runGit(["-C", dir, "status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=dirty"], {
+      configure: await filterOverrides(dir),
+    });
     return { sha, dirty: status.exitCode !== 0 || status.stdout.length > 0 };
   } catch {
     return null;
@@ -140,8 +166,8 @@ export async function changedFilesSince(dir: string, base?: string): Promise<Dif
 
     const diff = await runGit([
       "-C", dir, "diff", "--name-only", "-z", "--relative", "--no-renames", "--no-ext-diff", "--no-textconv",
-      "--diff-filter=d", mergeBase, "--",
-    ]);
+      "--ignore-submodules=dirty", "--diff-filter=d", mergeBase, "--",
+    ], { configure: await filterOverrides(dir) });
     if (diff.exitCode !== 0) return { ok: false, reason: `git diff failed: ${diff.stderr.trim() || `exit ${diff.exitCode}`}` };
     const untracked = await runGit(["-C", dir, "ls-files", "-z", "--others", "--exclude-standard"]);
     if (untracked.exitCode !== 0) {

@@ -13,11 +13,11 @@ aegis-security-agent/
 ├── dist/                        ← build output, not committed; published after prepack
 │   └── cli/index.js             ← CLI entry (Bun ESM)
 ├── bin/
-│   └── aegis.ts                 ← published shim (#!/usr/bin/env bun), imports ../dist/cli/index.js
+│   └── aegis.ts                 ← published shim (sh and JS at once: restarts itself with bun, without bunfig.toml or .env), imports ../dist/cli/index.js
 ├── src/
 │   ├── cli/                     ← scan, tools, report, argv dispatch
 │   ├── core/                    ← orchestrator (scanDirectory), finding types, de-dup, built-in patterns, rules-config, normalizers
-│   ├── lib/                     ← scanner runner, provisioner, scan-cache, UI
+│   ├── lib/                     ← scanner runner, git, provisioner, safe repo reads, UI
 │   ├── report/                  ← aegis/v2 document, HTML + Markdown renderers, catalog writer/reader
 │   └── sarif/                   ← SARIF 2.1 builder
 ├── scanners-manifest.json       ← pinned Trivy / TruffleHog / Semgrep / zizmor versions (and hashes for binaries; published)

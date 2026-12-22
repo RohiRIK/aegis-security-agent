@@ -244,7 +244,7 @@ export function hasEncodedShellPayload(line: string): boolean {
 
 const DOWNLOAD_EXEC_RES: RegExp[] = [
   // curl … | sh   wget -O- … | bash   curl … | python3 / node -
-  /\b(?:curl|wget)\b[^|;&\n]{0,200}\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:\S+=\S*\s+)*)?(?:ba|z|k|da|fi)?sh\b/i,
+  /\b(?:curl|wget)\b[^|;&\n]{0,200}\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:[^\s=]+=\S*\s+)*)?(?:ba|z|k|da|fi)?sh\b/i,
   /\b(?:curl|wget)\b[^|;&\n]{0,200}\|\s*(?:sudo\s+)?(?:python[0-9.]*|node|bun|deno|perl|ruby)\s*(?:-\s*)?(?:$|[;&|)"'])/i,
   // sh -c "$(curl …)"   bash <(curl …)   source <(curl …)
   /\b(?:ba|z|k)?sh\s+(?:-\w+\s+)*["']?\$\(\s*(?:curl|wget)\b/i,
@@ -647,6 +647,15 @@ function emitCommand(emitter: Emitter, content: string, parts: string[], from = 
   }
 }
 
+/** `decodeURIComponent` for untrusted text: a malformed escape (`%zz`) keeps the raw value instead of throwing. */
+function decodeQueryValue(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function scanMcpServer(emitter: Emitter, content: string, server: McpServer): void {
   const { config } = server;
   const command = typeof config.command === "string" ? config.command : undefined;
@@ -669,7 +678,7 @@ function scanMcpServer(emitter: Emitter, content: string, server: McpServer): vo
     if (typeof url !== "string") continue;
     if (isInsecureRemoteUrl(url)) emitter.emit("mcp-insecure-http", lineOfString(content, url, from) ?? nameLine);
     const query = /[?&](?:api[_-]?key|apikey|token|access_token|auth|key|secret|password)=([^&#\s]+)/i.exec(url);
-    if (matchesSecretRule(url) || (query && isInlineSecret("api_key", decodeURIComponent(query[1] as string)))) {
+    if (matchesSecretRule(url) || (query && isInlineSecret("api_key", decodeQueryValue(query[1] as string)))) {
       emitter.emit("mcp-inline-secret", lineOfString(content, url, from) ?? nameLine, { secret: query?.[1] ?? url });
     }
   }

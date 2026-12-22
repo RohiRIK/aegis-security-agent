@@ -1,19 +1,6 @@
-import crypto from "node:crypto";
-import { stat } from "node:fs/promises";
-import { join } from "node:path";
 import { buildEnv } from "./base.ts";
 
-import {
-  CACHE_DIR,
-  computeCacheKey,
-  computeScopeHash,
-  getCacheTtl,
-  isCacheableScanner,
-  purgeUncacheableEntries,
-  readCacheEntry,
-  shouldSkipCache,
-  writeCacheEntry,
-} from "./scan-cache.ts";
+import { purgeLegacyCache } from "./scan-cache.ts";
 
 export async function resolveScanner(scanner: string): Promise<string> {
   try {
@@ -29,7 +16,7 @@ export async function resolveScanner(scanner: string): Promise<string> {
 }
 
 export type ScannerResult = {
-  status: "ok" | "timeout" | "error" | "cached";
+  status: "ok" | "timeout" | "error";
   exitCode: number;
   stdout: string;
   stderr: string;
@@ -208,16 +195,44 @@ export function installScanSignalHandlers(exit: (code: number) => void = (code) 
   return uninstallSignalHandlers;
 }
 
+/**
+ * Git settings for scanners that call `git` in the target themselves (Semgrep
+ * lists files with it): without them the scanned repo's `.git/config` could run
+ * its own fsmonitor command or hook. Added after any `GIT_CONFIG_*` entries the
+ * user already has.
+ */
+export function gitGuardEnv(env: Record<string, string | undefined> = process.env): Record<string, string> {
+  const given = Number.parseInt(env.GIT_CONFIG_COUNT ?? "", 10);
+  const first = Number.isSafeInteger(given) && given > 0 ? given : 0;
+  return {
+    GIT_CONFIG_COUNT: String(first + 2),
+    [`GIT_CONFIG_KEY_${first}`]: "core.fsmonitor",
+    [`GIT_CONFIG_VALUE_${first}`]: "false",
+    [`GIT_CONFIG_KEY_${first + 1}`]: "core.hooksPath",
+    [`GIT_CONFIG_VALUE_${first + 1}`]: "/dev/null",
+  };
+}
+
+/**
+ * Where an external tool runs. Trivy, gitleaks and njsscan look for config
+ * (`trivy.yaml`, `.trivyignore`) in the working directory, which is usually the
+ * target itself. For an untrusted target they run from the filesystem root, so
+ * the target cannot silence them. Targets are always passed as absolute paths.
+ */
+export function scannerCwd(trustTargetConfig: boolean): { cwd?: string } {
+  return trustTargetConfig ? {} : { cwd: "/" };
+}
+
 export async function runScannerWithTimeout(
   argv: string[],
   budgetMs: number,
-  options?: { killGraceMs?: number; env?: Record<string, string | undefined> },
+  options?: { killGraceMs?: number; env?: Record<string, string | undefined>; cwd?: string },
 ): Promise<ScannerResult> {
   const startedAt = performance.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   try {
-    const proc = spawnTracked(argv, options?.env ? { env: options.env } : undefined);
+    const proc = spawnTracked(argv, { env: { ...gitGuardEnv(), ...options?.env }, ...(options?.cwd ? { cwd: options.cwd } : {}) });
 
     const timeout = new Promise<{ status: "timeout" }>((resolve) => {
       timer = setTimeout(() => resolve({ status: "timeout" }), budgetMs);
@@ -320,79 +335,21 @@ async function getScannerVersion(scanner: string): Promise<string> {
   return "unknown";
 }
 
-function hashConfig(config: string): string {
-  return crypto.createHash("sha256").update(config).digest("hex").slice(0, 16);
-}
-
-async function getMtimeMs(filePath: string): Promise<number> {
-  try {
-    const fileStat = await stat(filePath);
-    return fileStat.mtimeMs;
-  } catch {
-    return 0;
-  }
-}
-
-/** Cache entries from before the allowlist are cleared once per process. */
+/** The 0.x raw-stdout cache is cleared once per process. */
 let legacyCachePurged = false;
 
 async function purgeLegacyCacheOnce(): Promise<void> {
   if (legacyCachePurged) return;
   legacyCachePurged = true;
-  await purgeUncacheableEntries(join(process.cwd(), CACHE_DIR));
-}
-
-async function readScannerCache(
-  scanner: string,
-  config: string,
-  scopePaths: string[],
-): Promise<{ key: string; cached: ScannerResult | null }> {
-  await purgeLegacyCacheOnce();
-
-  // A scanner that may not be written must also never be *read*: entries left
-  // by an earlier build would otherwise keep serving raw stdout from disk.
-  if (!isCacheableScanner(scanner)) {
-    return { key: "", cached: null };
-  }
-
-  const mtimes = await Promise.all(scopePaths.map((filePath) => getMtimeMs(filePath)));
-  const scopeHash = computeScopeHash(scopePaths, mtimes);
-  const version = await scannerRunner.getScannerVersion(scanner);
-  const configHash = hashConfig(config);
-  const key = computeCacheKey(scanner, version, configHash, scopeHash);
-  const entry = await readCacheEntry(join(process.cwd(), CACHE_DIR), key);
-
-  if (!entry) {
-    return { key, cached: null };
-  }
-
-  return {
-    key,
-    cached: {
-      ...entry.result,
-      status: "cached",
-    },
-  };
-}
-
-async function writeScannerCache(scanner: string, key: string, result: ScannerResult): Promise<void> {
-  if (shouldSkipCache(result, scanner)) {
-    return;
-  }
-
-  await writeCacheEntry(join(process.cwd(), CACHE_DIR), {
-    key,
-    timestamp: Date.now(),
-    ttl: getCacheTtl(scanner),
-    result,
-  });
+  await purgeLegacyCache(process.cwd());
 }
 
 /** Per-call options for the external scanner wrappers. */
 export type WrapOptions = {
   /** Overrides the tool's default budget from `SCANNER_BUDGETS`. */
   timeoutMs?: number;
-  fresh?: boolean;
+  /** False for an untrusted target: its own scanner config and ignore files must not be honoured. Default true. */
+  trustTargetConfig?: boolean;
 };
 
 /**
@@ -405,13 +362,28 @@ export type WrapOptions = {
 // generic packs do not carry; Semgrep only runs it on JS / TS files.
 export const SEMGREP_CONFIGS = ["p/security-audit", "p/secrets", "p/javascript"] as const;
 
-/** Pure flags for the Semgrep scan. `--metrics=off` stops Semgrep's usage telemetry. */
-export function semgrepScanFlags(configs: readonly string[] = SEMGREP_CONFIGS): string[] {
-  return [...configs.map((c) => `--config=${c}`), "--json", "--metrics=off"];
+/**
+ * Pure flags for the Semgrep scan. `--metrics=off` stops Semgrep's usage
+ * telemetry. For an untrusted target, `nosemgrep` comments and `.semgrepignore`
+ * files are not honoured (the second flag is marked internal by Semgrep; a
+ * version that drops it fails the run visibly rather than hiding findings).
+ */
+export function semgrepScanFlags(configs: readonly string[] = SEMGREP_CONFIGS, trustTargetConfig = true): string[] {
+  return [
+    ...configs.map((c) => `--config=${c}`),
+    "--json",
+    "--metrics=off",
+    ...(trustTargetConfig ? [] : ["--disable-nosem", "--x-ignore-semgrepignore-files"]),
+  ];
 }
 
-export function semgrepArgv(bin: string, filePath: string, configs: readonly string[] = SEMGREP_CONFIGS): string[] {
-  return [bin, "scan", ...semgrepScanFlags(configs), filePath];
+export function semgrepArgv(
+  bin: string,
+  filePath: string,
+  configs: readonly string[] = SEMGREP_CONFIGS,
+  trustTargetConfig = true,
+): string[] {
+  return [bin, "scan", ...semgrepScanFlags(configs, trustTargetConfig), filePath];
 }
 
 export type SemgrepWrapOptions = WrapOptions & {
@@ -421,41 +393,21 @@ export type SemgrepWrapOptions = WrapOptions & {
 
 export async function wrapSemgrep(filePath: string, options?: SemgrepWrapOptions): Promise<ScannerResult> {
   const configs = options?.configs ?? SEMGREP_CONFIGS;
-  // The cache key is built from the exact flags passed, so the packs chosen
-  // for this target (which depend on its contents) cannot drift out of it.
-  const config = semgrepScanFlags(configs).join("|");
-  const { key, cached } = await readScannerCache("semgrep", config, [filePath]);
-
-  if (cached) {
-    return cached;
-  }
-
-  const result = await scannerRunner.runScannerWithTimeout(
-    semgrepArgv(await resolveScanner("semgrep"), filePath, configs),
+  await purgeLegacyCacheOnce();
+  return scannerRunner.runScannerWithTimeout(
+    semgrepArgv(await resolveScanner("semgrep"), filePath, configs, options?.trustTargetConfig ?? true),
     options?.timeoutMs ?? SCANNER_BUDGETS.semgrep,
+    scannerCwd(options?.trustTargetConfig ?? true),
   );
-
-  await writeScannerCache("semgrep", key, result);
-  return result;
 }
 
 export async function wrapTrivy(args: string[], options?: WrapOptions): Promise<ScannerResult> {
-  if (options?.fresh) {
-    return scannerRunner.runScannerWithTimeout([await resolveScanner("trivy"), ...args], options.timeoutMs ?? SCANNER_BUDGETS.trivy);
-  }
-  const config = args.join("|");
-  const { key, cached } = await readScannerCache("trivy", config, args);
-
-  if (cached) {
-    return cached;
-  }
-
-  const result = await scannerRunner.runScannerWithTimeout(
+  await purgeLegacyCacheOnce();
+  return scannerRunner.runScannerWithTimeout(
     [await resolveScanner("trivy"), ...args],
     options?.timeoutMs ?? SCANNER_BUDGETS.trivy,
+    scannerCwd(options?.trustTargetConfig ?? true),
   );
-  await writeScannerCache("trivy", key, result);
-  return result;
 }
 
 export type TrufflehogOptions = WrapOptions & {
@@ -487,8 +439,8 @@ export function trufflehogArgv(bin: string, targetPath: string, verification = f
 
 export async function wrapTrufflehog(targetPath: string, options?: TrufflehogOptions): Promise<ScannerResult> {
   // SECRETS SCANNER — never cache. TruffleHog's `--json` output embeds the
-  // plaintext secret value (Raw/RawV2 fields). Persisting raw stdout to
-  // .aegis/scan-cache would write real secrets to disk, violating the
+  // plaintext secret value (Raw/RawV2 fields). Persisting raw stdout
+  // would write real secrets to disk, violating the
   // no-secret-persistence directive. Only normalized findings (secret stripped)
   // may be stored; the raw stdout stays in memory for the life of the scan.
   return scannerRunner.runScannerWithTimeout(
