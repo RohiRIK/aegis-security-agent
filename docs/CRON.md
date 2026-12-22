@@ -26,7 +26,7 @@ The wrapper also:
 ## Installation
 
 ```bash
-mkdir -p ~/.aegis
+mkdir -p -m 700 ~/.aegis   # Aegis refuses a catalog other users can read
 cp deploy/cron/aegis-scan.sh ~/.aegis/
 chmod +x ~/.aegis/aegis-scan.sh
 
@@ -102,7 +102,7 @@ The default `AEGIS_BIN` is `bun $HOME/projects/aegis-security-agent/dist/cli/ind
 
 ### Permission denied on the log file
 
-`~/.aegis` must be writable by the cron user. The catalog uses `0700` / `0600`.
+`~/.aegis` must be writable by the cron user. The catalog uses `0700` / `0600`, and Aegis refuses to write into a directory with other files in it that other users can read. If you created `~/.aegis` with plain `mkdir`, run `chmod 700 ~/.aegis`.
 
 ### Scanner skipped / `DEGRADED`
 

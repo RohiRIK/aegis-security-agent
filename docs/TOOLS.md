@@ -122,10 +122,12 @@ repos:
     hooks:
       - id: trufflehog
         name: TruffleHog secret scan
-        entry: trufflehog git file://. --since-commit HEAD --fail --no-verification --no-update
+        entry: trufflehog git file://. --since-commit HEAD --fail --no-verification --no-update --trust-local-git-config
         language: system
         pass_filenames: false
         stages: [pre-commit]
 ```
+
+`--trust-local-git-config` makes TruffleHog scan your repository itself. Without it, TruffleHog scans a temporary clone that has no staged changes, and the hook passes every commit.
 
 This requires the `trufflehog` binary 3.95.2 on `PATH` (`language: system`). `aegis tools install trufflehog` provisions that pin under `~/.aegis/bin`; put it on `PATH` (or use the full path) for the hook.

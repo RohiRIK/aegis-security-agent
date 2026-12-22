@@ -167,7 +167,7 @@ class RunTest(unittest.TestCase):
             self.assertEqual(dict(os.environ), {**allowed, **blocked})
 
         for call in (scan_run.calls[0], report_run.calls[0]):
-            self.assertEqual(call[1]["env"], allowed)
+            self.assertEqual(call[1]["env"], {**allowed, "BUN_OPTIONS": "--no-env-file --config=/dev/null"})
 
     def test_actual_child_does_not_inherit_provider_key(self):
         probe = "import json, os; print(json.dumps([os.getenv('AEGIS_HOME'), os.getenv('OPENAI_API_KEY')]))"
@@ -191,6 +191,31 @@ class RunTest(unittest.TestCase):
         self.assertEqual(result["toolsNotOk"], [{"name": "semgrep", "status": "skipped", "reason": "not installed"}])
         self.assertNotIn("byTool", result)
         self.assertIn("note", result)
+
+    def test_scan_says_why_a_tool_did_not_finish(self):
+        tools = [
+            {"name": "trivy", "status": "error", "error": "exit 1: database download failed"},
+            {"name": "trufflehog", "status": "skipped", "installHint": "aegis tools install trufflehog"},
+            {"name": "semgrep", "status": "ok", "warning": "2 file(s) not parsed"},
+            {"name": "weak-crypto", "status": "ok"},
+        ]
+        result = runner.scan(Path("/p"), ["aegis"], run=FakeRun(stdout=json.dumps({**SUMMARY, "tools": tools})))
+        self.assertEqual(result["toolsNotOk"], tools[:3])
+
+    def test_timeout_lets_the_cli_stop_its_scanners(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ready, stopped = Path(tmp) / "ready", Path(tmp) / "stopped"
+            script = (
+                "import pathlib, signal, sys, time\n"
+                "def stop(*_): pathlib.Path(sys.argv[2]).touch(); sys.exit(143)\n"
+                "signal.signal(signal.SIGTERM, stop)\n"
+                "pathlib.Path(sys.argv[1]).touch()\n"
+                "time.sleep(60)\n"
+            )
+            with self.assertRaises(runner.AegisError):
+                runner._execute([sys.executable, "-I", "-c", script, str(ready), str(stopped)], [], ROOT, 3, runner._run_cli)
+            self.assertTrue(ready.exists())
+            self.assertTrue(stopped.exists())
 
     def test_scan_errors(self):
         with self.assertRaises(runner.AegisError):

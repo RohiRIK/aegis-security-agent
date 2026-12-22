@@ -33,6 +33,9 @@ for (const { target, output } of targets) {
       "bun",
       "build",
       "--compile",
+      // The current directory is often the untrusted repo being scanned.
+      "--no-compile-autoload-dotenv",
+      "--no-compile-autoload-bunfig",
       "--target",
       target,
       "src/cli/index.ts",
