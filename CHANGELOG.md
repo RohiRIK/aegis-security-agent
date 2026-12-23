@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.2) (2026-12-23)
+
+### Security
+
+- A repository you scan can no longer run code through Bun or Git settings. Aegis starts Bun without the current directory's `bunfig.toml` and `.env`, and overrides the `filter.*`, file system monitor and hook settings in the repository's `.git/config`, also for the `git` calls Semgrep makes.
+- The cleanup of the old 0.x scanner cache no longer follows symlinks, so it cannot delete files outside the scanned directory.
+- Files read from the scanned repository as configuration or manifests must be regular files inside it, up to 2 MB.
+- Two built-in patterns that could take minutes on crafted input now run in linear time.
+- For an untrusted target (`--ignore-target-config` or a git URL), Semgrep, Trivy and Gitleaks no longer honour the target's own ignore files and comments.
+- Control characters in file names and tool messages are replaced in terminal output and Markdown reports.
+
+### Fixed
+
+- A scanner that exits successfully but prints something other than its JSON report is now an `error`, not a clean run.
+- The TruffleHog pre-commit example passed every commit. Add `--trust-local-git-config` to your copy.
+- A malformed `%` escape in an MCP server URL no longer stops the whole scan.
+- An `aegis-rules.json` that cannot be used, or that has unknown names, is reported instead of silently ignored.
+- The Coverage section counts vendored directories and over-long lines the built-in rules did not examine.
+- The cron wrapper creates `AEGIS_HOME` as private, so the first scheduled scan no longer refuses it.
+- Hermes: `aegis_scan` returns the reason a tool failed or was skipped, and a timeout now stops the scanners too.
+- Clones left in the temp directory by an interrupted scan are removed after a day.
+
+### Changed
+
+- Aegis Shield (`aegis check --staged` and `aegis hook`) is now marked experimental, and its known limits are documented.
+- The npm package no longer ships type declarations, which nothing could import.
+- **`AEGIS_*` variables are no longer read from a `.env` file in the current directory.** Export them in your shell instead.
+
+## [1.1.1](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.1) (2026-12-20)
+
 - Restrict what environment variables the Hermes plugin passes to the Aegis CLI, and document which local folders and report content the tools can access.
 
 ## [1.1.0](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.0) (2026-12-19)

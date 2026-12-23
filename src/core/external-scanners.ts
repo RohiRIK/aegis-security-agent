@@ -10,8 +10,6 @@ import type { Severity, NormalizedFinding } from "./findings.ts";
  * zizmor (provisioned by `aegis tools install`).
  */
 
-export type OptionalScannerName = "gitleaks" | "njsscan";
-
 function fingerprint(parts: string[]): string {
   return crypto.createHash("sha256").update(parts.join(":")).digest("hex").slice(0, 12);
 }
@@ -313,30 +311,16 @@ export function zizmorWarnings(stderr: string): string | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// Availability + argv
+// Argv
 // ---------------------------------------------------------------------------
-
-/** True when the binary resolves on PATH. Never throws. */
-export async function isScannerAvailable(binary: string): Promise<boolean> {
-  try {
-    const proc = Bun.spawn(["command", "-v", binary], { stdout: "ignore", stderr: "ignore" });
-    return (await proc.exited) === 0;
-  } catch {
-    // `command` is a shell builtin on some systems — fall back to `which`.
-    try {
-      const proc = Bun.spawn(["which", binary], { stdout: "ignore", stderr: "ignore" });
-      return (await proc.exited) === 0;
-    } catch {
-      return false;
-    }
-  }
-}
 
 /**
  * gitleaks argv for a directory scan. `--exit-code 0` keeps a findings result
  * from looking like a tool failure; the exit code comes from Aegis, not gitleaks.
+ * For an untrusted target its `.gitleaksignore` and `gitleaks:allow` comments
+ * are not honoured; its `.gitleaks.toml` still is (gitleaks has no switch for it).
  */
-export function gitleaksArgv(dir: string): string[] {
+export function gitleaksArgv(dir: string, trustTargetConfig = true): string[] {
   return [
     "gitleaks",
     "dir",
@@ -345,6 +329,7 @@ export function gitleaksArgv(dir: string): string[] {
     "--report-path", "/dev/stdout",
     "--no-banner",
     "--exit-code", "0",
+    ...(trustTargetConfig ? [] : ["--ignore-gitleaks-allow", "--gitleaks-ignore-path", "/dev/null"]),
   ];
 }
 

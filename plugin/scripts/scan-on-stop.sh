@@ -70,7 +70,7 @@ process.stdin.on("data", (d) => (s += d)).on("end", () => {
   process.stdout.write(JSON.stringify({ systemMessage: parts.join(" ") }) + "\n");
 });'
 if command -v bun >/dev/null 2>&1; then
-  printf '%s' "$summary" | bun -e "$js" 2>/dev/null
+  printf '%s' "$summary" | bun --no-env-file --config=/dev/null -e "$js" 2>/dev/null
 elif command -v node >/dev/null 2>&1; then
   printf '%s' "$summary" | node -e "$js" 2>/dev/null
 fi

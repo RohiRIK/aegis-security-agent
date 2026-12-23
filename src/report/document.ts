@@ -157,7 +157,7 @@ function parseTool(raw: unknown): ScannerRun {
   };
 }
 
-const TARGET_CONFIG_USES: readonly TargetConfigUse[] = ["honoured", "ignored-flag", "ignored-remote", "ignored"];
+const TARGET_CONFIG_USES: readonly TargetConfigUse[] = ["honoured", "ignored-flag", "ignored-remote", "ignored", "invalid-rules"];
 
 /** Rebuilds a coverage block from untrusted JSON, or undefined when there is none. */
 function parseCoverage(raw: unknown): ScanCoverage | undefined {
@@ -181,6 +181,8 @@ function parseCoverage(raw: unknown): ScanCoverage | undefined {
       oversized: count(excluded.oversized),
       binary: count(excluded.binary),
       other: count(excluded.other),
+      ...(optCount(excluded.longLines) != null ? { longLines: count(excluded.longLines) } : {}),
+      ...(optCount(excluded.skippedDirs) != null ? { skippedDirs: count(excluded.skippedDirs) } : {}),
     },
     toolsRun: strList(raw.toolsRun),
     toolsSkipped: skipped.map((t) => ({ name: str(t.name, "unknown"), reason: str(t.reason) })),

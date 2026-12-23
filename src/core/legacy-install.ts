@@ -1,5 +1,6 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import { readRepoFile } from "../lib/repo-file.ts";
 
 /**
  * Files that `aegis install` from 0.x wrote into a project and that 1.0 no
@@ -25,8 +26,7 @@ export async function findLegacyInstallFiles(dir: string): Promise<string[]> {
   for (const check of LEGACY_CHECKS) {
     let content: string;
     try {
-      const buf = await readFile(join(dir, check.path));
-      content = buf.subarray(0, MAX_BYTES).toString("utf8");
+      content = await readRepoFile(dir, check.path, MAX_BYTES);
     } catch {
       continue;
     }

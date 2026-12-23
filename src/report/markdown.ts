@@ -1,3 +1,4 @@
+import { stripControls } from "../lib/terminal.ts";
 import { SEVERITY_ORDER, severityRank, type NormalizedFinding } from "../core/findings.ts";
 import { contextNote } from "../core/path-context.ts";
 import { coverageRows } from "./coverage.ts";
@@ -7,17 +8,17 @@ import type { ScanReport } from "./types.ts";
 
 /**
  * Escapes text for a Markdown table cell: backslashes, pipes, backticks, link
- * and image syntax (`[ ] ( ) !`), HTML angle brackets and newlines.
+ * and image syntax (`[ ] ( ) !`), HTML angle brackets, newlines and control
+ * characters.
  */
 export function escapeMdCell(value: string): string {
-  return value
+  return stripControls(value.replace(/\r?\n/g, " "))
     .replace(/\\/g, "\\\\")
     .replace(/\|/g, "\\|")
     .replace(/`/g, "\\`")
     .replace(/[[\]()!]/g, (c) => `\\${c}`)
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/\r?\n/g, " ");
+    .replace(/>/g, "&gt;");
 }
 
 function location(f: NormalizedFinding): string {

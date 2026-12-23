@@ -1,6 +1,6 @@
 {
   "name": "aegis-security-agent",
-  "version": "1.1.0",
+  "version": "1.1.2",
   "type": "module",
   "bin": {
     "aegis": "bin/aegis.ts"
@@ -15,12 +15,10 @@
     ".trufflehogignore"
   ],
   "scripts": {
-    "build": "rm -rf dist && bun run scripts/build.ts && bun run build:types",
-    "build:types": "tsc --emitDeclarationOnly --outDir dist --declaration --noEmit false",
+    "build": "rm -rf dist && bun run scripts/build.ts",
     "build:binaries": "bun run scripts/build-binaries.ts",
     "prepack": "bun run build",
-    "prepublishOnly": "bun run build && bun run build:types && bun test",
-    "smoke-test": "bun run src/smoke-test.ts",
+    "prepublishOnly": "tsc --noEmit && bun test",
     "test": "bun test"
   },
   "devDependencies": {

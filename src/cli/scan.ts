@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 
 import { emptySelection, type ScannerSelection } from "../core/rules-config.ts";
 import { DIFF_SKIP_PREFIX } from "../core/diff-scan.ts";
+import { stripControls } from "../lib/terminal.ts";
 import { findLegacyInstallFiles, legacyInstallNotice } from "../core/legacy-install.ts";
 import { ALL_SCAN_TOOLS, EXTERNAL_TOOLS, scanDirectory } from "../core/orchestrator.ts";
 import { SCAN_ERROR_EXIT_CODE, USAGE_EXIT_CODE } from "../core/severity.ts";
@@ -232,7 +233,7 @@ export async function writePrivateFile(path: string, body: string): Promise<void
  */
 export function noExternalScannerWarning(report: ScanReport): string | null {
   const external = report.scanners.filter((s) => (EXTERNAL_TOOLS as readonly string[]).includes(s.name));
-  if (external.some((s) => s.status === "ok" || s.status === "cached" || s.status === "nothing-to-scan" || s.status === "timeout" || s.status === "error")) {
+  if (external.some((s) => s.status === "ok" || s.status === "nothing-to-scan" || s.status === "timeout" || s.status === "error")) {
     return null;
   }
   const notInstalled = external.filter((s) => s.installHint).map((s) => s.name);
@@ -248,30 +249,33 @@ export function noExternalScannerWarning(report: ScanReport): string | null {
   return `WARNING: no external scanner ran — ${why}. Only the built-in pattern checks were applied, so the absence of findings is weak evidence.`;
 }
 
+/** Prints to stderr with control characters removed: names and tool messages come from the scanned repo. */
+const printErr = (text: string) => process.stderr.write(stripControls(text));
+
 function printSummary(report: ScanReport, catalogPath: string | null): void {
   const { counts } = report;
   const dedupe =
     report.rawFindingCount != null && report.rawFindingCount !== report.findings.length
       ? ` (${report.rawFindingCount} before de-dup)`
       : "";
-  process.stderr.write(
+  printErr(
     `[AEGIS] Scan complete — ${report.repo} (${report.commit}) ${report.findings.length} findings${dedupe} ` +
       `C:${counts.critical} H:${counts.high} M:${counts.medium} L:${counts.low} I:${counts.info}` +
       `${report.degraded.length > 0 ? ` | DEGRADED: ${report.degraded.join(",")}` : ""}\n`,
   );
   for (const s of report.scanners) {
     if (s.status === "timeout" || s.status === "error") {
-      process.stderr.write(`[AEGIS]   ${s.name}: ${s.status}${s.error ? ` — ${s.error}` : ""}\n`);
+      printErr(`[AEGIS]   ${s.name}: ${s.status}${s.error ? ` — ${s.error}` : ""}\n`);
     } else if (s.warning) {
-      process.stderr.write(`[AEGIS]   ${s.name}: ${s.status}, warning — ${s.warning}\n`);
+      printErr(`[AEGIS]   ${s.name}: ${s.status}, warning — ${s.warning}\n`);
     } else if (s.status === "skipped" && s.installHint) {
-      process.stderr.write(`[AEGIS]   ${s.name}: skipped (not installed) — ${s.installHint}\n`);
+      printErr(`[AEGIS]   ${s.name}: skipped (not installed) — ${s.installHint}\n`);
     } else if (s.status === "nothing-to-scan") {
-      process.stderr.write(`[AEGIS]   ${s.name}: ${s.detail ?? "nothing to scan"}\n`);
+      printErr(`[AEGIS]   ${s.name}: ${s.detail ?? "nothing to scan"}\n`);
     }
   }
   if (catalogPath) {
-    process.stderr.write(`[AEGIS] Report cataloged at ${catalogPath}\n`);
+    printErr(`[AEGIS] Report cataloged at ${catalogPath}\n`);
   }
 }
 
@@ -344,6 +348,7 @@ export async function resolveScanTarget(flags: ScanFlags): Promise<ResolvedTarge
     };
   }
 
+  await cleanupStaleClones();
   const cloneRoot = await mkdtemp(join(tmpdir(), "aegis-clone-"));
   await chmod(cloneRoot, 0o700);
   // Register before `git clone` so a SIGINT/SIGTERM during the clone still
@@ -537,6 +542,7 @@ export async function runScan(flags: ScanFlags): Promise<number> {
       await writePrivateFile(outPath, body);
     }
 
+    for (const w of report.configWarnings ?? []) printErr(`[AEGIS] WARNING: ${w}\n`);
     const warning = noExternalScannerWarning(report);
     if (flags.json) {
       await writeStdout(JSON.stringify(doc, null, 2) + "\n");
@@ -564,7 +570,7 @@ export async function runScan(flags: ScanFlags): Promise<number> {
     }
     return 0;
   } catch (error) {
-    process.stderr.write(`[AEGIS] Scan error: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.stderr.write(stripControls(`[AEGIS] Scan error: ${error instanceof Error ? error.message : String(error)}\n`));
     return SCAN_ERROR_EXIT_CODE;
   } finally {
     unregisterCleanup?.();

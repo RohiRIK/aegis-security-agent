@@ -106,7 +106,7 @@ If the binary is on `PATH`, `aegis scan` runs it. If not, the scanner is marked 
 - **Regular persona, severity low and up.** Informational findings are dropped. zizmor's `High` / `Medium` / `Low` map to Aegis `high` / `medium` / `low`; its confidence is kept in the message.
 - **Untrusted targets** (a git URL, or `--ignore-target-config`) also get `--no-config --no-ignores --collect=all`: the repo's `zizmor.yml`, its `# zizmor: ignore[...]` comments and its `.gitignore` cannot hide findings, as with `aegis-rules.json` and `.aegisignore`.
 - **Findings** are `zizmor/<audit>` (for example `zizmor/template-injection`) at the audit's primary location. A few audits carry a CWE id: `template-injection` CWE-94, `hardcoded-container-credentials` CWE-798, `unpinned-uses` / `unpinned-images` CWE-829, `excessive-permissions` CWE-250, `artipacked` CWE-522. The fix names zizmor's suggested fix when it has one and links the audit's documentation.
-- zizmor's JSON quotes the workflow text around each finding. Aegis never copies that text into a finding and never caches zizmor's output, since it can hold a hard-coded registry password.
+- zizmor's JSON quotes the workflow text around each finding. Aegis never copies that text into a finding and never saves zizmor's output, since it can hold a hard-coded registry password.
 - A target with no workflow, action or Dependabot file is a clean `ok` run ("no GitHub Actions workflows…"), not an error. A file zizmor could not parse is skipped by zizmor with a log line only; Aegis counts those and shows them as a warning on the run.
 
 ## Optional pre-commit snippet
@@ -122,10 +122,12 @@ repos:
     hooks:
       - id: trufflehog
         name: TruffleHog secret scan
-        entry: trufflehog git file://. --since-commit HEAD --fail --no-verification --no-update
+        entry: trufflehog git file://. --since-commit HEAD --fail --no-verification --no-update --trust-local-git-config
         language: system
         pass_filenames: false
         stages: [pre-commit]
 ```
+
+`--trust-local-git-config` makes TruffleHog scan your repository itself. Without it, TruffleHog scans a temporary clone that has no staged changes, and the hook passes every commit.
 
 This requires the `trufflehog` binary 3.95.2 on `PATH` (`language: system`). `aegis tools install trufflehog` provisions that pin under `~/.aegis/bin`; put it on `PATH` (or use the full path) for the hook.

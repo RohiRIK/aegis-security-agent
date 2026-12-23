@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as manager from "../lib/provisioner/manager.ts";
@@ -45,22 +45,10 @@ describe("Trivy with nothing to scan (item 7)", () => {
     } finally { restore(); }
   });
 
-  test("a cached Trivy result with no Results is nothing-to-scan too", async () => {
+  test("a zizmor run with no inputs is nothing-to-scan too", async () => {
     const dir = await tempRepo();
     const ensure = spyOn(manager, "ensureLatest").mockResolvedValue(undefined);
-    const run = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue({ status: "cached", exitCode: 0, stdout: JSON.stringify({ SchemaVersion: 2, ArtifactName: "." }), stderr: "", degraded: false, durationMs: 1 });
-    try {
-      const report = await scanDirectory(dir, { locate: onlyTrivy });
-      const trivy = report.scanners.find((s) => s.name === "trivy")!;
-      expect(trivy.status).toBe("nothing-to-scan");
-      expect(report.coverage!.toolsRun).not.toContain("trivy");
-    } finally { run.mockRestore(); ensure.mockRestore(); }
-  });
-
-  test("a cached zizmor result with no inputs is nothing-to-scan too", async () => {
-    const dir = await tempRepo();
-    const ensure = spyOn(manager, "ensureLatest").mockResolvedValue(undefined);
-    const run = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue({ status: "cached", exitCode: 3, stdout: "[]", stderr: "error: no inputs collected\n", degraded: false, durationMs: 1 });
+    const run = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue({ status: "ok", exitCode: 3, stdout: "[]", stderr: "error: no inputs collected\n", degraded: false, durationMs: 1 });
     try {
       const report = await scanDirectory(dir, { locate: (tool) => (tool === "zizmor" ? "/fake/zizmor" : null) });
       expect(report.scanners.find((s) => s.name === "zizmor")!.status).toBe("nothing-to-scan");
@@ -132,5 +120,26 @@ describe("accurate skip reasons and recorded configuration (item 8)", () => {
     const junk = parseReportDocument(JSON.stringify(raw));
     expect(junk.coverage!.targetConfig).toBeUndefined();
     expect(junk.coverage!.toolsNothingToScan).toEqual([{ name: "unknown", reason: "" }]);
+  });
+});
+
+describe("what the built-in rules did not look at", () => {
+  test("vendored directories and over-long lines are counted and shown", async () => {
+    const dir = await tempRepo({ "a.js": `${"x".repeat(3000)}\nok\n` });
+    for (const name of ["node_modules", "dist", ".git"]) await mkdir(join(dir, name));
+    const report = await scanDirectory(dir, { locate: () => null });
+    expect(report.coverage!.excluded).toMatchObject({ skippedDirs: 2, longLines: 1 });
+    const row = coverageRows(report).find((r) => r.label === "Not examined by built-in rules");
+    expect(row!.value).toContain("2 vendored or build");
+    expect(row!.value).toContain("1 line(s) over 2000");
+    const doc = parseReportDocument(JSON.stringify(buildReportDocument(report, "1.0.0")));
+    expect(doc.coverage!.excluded).toEqual(report.coverage!.excluded);
+  });
+
+  test("an unusable aegis-rules.json is not reported as honoured", async () => {
+    const dir = await tempRepo({ "aegis-rules.json": "{,}" });
+    const report = await scanDirectory(dir, { locate: () => null, trustTargetConfig: true });
+    expect(report.coverage!.targetConfig).toBe("invalid-rules");
+    expect(report.configWarnings![0]).toContain("aegis-rules.json was ignored");
   });
 });

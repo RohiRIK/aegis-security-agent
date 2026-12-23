@@ -1,8 +1,9 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join, posix } from "node:path";
 
 import { looksLikeClaudeSettings } from "./agent-config.ts";
 import type { NormalizedFinding } from "./findings.ts";
+import { readRepoFile } from "../lib/repo-file.ts";
 
 /**
  * What a repository is and what it ships, read from its own files before any
@@ -83,10 +84,10 @@ function findLine(lines: string[], re: RegExp): number {
   return lines.findIndex((l) => re.test(l));
 }
 
-async function readText(path: string): Promise<string | undefined> {
+async function readText(dir: string, path: string): Promise<string | undefined> {
   try {
-    const text = await readFile(path, "utf8");
-    return text.length > 2_000_000 || text.includes("\u0000") ? undefined : text;
+    const text = await readRepoFile(dir, path);
+    return text.includes("\u0000") ? undefined : text;
   } catch {
     return undefined;
   }
@@ -355,7 +356,7 @@ function makeReader(dir: string): RepoReader {
     if (norm === ".." || norm.startsWith("../") || posix.isAbsolute(norm)) return Promise.resolve(undefined);
     let hit = cache.get(norm);
     if (!hit) {
-      hit = readText(join(dir, norm));
+      hit = readText(dir, norm);
       cache.set(norm, hit);
     }
     return hit;
@@ -484,23 +485,23 @@ export async function detectProjectProfile(dir: string): Promise<ProjectProfile>
     if (text) profilePackageJson(text, profile);
   }
   if (has("pyproject.toml")) {
-    const text = await readText(join(dir, "pyproject.toml"));
+    const text = await readText(dir, "pyproject.toml");
     if (text) profilePyproject(text, profile);
   }
   if (has("Cargo.toml")) {
-    const text = await readText(join(dir, "Cargo.toml"));
-    const mainRs = (await readText(join(dir, "src", "main.rs"))) !== undefined;
+    const text = await readText(dir, "Cargo.toml");
+    const mainRs = (await readText(dir, join("src", "main.rs"))) !== undefined;
     if (text) profileCargo(text, mainRs, profile);
   }
   if (has("go.mod")) {
-    const text = await readText(join(dir, "go.mod"));
+    const text = await readText(dir, "go.mod");
     const lines = text?.split("\n") ?? [];
     const i = findLine(lines, /^module\s+\S+/);
     const label = has("main.go") ? "Go binary" : "Go module";
     if (i >= 0) profile.kinds.push({ label, evidence: [ev("go.mod", lines, i)] });
   }
   if (has("Dockerfile")) {
-    const text = await readText(join(dir, "Dockerfile"));
+    const text = await readText(dir, "Dockerfile");
     const lines = text?.split("\n") ?? [];
     const i = findLine(lines, /^\s*FROM\s+/i);
     profile.kinds.push({ label: "Container image build (Dockerfile)", evidence: [i >= 0 ? ev("Dockerfile", lines, i) : { file: "Dockerfile", text: "Dockerfile exists" }] });
@@ -512,7 +513,7 @@ export async function detectProjectProfile(dir: string): Promise<ProjectProfile>
   }
   for (const action of ["action.yml", "action.yaml"]) {
     if (!has(action)) continue;
-    const text = await readText(join(dir, action));
+    const text = await readText(dir, action);
     const lines = text?.split("\n") ?? [];
     const i = findLine(lines, /^\s*runs\s*:/);
     profile.kinds.push({ label: "GitHub Action", evidence: [i >= 0 ? ev(action, lines, i) : { file: action, text: `${action} exists` }] });
@@ -533,7 +534,7 @@ export async function detectProjectProfile(dir: string): Promise<ProjectProfile>
   if (has(".claude-plugin")) {
     for (const [file, label] of [["plugin.json", "Claude Code plugin"], ["marketplace.json", "Claude Code plugin marketplace"]] as const) {
       const rel = posix.join(".claude-plugin", file);
-      if ((await readText(join(dir, rel))) !== undefined) profile.kinds.push({ label, evidence: [{ file: rel, text: `${rel} exists` }] });
+      if ((await readText(dir, rel)) !== undefined) profile.kinds.push({ label, evidence: [{ file: rel, text: `${rel} exists` }] });
     }
   }
 
@@ -545,7 +546,7 @@ export async function detectProjectProfile(dir: string): Promise<ProjectProfile>
   }
   for (const wf of workflows) {
     const rel = posix.join(".github", "workflows", wf);
-    const text = await readText(join(dir, rel));
+    const text = await readText(dir, rel);
     if (text) await profileWorkflow(rel, text, read, profile);
   }
 

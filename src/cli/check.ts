@@ -10,6 +10,8 @@ import type { NormalizedFinding } from "../core/findings.ts";
 
 export const CHECK_HELP = `Usage: aegis check --staged [--json] [--require-pack <id>] [--npm-engine builtin|trivy]
 
+Experimental: it misses some secrets and can block commits that are fine.
+
 Check staged Git blobs with Aegis's built-in rules. No working-tree reads,
 external tool downloads, hooks installed, or code changes. Select the built-in
 offline npm matcher with --npm-engine builtin --npm-cache <absolute-dir>

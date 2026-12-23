@@ -4,6 +4,7 @@ const TARGET_CONFIG_TEXT: Record<NonNullable<ScanReport["coverage"]>["targetConf
   "honoured": "honoured: the target's aegis-rules.json, .aegisignore and .gitignore were read",
   "ignored-flag": "ignored (--ignore-target-config): the target's aegis-rules.json, .aegisignore and .gitignore were not read",
   "ignored-remote": "ignored (cloned git URL): the target's aegis-rules.json, .aegisignore and .gitignore were not read",
+  "invalid-rules": "partly honoured: aegis-rules.json could not be used, so the defaults applied; .aegisignore and .gitignore were read",
   "ignored": "ignored: the target's aegis-rules.json, .aegisignore and .gitignore were not read",
 };
 
@@ -53,6 +54,12 @@ export function coverageRows(report: ScanReport): CoverageRow[] {
       label: "Excluded by built-in rules",
       value: `${ex.ignoreRules} path(s) by ignore rules (exclude_paths, .aegisignore, .gitignore), ${ex.oversized} oversized, ${ex.binary} binary, ${ex.other} lockfile/minified/symlink`,
     });
+    if (ex.skippedDirs || ex.longLines) {
+      rows.push({
+        label: "Not examined by built-in rules",
+        value: `${ex.skippedDirs ?? 0} vendored or build director(ies) such as node_modules and dist, ${ex.longLines ?? 0} line(s) over 2000 characters`,
+      });
+    }
   }
   if (cov.targetConfig) rows.push({ label: "Target configuration", value: TARGET_CONFIG_TEXT[cov.targetConfig] });
   const sel = cov.scannerSelection;

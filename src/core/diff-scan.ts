@@ -7,7 +7,7 @@ import {
   scannerRunner,
   semgrepArgv,
   trufflehogArgv,
-  type ScannerResult,
+  type ScannerResult, scannerCwd
 } from "../lib/scanner.ts";
 import type { CoverageExclusions, ScanCoverage, ScannerRun, TargetConfigUse } from "../report/types.ts";
 import type { ExternalTool } from "./orchestrator.ts";
@@ -112,12 +112,13 @@ export async function runOnFiles(
   timeoutMs: number | undefined,
   verifySecrets: boolean,
   semgrepPacks?: readonly string[],
+  trustTargetConfig = true,
 ): Promise<ScannerResult> {
   const [first, ...rest] = files;
   const bin = await resolveScanner(tool);
   // Both argv builders end with the target path, so further paths follow it.
-  const argv = tool === "semgrep" ? semgrepArgv(bin, first!, semgrepPacks) : trufflehogArgv(bin, first!, verifySecrets);
-  return scannerRunner.runScannerWithTimeout([...argv, ...rest], timeoutMs ?? SCANNER_BUDGETS[tool]);
+  const argv = tool === "semgrep" ? semgrepArgv(bin, first!, semgrepPacks, trustTargetConfig) : trufflehogArgv(bin, first!, verifySecrets);
+  return scannerRunner.runScannerWithTimeout([...argv, ...rest], timeoutMs ?? SCANNER_BUDGETS[tool], scannerCwd(trustTargetConfig));
 }
 
 /** Why a tool did not run, for the coverage section. */

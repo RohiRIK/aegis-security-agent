@@ -49,6 +49,8 @@ export type ScanReport = {
   filesScanned?: number;
   /** What was and was not examined: scan mode, revision, exclusions, tools run or skipped. */
   coverage?: ScanCoverage;
+  /** Problems with the target's `aegis-rules.json`, printed with the scan summary; not saved in the report. */
+  configWarnings?: string[];
   npmEvidence?: NpmEvidence;
   /** What the project is and ships, each statement with its file and line. */
   project?: ProjectProfile;
@@ -64,6 +66,10 @@ export type CoverageExclusions = {
   binary: number;
   /** Lockfiles, minified bundles and symlinks. */
   other: number;
+  /** Lines over 2000 characters in files that were read; the content rules skip them. Absent in older reports. */
+  longLines?: number;
+  /** Vendored and build directories not walked (`node_modules`, `dist`, …). Absent in older reports. */
+  skippedDirs?: number;
 };
 
 /**
@@ -71,7 +77,7 @@ export type CoverageExclusions = {
  * was examined by which tools. A diff-mode scan says so here, so a short
  * report is never mistaken for a clean full one.
  */
-export type TargetConfigUse = "honoured" | "ignored-flag" | "ignored-remote" | "ignored";
+export type TargetConfigUse = "honoured" | "ignored-flag" | "ignored-remote" | "ignored" | "invalid-rules";
 
 export type ScanCoverage = {
   /** `full`: the whole target. `diff`: only files changed versus `baseRef`. */
@@ -102,7 +108,8 @@ export type ScanCoverage = {
   /**
    * Whether the target's own `aegis-rules.json`, `.aegisignore` and `.gitignore`
    * were read: `honoured`, `ignored-flag` (`--ignore-target-config`),
-   * `ignored-remote` (a cloned git URL) or `ignored`. Absent in older reports.
+   * `ignored-remote` (a cloned git URL) or `ignored`. `invalid-rules`: the
+   * ignore files were read but `aegis-rules.json` was unusable. Absent in older reports.
    */
   targetConfig?: TargetConfigUse;
   /** The CLI scanner selection, when one was given (`--scanners`, `--scanner-disable`, `--scanner-enable-all`). */
