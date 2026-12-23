@@ -9,7 +9,7 @@ updates:
     target-branch: dev
     schedule:
       interval: weekly
-      day: monday
+      day: thursday
       time: "09:00"
       timezone: UTC
     cooldown:
@@ -27,7 +27,7 @@ updates:
     target-branch: dev
     schedule:
       interval: weekly
-      day: monday
+      day: thursday
       time: "09:00"
       timezone: UTC
     cooldown:
