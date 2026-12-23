@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.2) (2026-12-23)
+
 ### Security
 
 - A repository you scan can no longer run code through Bun or Git settings. Aegis starts Bun without the current directory's `bunfig.toml` and `.env`, and overrides the `filter.*`, file system monitor and hook settings in the repository's `.git/config`, also for the `git` calls Semgrep makes.
@@ -29,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Aegis Shield (`aegis check --staged` and `aegis hook`) is now marked experimental, and its known limits are documented.
 - The npm package no longer ships type declarations, which nothing could import.
 - **`AEGIS_*` variables are no longer read from a `.env` file in the current directory.** Export them in your shell instead.
 

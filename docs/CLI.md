@@ -12,8 +12,8 @@ The binary is `bin/aegis.ts` (it starts with `#!/bin/sh` and re-executes itself 
 
   Commands
     scan     Run the scanners on a directory or git URL and catalog the report (never blocks)
-    check    Check only staged Git content with built-in rules
-    hook     Opt in to the staged pre-commit check
+    check    Experimental: check only staged Git content with built-in rules
+    hook     Experimental: opt in to the staged pre-commit check
     report   Render a catalogued scan as html, md, sarif or json
     history  List private saved scan references
     compare  Inspect a timeline of selected saved scans
@@ -42,6 +42,8 @@ The binary is `bin/aegis.ts` (it starts with `#!/bin/sh` and re-executes itself 
 - Help goes to stdout and exits 0. Errors and progress go to stderr. Machine-readable output (`scan --json`, `scan --summary`, `report`) is the only thing on stdout.
 
 ## Staged check
+
+**Experimental.** Read the [known limits](#known-limits) before you depend on it.
 
 `aegis check --staged [--json]` reads the regular-file Git blobs selected
 for the commit, not their working-tree counterparts. It checks whole staged
@@ -100,6 +102,14 @@ hook manager, integrate `aegis check --staged` using that manager instead.
 Aegis only installs the hook when asked. The hook never downloads anything or
 changes code, and a blocked or incomplete check prevents the commit. To remove
 it, inspect the file and delete only the Aegis-managed pre-commit hook.
+
+### Known limits
+
+A pass does not mean the commit holds no secret, and a block does not always mean there is a problem:
+
+- Secrets it can miss: values without quotes in `.env` and YAML files, a literal default after an environment lookup (`process.env.TOKEN || "…"`), and lines with a comment such as `// example`. Findings in test and example paths are lowered and do not block.
+- It can stop a commit that is fine. More than five matches of one rule in a file, even at low severity, make coverage incomplete (exit 3). Git's `--no-verify` is then the only way past the hook.
+- Git does not run `pre-commit` for a merge without conflicts or for a cherry-pick, so content can arrive that way unchecked. A `core.hooksPath` set after the install turns the hook off.
 
 ## `aegis scan --help`
 
