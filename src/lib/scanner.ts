@@ -190,16 +190,20 @@ export function installScanSignalHandlers(exit: (code: number) => void = (code) 
   return uninstallSignalHandlers;
 }
 
+/** Stops git from fetching: no lazy fetch in a partial clone, and no transport allowed (an empty list). */
+export const NO_REMOTE_GIT_ENV = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" } as const;
+
 /**
  * Git settings for scanners that call `git` in the target themselves (Semgrep
  * lists files with it): without them the scanned repo's `.git/config` could run
- * its own fsmonitor command or hook. Added after any `GIT_CONFIG_*` entries the
- * user already has.
+ * its own fsmonitor command, hook or fetch command. Added after any
+ * `GIT_CONFIG_*` entries the user already has.
  */
 export function gitGuardEnv(env: Record<string, string | undefined> = process.env): Record<string, string> {
   const given = Number.parseInt(env.GIT_CONFIG_COUNT ?? "", 10);
   const first = Number.isSafeInteger(given) && given > 0 ? given : 0;
   return {
+    ...NO_REMOTE_GIT_ENV,
     GIT_CONFIG_COUNT: String(first + 2),
     [`GIT_CONFIG_KEY_${first}`]: "core.fsmonitor",
     [`GIT_CONFIG_VALUE_${first}`]: "false",

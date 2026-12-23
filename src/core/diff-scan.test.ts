@@ -235,7 +235,7 @@ describe("scanDirectory with diff", () => {
       run.mockRestore();
       ensure.mockRestore();
     }
-  });
+  }, 20_000); // asks the installed scanners for their version, which can be slow
 
   test("a changed lockfile brings trivy back, over the whole tree", async () => {
     const dir = await featureRepo();

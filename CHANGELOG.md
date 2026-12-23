@@ -11,11 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- A repository you scan can no longer run code through Bun or Git settings. Aegis starts Bun without the current directory's `bunfig.toml` and `.env`, and overrides the `filter.*`, file system monitor and hook settings in the repository's `.git/config`, also for the `git` calls Semgrep makes.
+- A repository you scan can no longer run code through Bun or Git settings. Aegis starts Bun without the current directory's `bunfig.toml` and `.env`, overrides the `filter.*`, file system monitor and hook settings in the repository's `.git/config`, and does not let git fetch from a remote the repository names. Semgrep's own `git` calls and the Claude Code plugin's background scan are covered too.
 - The cleanup of the old 0.x scanner cache no longer follows symlinks, so it cannot delete files outside the scanned directory.
 - Files read from the scanned repository as configuration or manifests must be regular files inside it, up to 2 MB.
 - Two built-in patterns that could take minutes on crafted input now run in linear time.
-- For an untrusted target (`--ignore-target-config` or a git URL), Semgrep, Trivy and Gitleaks no longer honour the target's own ignore files and comments.
+- For an untrusted target (`--ignore-target-config` or a git URL), `aegis:ignore` comments have no effect, and Semgrep, Trivy and Gitleaks no longer honour the target's own ignore files and comments where they have a switch for it. The [remaining gaps](docs/CLI.md#target-config-trust) are documented, and a `.gitleaksignore` in the target gives a warning.
 - Control characters in file names and tool messages are replaced in terminal output and Markdown reports.
 
 ### Fixed
@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Coverage section counts vendored directories and over-long lines the built-in rules did not examine.
 - The cron wrapper creates `AEGIS_HOME` as private, so the first scheduled scan no longer refuses it.
 - Hermes: `aegis_scan` returns the reason a tool failed or was skipped, and a timeout now stops the scanners too.
+- Hermes: the plugin starts the CLI in an empty folder, not in the project. If you set `aegis_bin` to a relative path, make it absolute.
 - Clones left in the temp directory by an interrupted scan are removed after a day.
 
 ### Changed

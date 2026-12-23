@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 import { toRelativePath } from "./dedupe.ts";
 import type { Severity, NormalizedFinding } from "./findings.ts";
@@ -317,10 +319,12 @@ export function zizmorWarnings(stderr: string): string | undefined {
 /**
  * gitleaks argv for a directory scan. `--exit-code 0` keeps a findings result
  * from looking like a tool failure; the exit code comes from Aegis, not gitleaks.
- * For an untrusted target its `.gitleaksignore` and `gitleaks:allow` comments
- * are not honoured; its `.gitleaks.toml` still is (gitleaks has no switch for it).
+ * For an untrusted target, pass `ownConfig` (a file holding
+ * {@link GITLEAKS_DEFAULT_CONFIG}): it replaces the target's `.gitleaks.toml`,
+ * and `gitleaks:allow` comments are not honoured. Gitleaks still reads a
+ * `.gitleaksignore` in the target; see {@link gitleaksIgnoreWarning}.
  */
-export function gitleaksArgv(dir: string, trustTargetConfig = true): string[] {
+export function gitleaksArgv(dir: string, ownConfig?: string): string[] {
   return [
     "gitleaks",
     "dir",
@@ -329,8 +333,22 @@ export function gitleaksArgv(dir: string, trustTargetConfig = true): string[] {
     "--report-path", "/dev/stdout",
     "--no-banner",
     "--exit-code", "0",
-    ...(trustTargetConfig ? [] : ["--ignore-gitleaks-allow", "--gitleaks-ignore-path", "/dev/null"]),
+    ...(ownConfig ? ["--config", ownConfig, "--ignore-gitleaks-allow", "--gitleaks-ignore-path", "/dev/null"] : []),
   ];
+}
+
+/** Gitleaks' built-in rules and nothing else. */
+export const GITLEAKS_DEFAULT_CONFIG = "[extend]\nuseDefault = true\n";
+
+/**
+ * Gitleaks has no switch for a `.gitleaksignore` in the target's root. An entry
+ * only matches when it names the absolute path of the file, so it rarely works,
+ * but an untrusted target that carries one must not look like a clean run.
+ */
+export function gitleaksIgnoreWarning(dir: string): string | undefined {
+  return existsSync(join(dir, ".gitleaksignore"))
+    ? "the target has a .gitleaksignore, which gitleaks cannot be told to skip: it may hide findings"
+    : undefined;
 }
 
 export function njsscanArgv(dir: string): string[] {

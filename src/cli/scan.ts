@@ -371,7 +371,7 @@ export async function resolveScanTarget(flags: ScanFlags): Promise<ResolvedTarge
   cloneArgs.push(target, cloneRoot);
 
   try {
-    const clone = await runGit(cloneArgs);
+    const clone = await runGit(cloneArgs, { clone: true });
     if (clone.exitCode !== 0) {
       return fail(`git clone failed (exit ${clone.exitCode}): ${clone.stderr.trim() || "unknown error"}`);
     }

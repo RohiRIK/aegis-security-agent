@@ -1,4 +1,4 @@
-import { runTrackedCommandCapture } from "./scanner.ts";
+import { NO_REMOTE_GIT_ENV, runTrackedCommandCapture } from "./scanner.ts";
 
 /**
  * Global flags that stop a scanned repo's `.git/config` (or an inherited
@@ -31,6 +31,10 @@ export function gitArgv(...args: string[]): string[] {
  * command at another repo or inject config. Callers that pass `env` to
  * `Bun.spawn` must drop keys whose value is `undefined` (see
  * {@link runTrackedCommandCapture}).
+ *
+ * {@link NO_REMOTE_GIT_ENV} keeps git from contacting a remote: in a partial
+ * clone, reading a missing object starts a fetch, and the repo's own config
+ * chooses the command that fetch runs (`ext::` URLs, `core.sshCommand`).
  */
 export function safeGitEnv(extra?: Record<string, string | undefined>): Record<string, string | undefined> {
   return {
@@ -39,6 +43,7 @@ export function safeGitEnv(extra?: Record<string, string | undefined>): Record<s
     GIT_DIR: undefined,
     GIT_WORK_TREE: undefined,
     GIT_CONFIG: undefined,
+    ...NO_REMOTE_GIT_ENV,
     ...extra,
   };
 }
@@ -67,12 +72,22 @@ export async function filterOverrides(dir: string): Promise<string[]> {
   });
 }
 
-/** Runs `git <args>` with {@link gitArgv} and {@link safeGitEnv}, process-group tracked. */
+/** The transports `isGitUrl` accepts. Only a clone of a URL the user gave may use them. */
+const CLONE_PROTOCOLS = "http:https:ssh:git";
+
+/**
+ * Runs `git <args>` with {@link gitArgv} and {@link safeGitEnv}, process-group
+ * tracked. `clone` allows the network; leave it out for anything that runs in
+ * an existing repository.
+ */
 export async function runGit(
   args: string[],
-  options?: { cwd?: string; configure?: string[] },
+  options?: { cwd?: string; configure?: string[]; clone?: boolean },
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  return runTrackedCommandCapture(gitArgv(...(options?.configure ?? []), ...args), { cwd: options?.cwd, env: safeGitEnv() });
+  return runTrackedCommandCapture(gitArgv(...(options?.configure ?? []), ...args), {
+    cwd: options?.cwd,
+    env: safeGitEnv(options?.clone ? { GIT_ALLOW_PROTOCOL: CLONE_PROTOCOLS } : undefined),
+  });
 }
 
 // ---------------------------------------------------------------------------

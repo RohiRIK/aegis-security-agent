@@ -16,7 +16,7 @@ const outside = (root: string, file: string) => {
 
 async function git(cwd: string, ...args: string[]) {
   const proc = Bun.spawn(["git", "--no-optional-locks", ...args], {
-    cwd, stdout: "pipe", stderr: "ignore",
+    cwd, env: { ...process.env }, stdout: "pipe", stderr: "ignore",
   });
   const [code, stdout] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
   return { code, stdout: stdout.replace(/\r?\n$/, "") };
