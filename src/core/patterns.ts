@@ -88,6 +88,8 @@ export type PatternRule = {
   lineExcludes?: RegExp;
   /** Rejects a match when the *file path* matches — tests, fixtures, examples. */
   pathExcludes?: RegExp;
+  /** The rule runs only on files whose path matches (`.env`, YAML). */
+  pathIncludes?: RegExp;
   /**
    * Rejects a match after looking at the whole file, for a sink whose input is
    * named on the line but defined elsewhere (`__html: themeScript`, with
@@ -114,8 +116,9 @@ export type PatternRule = {
   unlessInFile?: RegExp;
 };
 
-/** True when a rule's file-level gates ({@link PatternRule.requiresInFile}, `unlessInFile`) let it run on this content. */
-export function fileGatePasses(rule: PatternRule, content: string): boolean {
+/** True when a rule's file-level gates (`pathIncludes`, `requiresInFile`, `unlessInFile`) let it run on this file. */
+export function fileGatePasses(rule: PatternRule, path: string, content: string): boolean {
+  if (rule.pathIncludes && !rule.pathIncludes.test(path)) return false;
   if (rule.requiresInFile && !rule.requiresInFile.test(content)) return false;
   if (rule.unlessInFile?.test(content)) return false;
   return true;
@@ -223,13 +226,45 @@ export function shannonEntropy(value: string): number {
 /**
  * True when text looks like a documented placeholder or an *indirect* reference
  * (env var, template variable, CI secret) rather than a literal credential.
- * Applied to both the matched value and its line for the `secrets` family.
+ * The `secrets` family applies it to the matched value and to the code around it
+ * (see {@link codeAroundValue}).
  */
 const PLACEHOLDER_RE =
   /(?:example|placeholder|redacted|dummy|sample|changeme|fake|not[_-]?a[_-]?real|your[_-]?[a-z]*|xxx{2,}|\byyy+\b|<[a-z0-9_ -]+>|\$\{[^}]*\}|\$[A-Z][A-Z0-9_]{2,}|process\.env|import\.meta\.env|os\.environ|os\.getenv|ENV\[|secrets\.[A-Za-z]|vars\.[A-Za-z]|\{\{[^}]*\}\}|0{6,}|1234567|abcdef0)/i;
 
 export function looksLikePlaceholder(text: string): boolean {
   return PLACEHOLDER_RE.test(text);
+}
+
+/**
+ * Regex source for an environment lookup up to the start of its literal
+ * default: `process.env.NAME || "`, `os.getenv("NAME", "`, `${NAME:-`.
+ */
+function envLookupWithDefault(name: string): string {
+  return [
+    String.raw`\b(?:process|import\.meta|Bun)\.env(?:\.${name}|\[\s*["']${name}["']\s*\])!?\s*(?:\|\||\?\?)\s*["'\x60]`,
+    String.raw`\b(?:os\.environ\.get|os\.getenv|ENV\.fetch)\(\s*["']${name}["']\s*(?:,\s*|\)\s*or\s+)["']`,
+    String.raw`\bENV\[\s*["']${name}["']\s*\]\s*\|\|\s*["']`,
+    String.raw`\$\{${name}:?-`,
+  ].join("|");
+}
+
+const ENV_LOOKUP_BEFORE_VALUE_RE = new RegExp(`(?:${envLookupWithDefault(String.raw`\w+`)})$`);
+
+/** Start of a trailing comment. The character before it keeps `https://` and `a#b` out. */
+const TRAILING_COMMENT_RE = /[\s;,)}\]](?:\/\/|\/\*|#|--\s)|<!--/;
+
+/**
+ * The code on a line around a matched value, for the placeholder check. A
+ * comment after the value and an environment lookup the value is the default of
+ * are left out: neither makes a literal secret a placeholder. The rest stays,
+ * so `EXAMPLE_KEY = "…"` and `user:pass@example.com` still read as examples.
+ */
+export function codeAroundValue(line: string, start: number, end: number): string {
+  const before = line.slice(0, start).replace(ENV_LOOKUP_BEFORE_VALUE_RE, "");
+  const after = line.slice(end);
+  const comment = after.search(TRAILING_COMMENT_RE);
+  return `${before} ${comment === -1 ? after : after.slice(0, comment)}`;
 }
 
 /**
@@ -296,6 +331,22 @@ export function isPublicValue(value: string): boolean {
     /^\d+-[a-z0-9]{32}\.apps\.googleusercontent\.com$/.test(value) ||
     /^--?[a-z][a-z0-9_-]{2,}=(?:\d{1,10}[kKmMgG]?|true|false)$/i.test(value)
   );
+}
+
+/** A reference to a secret kept elsewhere, an encrypted value (SOPS, dotenvx), or a URL. */
+const REFERENCE_VALUE_RE = /^(?:ENC\[|(?:encrypted|arn|vault|op|env|secret):|[a-z][a-z0-9+.-]*:\/\/)|\{\{|\$[({]/i;
+
+/** One plain word, as in a translated label (`password: Vergessen?`). */
+const SINGLE_WORD_RE = /^[^\p{L}\d]*\p{L}\p{Ll}+[^\p{L}\d]*$/u;
+
+/**
+ * True when a value next to a secret-like name reads as the secret itself: not
+ * a reference, a word or a name, and it mixes at least two of lower case, upper
+ * case and digits.
+ */
+function looksLikeSecretValue(value: string): boolean {
+  if (REFERENCE_VALUE_RE.test(value) || SINGLE_WORD_RE.test(value) || looksLikeIdentifier(value)) return false;
+  return [/[a-z]/, /[A-Z]/, /\d/].filter((kind) => kind.test(value)).length >= 2;
 }
 
 /** Roots of the macOS / Linux filesystem: a value that starts with one is a path. */
@@ -524,6 +575,24 @@ export function classifyIpv6(ip: string): Severity | null {
 // ---------------------------------------------------------------------------
 // Secret rules
 // ---------------------------------------------------------------------------
+
+/** `.env`, `.env.local`, `prod.env`, `.envrc` and YAML: formats whose values need no quotes. */
+const ENV_OR_YAML_PATH = /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.envrc|[^/]+\.env)$|\.ya?ml$/i;
+
+const KEY_NAME = String.raw`(?:(?:api|secret|private|access|auth|encryption|signing|master)[_-]?key|secret|token)`;
+const PASSWORD_NAME = "(?:password|passwd|passphrase|pwd)";
+
+/**
+ * `NAME=value` / `name: value` as the whole line, quoted or not. The name may
+ * carry a prefix (`STRIPE_SECRET_KEY`) but must end in the secret word, so
+ * `TOKEN_URL` does not match, and must not say it is public.
+ */
+function configAssignment(name: string, minLength: number): RegExp {
+  return new RegExp(
+    String.raw`^\s*(?:-\s+)?(?:export\s+)?["']?(?![\w.-]*public)[\w.-]*${name}["']?\s*(?:=|:\s)\s*["']?(?![$<{!*&|>%])([^\s"'\x60]{${minLength},})["']?\s*(?:#.*)?$`,
+    "gi",
+  );
+}
 
 /**
  * Regex secret detection layered *on top of* TruffleHog. TruffleHog verifies
@@ -799,6 +868,44 @@ const SECRET_RULES: PatternRule[] = [
     // ("Tr0ub4dor&3" scores ~3.3, "hunter22" ~2.5). Reviewed and kept as-is —
     // raising it here trades a whole class of real findings for little noise.
     minEntropy: 2.2,
+  },
+  {
+    scanner: "gitleaks-replacement",
+    id: "config-file-secret-assignment",
+    title: "Secret value in an environment or YAML file",
+    severity: "high",
+    regex: configAssignment(KEY_NAME, 16),
+    pathIncludes: ENV_OR_YAML_PATH,
+    // A SealedSecret holds values encrypted for the cluster; it is made to be committed.
+    unlessInFile: /^\s*kind:\s*["']?SealedSecret\b/m,
+    fix: "Keep the value in a secret store or an untracked file, commit only a reference to it, and rotate it.",
+    minEntropy: 3.0,
+    classify: (value) => (looksLikeSecretValue(value) ? "high" : null),
+  },
+  {
+    scanner: "gitleaks-replacement",
+    id: "config-file-password-assignment",
+    title: "Password in an environment or YAML file",
+    severity: "high",
+    regex: configAssignment(PASSWORD_NAME, 10),
+    pathIncludes: ENV_OR_YAML_PATH,
+    unlessInFile: /^\s*kind:\s*["']?SealedSecret\b/m,
+    fix: "Keep the password in a secret store or an untracked file, commit only a reference to it, and rotate it.",
+    minEntropy: 3.0,
+    classify: (value) => (looksLikeSecretValue(value) ? "high" : null),
+  },
+  {
+    scanner: "gitleaks-replacement",
+    id: "env-lookup-literal-default",
+    title: "Literal secret used as the default of an environment lookup",
+    severity: "high",
+    regex: new RegExp(
+      `(?:${envLookupWithDefault(String.raw`(?!\w*public)\w*(?:${KEY_NAME}|${PASSWORD_NAME})`)})([^\\s"'\\x60{}$]{12,})["'\\x60}]`,
+      "gi",
+    ),
+    fix: "Remove the default so a missing variable fails at startup, and rotate the exposed value.",
+    minEntropy: 3.0,
+    classify: (value) => (looksLikeSecretValue(value) ? "high" : null),
   },
   {
     scanner: "gitleaks-replacement",

@@ -9,6 +9,7 @@ import { agentConfigKind, scanAgentConfig, scanHookScript, type AgentConfigScanO
 import type { Severity, NormalizedFinding } from "./findings.ts";
 import {
   BUILTIN_SCANNERS,
+  codeAroundValue,
   detectLanguage,
   fileGatePasses,
   IGNORE_MARKER,
@@ -316,13 +317,14 @@ function matchValue(match: RegExpExecArray): string {
 /** True when the rule should reject this match (path, entropy, placeholder). */
 function rejects(
   rule: PatternRule,
-  value: string,
+  match: RegExpExecArray,
   line: string,
   path: string,
   entropyGate?: number,
   inScripts = false,
   content = "",
 ): boolean {
+  const value = matchValue(match);
   if (rule.pathExcludes?.test(path)) return true;
   if (rule.lineExcludes?.test(line)) return true;
   if (rule.rejectInFile?.(line, content)) return true;
@@ -333,10 +335,9 @@ function rejects(
   if (minEntropy != null && shannonEntropy(value) < minEntropy && !rule.skipEntropyIf?.(value)) return true;
   // Placeholder screening applies to secrets only: a "sample" IP or an
   // "example" MD5 call is still a real finding.
-  if (rule.scanner === "gitleaks-replacement" && (looksLikePlaceholder(value) || looksLikePlaceholder(line))) {
-    return true;
-  }
-  return false;
+  if (rule.scanner !== "gitleaks-replacement") return false;
+  const start = match.index + match[0].lastIndexOf(value);
+  return looksLikePlaceholder(value) || looksLikePlaceholder(codeAroundValue(line, start, start + value.length));
 }
 
 const RULES_BY_SCANNER: Record<BuiltinScannerName, PatternRule[]> = Object.fromEntries(
@@ -381,7 +382,7 @@ export function scanContent(
     const startedAt = timings ? performance.now() : 0;
     // File-level gates (`requiresInFile` / `unlessInFile`) are checked once per file.
     const rules = RULES_BY_SCANNER[scanner].filter(
-      (rule) => ruleAppliesTo(rule, language) && fileGatePasses(rule, content),
+      (rule) => ruleAppliesTo(rule, language) && fileGatePasses(rule, path, content),
     );
     const entropyGate = options?.entropyOverrides?.[scanner];
     const severityPin = options?.severityOverrides?.[scanner];
@@ -399,7 +400,7 @@ export function scanContent(
           if (match[0].length === 0) rule.regex.lastIndex++;
 
           const value = matchValue(match);
-          const matched = rejects(rule, value, line, path, entropyGate, scriptLines?.[i] ?? false, content)
+          const matched = rejects(rule, match, line, path, entropyGate, scriptLines?.[i] ?? false, content)
             ? null
             : rule.classify
               ? rule.classify(value)

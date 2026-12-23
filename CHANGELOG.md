@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Shield and `aegis scan` now find secrets they used to miss: values without quotes in `.env` and YAML files, a literal default after an environment lookup (`process.env.TOKEN || "…"`), and secrets on a line that ends with a comment such as `// example`. Placeholders and references to a variable or a secret store still pass. Shield is still experimental; see the [known limits](docs/CLI.md#known-limits).
+
 ## [1.1.2](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.2) (2026-12-23)
 
 ### Security
