@@ -27,8 +27,8 @@ Scanners and `git clone` are started with `Bun.spawn` and an argv array, not a s
 The current directory is usually the repository being scanned, so nothing in it may configure the programs Aegis starts:
 
 - **Bun.** `bin/aegis.ts`, the plugin, cron and Hermes launchers, the pre-commit hook and the compiled binaries start Bun without `bunfig.toml` (which can preload code) and without `.env`.
-- **Git, called by Aegis.** File system monitor, hooks and `file://` remotes are off, and every `filter.*` command the repository configures is overridden with an empty one. If a filter name cannot be overridden, the report has no revision and `--diff` falls back to a full scan. Submodule work trees are not inspected.
-- **Git, called by a scanner.** Semgrep lists files with `git`; every external tool gets the same monitor and hook settings through `GIT_CONFIG_*`.
+- **Git, called by Aegis.** File system monitor, hooks and `file://` remotes are off, and every `filter.*` command the repository configures is overridden with an empty one. If a filter name cannot be overridden, the report has no revision and `--diff` falls back to a full scan. Submodule work trees are not inspected. Only the clone of a git URL you gave may contact a remote: anywhere else git may not fetch, so a partial clone cannot make it run the command its own configuration names. The plugin's background scan follows the same rules.
+- **Git, called by a scanner.** Semgrep lists files with `git`; every external tool gets the same monitor, hook and no-fetch settings through the environment. Content filters are not overridden there.
 - **Repository files Aegis reads as configuration or manifests** must be regular files inside the target, up to 2 MB. A symlink that leaves the target, a device or a FIFO is refused.
 - **Text from the repository** (file names, tool messages) has control and bidirectional characters replaced before it reaches the terminal or a Markdown report.
 
@@ -49,4 +49,4 @@ A Semgrep, Trivy, TruffleHog, zizmor, Gitleaks or njsscan run that times out, ex
 
 ## Untrusted config
 
-`aegis-rules.json`, `.aegisignore` and `.gitignore` are honoured only for a local target the operator pointed at. A cloned remote's files cannot disable scanners (external tools included), widen `exclude_paths` or hide paths from the built-in scan. For a local checkout you do not trust, `aegis scan --ignore-target-config` applies the same rule, and the external tools are told not to honour the target's own ignore files and comments. See [CLI.md](CLI.md#target-config-trust).
+`aegis-rules.json`, `.aegisignore` and `.gitignore` are honoured only for a local target the operator pointed at. A cloned remote's files cannot disable scanners (external tools included), widen `exclude_paths` or hide paths from the built-in scan. For a local checkout you do not trust, `aegis scan --ignore-target-config` applies the same rule, `aegis:ignore` comments have no effect, and the external tools are told not to honour the target's own ignore files and comments where they have a switch for it. See [CLI.md](CLI.md#target-config-trust).

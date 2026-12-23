@@ -1,5 +1,6 @@
-import { realpath } from "node:fs/promises";
-import { basename } from "node:path";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 
 import { changedFilesSince, gitRevision, runGit } from "../lib/git.ts";
 import { captureNpmEvidence } from "./npm-capture.ts";
@@ -29,7 +30,9 @@ import { dedupeFindings, relativizeFinding } from "./dedupe.ts";
 import { withConfidence } from "./confidence.ts";
 import { buildCoverage, planDiffRun, runOnFiles, scannableFiles } from "./diff-scan.ts";
 import {
+  GITLEAKS_DEFAULT_CONFIG,
   gitleaksArgv,
+  gitleaksIgnoreWarning,
   gitleaksToNormalized,
   njsscanArgv,
   njsscanToNormalized,
@@ -257,6 +260,19 @@ export function trivyFsArgs(dir: string, evidence = false): string[] {
   return ["fs", "--scanners", "vuln,misconfig", "--severity", "MEDIUM,HIGH,CRITICAL", "--format", "json", ...(evidence ? ["--list-all-pkgs"] : []), dir];
 }
 
+/** An untrusted target gets a config file of our own, because gitleaks would otherwise load the target's. */
+async function runGitleaks(dir: string, budgetMs: number, trustTargetConfig: boolean): Promise<ScannerResult> {
+  if (trustTargetConfig) return runScannerWithTimeout(gitleaksArgv(dir), budgetMs);
+  const own = await mkdtemp(join(tmpdir(), "aegis-gitleaks-"));
+  try {
+    const config = join(own, "gitleaks.toml");
+    await writeFile(config, GITLEAKS_DEFAULT_CONFIG);
+    return await runScannerWithTimeout(gitleaksArgv(dir, config), budgetMs, scannerCwd(false));
+  } finally {
+    await rm(own, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolean; semgrepPacks: readonly string[]; npmEvidence: boolean }): ExternalSpec[] {
   return [
     {
@@ -305,8 +321,9 @@ function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolea
       // run uncached and only its normalized (value-free) findings are kept.
       tool: "gitleaks",
       detail: "optional — directory mode, default gitleaks rule set; never cached (raw output embeds secrets)",
-      run: (dir, timeoutMs) => runScannerWithTimeout(gitleaksArgv(dir, opts.trustTargetConfig), timeoutMs ?? SCANNER_BUDGETS.trufflehog, scannerCwd(opts.trustTargetConfig)),
+      run: (dir, timeoutMs) => runGitleaks(dir, timeoutMs ?? SCANNER_BUDGETS.trufflehog, opts.trustTargetConfig),
       parse: (stdout, dir) => gitleaksToNormalized(stdout, dir),
+      warnings: (_stdout, dir) => (opts.trustTargetConfig ? undefined : gitleaksIgnoreWarning(dir)),
     },
     {
       tool: "njsscan",
@@ -438,6 +455,7 @@ async function runBuiltins(
         severityOverrides,
         entropyOverrides,
         useTargetIgnoreFile: trustTargetConfig,
+        useInlineIgnores: trustTargetConfig,
         ...(onlyFiles ? { onlyFiles } : {}),
       })
     : {

@@ -315,6 +315,8 @@ describe("an untrusted target cannot steer the external tools", () => {
     expect(env.GIT_CONFIG_COUNT).toBe("3");
     expect(env.GIT_CONFIG_KEY_0).toBeUndefined();
     expect(env.GIT_CONFIG_KEY_1).toBe("core.fsmonitor");
+    expect(env.GIT_NO_LAZY_FETCH).toBe("1");
+    expect(env.GIT_ALLOW_PROTOCOL).toBe("");
   });
 });
 

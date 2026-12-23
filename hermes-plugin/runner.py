@@ -13,6 +13,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
@@ -31,7 +32,7 @@ _CLI_ENV_KEYS = (
     "AEGIS_HOME", "AEGIS_TOOLS_DIR",
 )
 # Bun takes bunfig.toml (which can preload code) and .env from the working
-# directory, and that is the folder being scanned.
+# directory. The CLI starts in an empty folder; this is the second barrier.
 _BUN_OPTIONS = "--no-env-file --config=/dev/null"
 # After a timeout, how long the CLI gets to stop its scanners before it is killed.
 STOP_GRACE_SECONDS = 15
@@ -144,6 +145,15 @@ def build_report_args(run: Optional[str] = None, *, min_severity: Optional[str] 
     return args
 
 
+def resolve_run(run: str, base_dir: Path) -> str:
+    """Make a relative path to a saved report absolute; leave catalog ids such as `latest` alone."""
+    if "/" in run or run.startswith(".") or run.endswith(".json"):
+        path = base_dir / run
+        if (path if run.endswith(".json") else path / "report.json").is_file():
+            return str(path.resolve())
+    return run
+
+
 def _clip(text: str) -> tuple[str, bool]:
     if len(text) <= MAX_OUTPUT_CHARS:
         return text, False
@@ -172,12 +182,18 @@ def _run_cli(argv: list[str], *, timeout: float, **kwargs) -> subprocess.Complet
     return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
 
 
-def _execute(cli: list[str], args: list[str], cwd: Path, timeout: int, run: Runner) -> subprocess.CompletedProcess:
+def _execute(cli: list[str], args: list[str], timeout: int, run: Runner) -> subprocess.CompletedProcess:
+    """Run the CLI from a new, empty, private folder, never from the scanned project.
+
+    Bun and other launchers read settings from the working directory, so every
+    path in `args` must already be absolute.
+    """
     env = {name: value for name in _CLI_ENV_KEYS if (value := os.environ.get(name)) is not None}
     env["BUN_OPTIONS"] = _BUN_OPTIONS
     try:
-        return run([*cli, *args], cwd=str(cwd), capture_output=True, text=True, timeout=timeout,
-                   stdin=subprocess.DEVNULL, check=False, env=env)
+        with tempfile.TemporaryDirectory(prefix="aegis-hermes-") as empty:
+            return run([*cli, *args], cwd=empty, capture_output=True, text=True, timeout=timeout,
+                       stdin=subprocess.DEVNULL, check=False, env=env)
     except FileNotFoundError as exc:
         raise AegisError(f"{INSTALL_HINT} ({exc})") from exc
     except subprocess.TimeoutExpired as exc:
@@ -216,7 +232,7 @@ def scan(target: Path, cli: list[str], *, run_timeout: int = DEFAULT_SCAN_TIMEOU
          **options) -> dict:
     """Run `aegis scan --summary` and return the compact summary (exit 0), or an error."""
     args = build_scan_args(target, **options)
-    proc = _execute(cli, args, target, run_timeout, run)
+    proc = _execute(cli, args, run_timeout, run)
     if proc.returncode != 0:
         message, _ = _clip((proc.stderr or proc.stdout or "").strip())
         meaning = {2: "usage error", 3: "the scan could not run"}.get(proc.returncode, "aegis failed")
@@ -233,12 +249,13 @@ def scan(target: Path, cli: list[str], *, run_timeout: int = DEFAULT_SCAN_TIMEOU
     return result
 
 
-def report(cli: list[str], cwd: Path, *, run: Runner = _run_cli, run_timeout: int = REPORT_TIMEOUT,
+def report(cli: list[str], base_dir: Path, *, run: Runner = _run_cli, run_timeout: int = REPORT_TIMEOUT,
            **options) -> dict:
     """Run `aegis report` on a catalogued scan and return its text."""
     which_run = options.pop("run_id", None)
     args = build_report_args(which_run, **options)
-    proc = _execute(cli, args, cwd, run_timeout, run)
+    args[1] = resolve_run(args[1], base_dir)
+    proc = _execute(cli, args, run_timeout, run)
     if proc.returncode == 1:
         raise AegisError("No catalogued scan matches. Run aegis_scan first.")
     if proc.returncode != 0:

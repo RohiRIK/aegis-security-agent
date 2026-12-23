@@ -249,6 +249,14 @@ describe("target config trust", () => {
     expect(untrusted.findings.some((f) => f.location?.file === "secrets.js")).toBe(true);
   });
 
+  test("aegis:ignore comments work only in a trusted target", async () => {
+    const dir = await tempRepo({ "a.js": `eval(process.argv[2]); // ${"aegis"}:ignore\n` });
+    const hits = async (trustTargetConfig: boolean) =>
+      (await scanDirectory(dir, { locate: nothingInstalled, trustTargetConfig })).findings.filter((f) => f.location?.file === "a.js").length;
+    expect(await hits(true)).toBe(0);
+    expect(await hits(false)).toBeGreaterThan(0);
+  });
+
   test("a target aegis-rules.json cannot disable scanners unless trusted", async () => {
     const files = {
       "secrets.js": 'const key = "AKIAIOSFODNN7ABCDEFG";\n',
