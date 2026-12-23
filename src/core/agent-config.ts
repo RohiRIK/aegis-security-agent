@@ -567,7 +567,8 @@ export function isInsecureRemoteUrl(url: string): boolean {
   return host.length > 0 && !LOOPBACK_HOST.test(host) && !/^\$\{/.test(host);
 }
 
-const SECRET_RULES: PatternRule[] = PATTERN_RULES.filter((r) => r.scanner === "gitleaks-replacement");
+// Rules for one file type (`pathIncludes`) do not apply to a synthetic line.
+const SECRET_RULES: PatternRule[] = PATTERN_RULES.filter((r) => r.scanner === "gitleaks-replacement" && !r.pathIncludes);
 
 /** Reuses the built-in secret family's detectors on one synthetic `key="value"` line. */
 function matchesSecretRule(line: string): boolean {

@@ -103,11 +103,13 @@ Aegis only installs the hook when asked. The hook never downloads anything or
 changes code, and a blocked or incomplete check prevents the commit. To remove
 it, inspect the file and delete only the Aegis-managed pre-commit hook.
 
+In `.env` and YAML files, a value with or without quotes is blocked when its name ends in a secret word (`STRIPE_SECRET_KEY`, `apiKey`, `DB_PASSWORD`) and the value looks random. A literal default after an environment lookup (`process.env.TOKEN || "…"`) is blocked on the same terms. A comment such as `// example` after a secret does not hide it.
+
 ### Known limits
 
 A pass does not mean the commit holds no secret, and a block does not always mean there is a problem:
 
-- Secrets it can miss: values without quotes in `.env` and YAML files, a literal default after an environment lookup (`process.env.TOKEN || "…"`), and lines with a comment such as `// example`. Findings in test and example paths are lowered and do not block.
+- Secrets it can miss: short or word-like passwords, names that do not end in a secret word (`API_KEY_PROD`), a name and its value on separate lines (Kubernetes `name:` / `value:`), values inside `{ … }` in YAML, and secrets inside a comment that calls them an example. Findings in test and example paths are lowered and do not block.
 - It can stop a commit that is fine. More than five matches of one rule in a file, even at low severity, make coverage incomplete (exit 3). Git's `--no-verify` is then the only way past the hook.
 - Git does not run `pre-commit` for a merge without conflicts or for a cherry-pick, so content can arrive that way unchecked. A `core.hooksPath` set after the install turns the hook off.
 
