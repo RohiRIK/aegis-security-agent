@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 
 import { runGit } from "../lib/git.ts";
 import { readRepoFile } from "../lib/repo-file.ts";
-import { agentConfigKind, scanAgentConfig, scanHookScript, type AgentConfigScanOptions } from "./agent-config.ts";
+import { addOmitted, agentConfigKind, scanAgentConfig, scanHookScript, type AgentConfigScanOptions } from "./agent-config.ts";
 import type { Severity, NormalizedFinding } from "./findings.ts";
 import {
   BUILTIN_SCANNERS,
@@ -84,8 +84,8 @@ export const MAX_MATCHES_PER_RULE_PER_FILE = DEFAULTS.maxMatchesPerRulePerFile;
 /** Default global cap on built-in findings across a walk. */
 export const MAX_BUILTIN_FINDINGS = DEFAULTS.maxFindings;
 
-/** A rule that hit the per-file cap: how many further matches were not reported. */
-export type CappedMatches = { ruleId: string; file: string; omitted: number };
+/** A rule that hit the per-file cap: how many further matches were not reported, and the worst severity among them. */
+export type CappedMatches = { ruleId: string; file: string; omitted: number; severity: Severity };
 
 /** Directories never worth scanning: vendored code, build output, VCS metadata. */
 export const SKIP_DIRS = new Set([
@@ -368,7 +368,7 @@ export function scanContent(
   const findings: NormalizedFinding[] = [];
   const perRuleCount = new Map<string, number>();
   // Matches past the cap are still counted (not reported), so the scan can say so.
-  const omittedByRule = new Map<string, number>();
+  const omittedByRule = new Map<string, { omitted: number; severity: Severity }>();
   const lines = content.split("\n");
   // Language gates the tagged rules: Python sinks must not fire on TypeScript,
   // and PowerShell cmdlet names are ordinary words in prose.
@@ -411,7 +411,7 @@ export function scanContent(
           if (severity !== null) {
             const ruleId = `${rule.scanner}/${rule.id}`;
             if ((perRuleCount.get(rule.id) ?? 0) >= maxPerRule) {
-              omittedByRule.set(ruleId, (omittedByRule.get(ruleId) ?? 0) + 1);
+              omittedByRule.set(ruleId, addOmitted(omittedByRule.get(ruleId), severity));
               continue;
             }
             findings.push({
@@ -452,7 +452,7 @@ export function scanContent(
   }
 
   if (capped) {
-    for (const [ruleId, omitted] of omittedByRule) capped.push({ ruleId, file: path, omitted });
+    for (const [ruleId, omitted] of omittedByRule) capped.push({ ruleId, file: path, ...omitted });
   }
   return findings;
 }
@@ -477,7 +477,7 @@ export function scanAgentConfigFile(
     severityPin: options?.severityOverrides?.["agent-config"],
     useInlineIgnores: options?.useInlineIgnores,
     maxMatchesPerRulePerFile: options?.maxMatchesPerRulePerFile ?? DEFAULTS.maxMatchesPerRulePerFile,
-    onCapped: (ruleId, omitted) => capped?.push({ ruleId, file: path, omitted }),
+    onCapped: (ruleId, omitted) => capped?.push({ ruleId, file: path, ...omitted }),
   };
   const result = asHookScript
     ? { findings: scanHookScript(path, content, scanOptions), scripts: [] }

@@ -110,7 +110,8 @@ In `.env` and YAML files, a value with or without quotes is blocked when its nam
 A pass does not mean the commit holds no secret, and a block does not always mean there is a problem:
 
 - Secrets it can miss: short or word-like passwords, names that do not end in a secret word (`API_KEY_PROD`), a name and its value on separate lines (Kubernetes `name:` / `value:`), values inside `{ … }` in YAML, and secrets inside a comment that calls them an example. Findings in test and example paths are lowered and do not block.
-- It can stop a commit that is fine. More than five matches of one rule in a file, even at low severity, make coverage incomplete (exit 3). Git's `--no-verify` is then the only way past the hook.
+- It can stop a commit that is fine, because a rule can match something harmless. Git's `--no-verify` is then the only way past the hook.
+- It lists at most five matches of one rule in a file. Further medium or lower matches are counted but do not stop the commit. If a high or critical match is left out, the check does not pass.
 - Git does not run `pre-commit` for a merge without conflicts or for a cherry-pick, so content can arrive that way unchecked. A `core.hooksPath` set after the install turns the hook off.
 
 ## `aegis scan --help`

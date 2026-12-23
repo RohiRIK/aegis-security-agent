@@ -43,6 +43,8 @@ type CheckResult = {
   npmEngine?: { id: NpmOptions["id"]; manifestSha256?: string };
   npmInputEvidence?: { stagedDiffSha256: string; locks: NpmLockInput[] };
   findings: CheckFinding[];
+  /** Medium or lower matches past the per-file cap; they cannot block, so they are only counted. */
+  omitted?: number;
 };
 
 async function git(cwd: string, args: string[], maxBytes: number): Promise<Uint8Array> {
@@ -102,6 +104,10 @@ function entries(raw: string): { files: Entry[]; gaps: Gap[]; paths: string[] } 
     files.push({ path, oid: meta[2]! });
   }
   return { files, gaps, paths };
+}
+
+function blocks(severity: NormalizedFinding["severity"]): boolean {
+  return severity === "critical" || severity === "high";
 }
 
 export async function stagedCheck(cwd: string, required: readonly StagedPack[] = [], npm?: NpmOptions): Promise<CheckResult> {
@@ -164,7 +170,16 @@ export async function stagedCheck(cwd: string, required: readonly StagedPack[] =
       const content = seen.get(path);
       if (content !== undefined) findings.push(...scanAgentConfigFile(path, content, SCAN_OPTIONS, undefined, capped, true).findings);
     }
-    if (capped.length) result.gaps.push({ reason: "some findings were capped" });
+    for (const { ruleId, file, omitted, severity } of capped) {
+      // Judged like a listed finding: a test or example path lowers it.
+      const worst = applyPathContext({ scanner: ruleId.split("/")[0] as NormalizedFinding["scanner"], ruleId, message: "",
+        severity, location: { file } });
+      if (blocks(worst.severity)) {
+        result.gaps.push({ path: file, reason: `${ruleId} matched too often to list, and a ${worst.severity} match was left out` });
+      } else {
+        result.omitted = (result.omitted ?? 0) + omitted;
+      }
+    }
     if (npm) {
       result.npmEngine = { id: npm.id };
       npmStatus = "incomplete";
@@ -230,7 +245,7 @@ export async function stagedCheck(cwd: string, required: readonly StagedPack[] =
     rule: f.ruleId, severity: f.severity, message: f.message,
   }));
   result.findings.push(...npmFindings);
-  result.status = result.findings.some((f) => f.severity === "critical" || f.severity === "high")
+  result.status = result.findings.some((f) => blocks(f.severity))
     ? "blocked" : result.gaps.length ? "incomplete" : "passed";
   return result;
 }
@@ -280,6 +295,7 @@ export async function runCheck(args: string[]): Promise<number> {
     for (const { path, line, rule, severity, message } of result.findings) {
       process.stdout.write(`  ${severity.toUpperCase()} ${JSON.stringify(path)}${line ? ":" + line : ""} [${rule}] ${message}\n`);
     }
+    if (result.omitted) process.stdout.write(`  ${result.omitted} more medium or lower matches not listed\n`);
     for (const pack of result.packs) {
       if (pack.id === "npm-advisory") {
         process.stdout.write("  " + pack.id + ": " + pack.status + (result.npmEngine ? " (" + result.npmEngine.id + ")" : "") + "\n");

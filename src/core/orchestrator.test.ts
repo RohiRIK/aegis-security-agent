@@ -358,7 +358,7 @@ describe("scanDirectory — round-2 fixes", () => {
   });
 
   test("cappedWarning lists three files and counts the rest", () => {
-    const capped = ["a", "b", "c", "d", "e"].map((f) => ({ ruleId: "hardcoded-ip/hardcoded-ipv4", file: `${f}.ts`, omitted: 2 }));
+    const capped = ["a", "b", "c", "d", "e"].map((f) => ({ ruleId: "hardcoded-ip/hardcoded-ipv4", file: `${f}.ts`, omitted: 2, severity: "low" as const }));
     const w = cappedWarning("hardcoded-ip", capped)!;
     expect(w).toContain("10 more match(es) not reported");
     expect(w).toContain("a.ts (+2), hardcoded-ipv4 in b.ts (+2)");
