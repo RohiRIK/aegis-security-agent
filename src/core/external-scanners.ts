@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 import { toRelativePath } from "./dedupe.ts";
 import type { Severity, NormalizedFinding } from "./findings.ts";
@@ -9,8 +11,6 @@ import type { Severity, NormalizedFinding } from "./findings.ts";
  * one is absent the scan records it as `skipped` rather than `degraded`), and
  * zizmor (provisioned by `aegis tools install`).
  */
-
-export type OptionalScannerName = "gitleaks" | "njsscan";
 
 function fingerprint(parts: string[]): string {
   return crypto.createHash("sha256").update(parts.join(":")).digest("hex").slice(0, 12);
@@ -313,30 +313,18 @@ export function zizmorWarnings(stderr: string): string | undefined {
 }
 
 // ---------------------------------------------------------------------------
-// Availability + argv
+// Argv
 // ---------------------------------------------------------------------------
-
-/** True when the binary resolves on PATH. Never throws. */
-export async function isScannerAvailable(binary: string): Promise<boolean> {
-  try {
-    const proc = Bun.spawn(["command", "-v", binary], { stdout: "ignore", stderr: "ignore" });
-    return (await proc.exited) === 0;
-  } catch {
-    // `command` is a shell builtin on some systems — fall back to `which`.
-    try {
-      const proc = Bun.spawn(["which", binary], { stdout: "ignore", stderr: "ignore" });
-      return (await proc.exited) === 0;
-    } catch {
-      return false;
-    }
-  }
-}
 
 /**
  * gitleaks argv for a directory scan. `--exit-code 0` keeps a findings result
  * from looking like a tool failure; the exit code comes from Aegis, not gitleaks.
+ * For an untrusted target, pass `ownConfig` (a file holding
+ * {@link GITLEAKS_DEFAULT_CONFIG}): it replaces the target's `.gitleaks.toml`,
+ * and `gitleaks:allow` comments are not honoured. Gitleaks still reads a
+ * `.gitleaksignore` in the target; see {@link gitleaksIgnoreWarning}.
  */
-export function gitleaksArgv(dir: string): string[] {
+export function gitleaksArgv(dir: string, ownConfig?: string): string[] {
   return [
     "gitleaks",
     "dir",
@@ -345,7 +333,22 @@ export function gitleaksArgv(dir: string): string[] {
     "--report-path", "/dev/stdout",
     "--no-banner",
     "--exit-code", "0",
+    ...(ownConfig ? ["--config", ownConfig, "--ignore-gitleaks-allow", "--gitleaks-ignore-path", "/dev/null"] : []),
   ];
+}
+
+/** Gitleaks' built-in rules and nothing else. */
+export const GITLEAKS_DEFAULT_CONFIG = "[extend]\nuseDefault = true\n";
+
+/**
+ * Gitleaks has no switch for a `.gitleaksignore` in the target's root. An entry
+ * only matches when it names the absolute path of the file, so it rarely works,
+ * but an untrusted target that carries one must not look like a clean run.
+ */
+export function gitleaksIgnoreWarning(dir: string): string | undefined {
+  return existsSync(join(dir, ".gitleaksignore"))
+    ? "the target has a .gitleaksignore, which gitleaks cannot be told to skip: it may hide findings"
+    : undefined;
 }
 
 export function njsscanArgv(dir: string): string[] {

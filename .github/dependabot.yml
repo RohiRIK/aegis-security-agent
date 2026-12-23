@@ -1,3 +1,7 @@
+# Minor and patch updates: one PR a week per ecosystem.
+# Major updates: one PR each. A bun major waits 30 days after its release.
+# Dependabot has no separate schedule for majors, and GitHub Actions do not
+# support a separate wait for them.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -5,8 +9,34 @@ updates:
     target-branch: dev
     schedule:
       interval: weekly
+      day: thursday
+      time: "09:00"
+      timezone: UTC
+    cooldown:
+      default-days: 3
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+
   - package-ecosystem: bun
     directory: /
     target-branch: dev
     schedule:
       interval: weekly
+      day: thursday
+      time: "09:00"
+      timezone: UTC
+    cooldown:
+      default-days: 3
+      semver-major-days: 30
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      bun-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

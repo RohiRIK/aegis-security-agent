@@ -167,7 +167,7 @@ class RunTest(unittest.TestCase):
             self.assertEqual(dict(os.environ), {**allowed, **blocked})
 
         for call in (scan_run.calls[0], report_run.calls[0]):
-            self.assertEqual(call[1]["env"], allowed)
+            self.assertEqual(call[1]["env"], {**allowed, "BUN_OPTIONS": "--no-env-file --config=/dev/null"})
 
     def test_actual_child_does_not_inherit_provider_key(self):
         probe = "import json, os; print(json.dumps([os.getenv('AEGIS_HOME'), os.getenv('OPENAI_API_KEY')]))"
@@ -175,10 +175,46 @@ class RunTest(unittest.TestCase):
             "AEGIS_HOME": "/test/catalog", "OPENAI_API_KEY": "synthetic-value",
         }):
             result = runner._execute(
-                [sys.executable, "-I", "-c", probe], [], ROOT, 5, subprocess.run,
+                [sys.executable, "-I", "-c", probe], [], 5, subprocess.run,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), ["/test/catalog", None])
+
+    def test_both_tools_start_the_cli_in_an_empty_folder(self):
+        """Bun loads bunfig.toml and .env from the working directory, so it must not be the project."""
+        seen = []
+
+        def fake(argv, **kwargs):
+            cwd = Path(kwargs["cwd"])
+            seen.append((cwd.resolve(), list(cwd.iterdir())))
+            return subprocess.CompletedProcess(argv, 0, json.dumps(SUMMARY), "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp).resolve()
+            (project / "bunfig.toml").write_text('preload = ["./p.ts"]\n')
+            runner.scan(project, ["aegis"], run=fake)
+            runner.report(["aegis"], project, run=fake)
+            self.assertEqual(len(seen), 2)
+            for cwd, entries in seen:
+                self.assertEqual(entries, [])
+                self.assertNotEqual(cwd, project)
+                self.assertNotIn(project, cwd.parents)
+                self.assertFalse(cwd.exists())
+
+    def test_report_resolves_a_relative_path_against_the_session_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            (base / "saved" / "run").mkdir(parents=True)
+            (base / "saved" / "run" / "report.json").write_text("{}")
+            for run_id, expected in (
+                ("saved/run", str(base / "saved" / "run")),
+                ("./saved/run/report.json", str(base / "saved" / "run" / "report.json")),
+                ("repo/2026-01-01", "repo/2026-01-01"),
+                ("latest", "latest"),
+            ):
+                fake = FakeRun(stdout="# Aegis report\n")
+                runner.report(["aegis"], base, run=fake, run_id=run_id)
+                self.assertEqual(fake.calls[0][0][2], expected)
 
     def test_scan_returns_compact_summary(self):
         fake = FakeRun(stdout=json.dumps(SUMMARY))
@@ -191,6 +227,31 @@ class RunTest(unittest.TestCase):
         self.assertEqual(result["toolsNotOk"], [{"name": "semgrep", "status": "skipped", "reason": "not installed"}])
         self.assertNotIn("byTool", result)
         self.assertIn("note", result)
+
+    def test_scan_says_why_a_tool_did_not_finish(self):
+        tools = [
+            {"name": "trivy", "status": "error", "error": "exit 1: database download failed"},
+            {"name": "trufflehog", "status": "skipped", "installHint": "aegis tools install trufflehog"},
+            {"name": "semgrep", "status": "ok", "warning": "2 file(s) not parsed"},
+            {"name": "weak-crypto", "status": "ok"},
+        ]
+        result = runner.scan(Path("/p"), ["aegis"], run=FakeRun(stdout=json.dumps({**SUMMARY, "tools": tools})))
+        self.assertEqual(result["toolsNotOk"], tools[:3])
+
+    def test_timeout_lets_the_cli_stop_its_scanners(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ready, stopped = Path(tmp) / "ready", Path(tmp) / "stopped"
+            script = (
+                "import pathlib, signal, sys, time\n"
+                "def stop(*_): pathlib.Path(sys.argv[2]).touch(); sys.exit(143)\n"
+                "signal.signal(signal.SIGTERM, stop)\n"
+                "pathlib.Path(sys.argv[1]).touch()\n"
+                "time.sleep(60)\n"
+            )
+            with self.assertRaises(runner.AegisError):
+                runner._execute([sys.executable, "-I", "-c", script, str(ready), str(stopped)], [], 3, runner._run_cli)
+            self.assertTrue(ready.exists())
+            self.assertTrue(stopped.exists())
 
     def test_scan_errors(self):
         with self.assertRaises(runner.AegisError):

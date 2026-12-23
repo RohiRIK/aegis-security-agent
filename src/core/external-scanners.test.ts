@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   gitleaksArgv,
+  gitleaksIgnoreWarning,
   gitleaksToNormalized,
-  isScannerAvailable,
   njsscanArgv,
   njsscanToNormalized,
 } from "./external-scanners.ts";
@@ -143,19 +146,27 @@ describe("argv builders", () => {
     expect(argv).toContain("/tmp/repo");
     expect(argv).toContain("json");
     expect(argv.join(" ")).toContain("--exit-code 0");
+    expect(argv).not.toContain("--config");
+  });
+
+  test("gitleaks gets its own config and ignores allow comments for an untrusted target", () => {
+    const argv = gitleaksArgv("/tmp/repo", "/own/gitleaks.toml");
+    expect(argv.join(" ")).toContain("--config /own/gitleaks.toml");
+    expect(argv).toContain("--ignore-gitleaks-allow");
+  });
+
+  test("a .gitleaksignore in the target is reported", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "aegis-gitleaksignore-"));
+    try {
+      expect(gitleaksIgnoreWarning(dir)).toBeUndefined();
+      await writeFile(join(dir, ".gitleaksignore"), "x\n");
+      expect(gitleaksIgnoreWarning(dir)).toContain(".gitleaksignore");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("njsscan emits JSON", () => {
     expect(njsscanArgv("/tmp/repo")).toEqual(["njsscan", "--json", "/tmp/repo"]);
-  });
-});
-
-describe("isScannerAvailable", () => {
-  test("reports false for a binary that cannot exist", async () => {
-    expect(await isScannerAvailable("aegis-nonexistent-binary-xyz")).toBe(false);
-  });
-
-  test("reports true for a binary that always exists", async () => {
-    expect(await isScannerAvailable("sh")).toBe(true);
   });
 });

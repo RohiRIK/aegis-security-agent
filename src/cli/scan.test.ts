@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import {
   isGitUrl,
@@ -170,13 +170,14 @@ describe("cloud git-URL targeting", () => {
     const root = join(tmpdir(), "aegis-test-root-" + Date.now());
     await mkdir(root);
     await mkdir(join(root, "services"));
+    const services = await realpath(join(root, "services")); // the temp folder is a symlink on macOS
     const r = await resolveScanTarget({
       target: root, subpath: "services",
       noCatalog: true, json: false, allowUntrusted: false, maxRepoSizeMb: 2048,
     });
     await rm(root, { recursive: true, force: true }).catch(() => {});
     expect(r.error).toBeUndefined();
-    expect(r.dir).toBe(join(root, "services"));
+    expect(r.dir).toBe(services);
     expect(r.tempCloneDir).toBeNull();
   });
 });
@@ -415,4 +416,26 @@ await resolveScanTarget({
       await rm(tempDir, { recursive: true, force: true });
     }
   }, 20_000);
+});
+
+describe("clones left by an interrupted scan", () => {
+  test("a git URL scan removes those older than a day and keeps recent ones", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "aegis-stale-"));
+    try {
+      const [old, recent] = [join(temp, "aegis-clone-old"), join(temp, "aegis-clone-recent")];
+      await mkdir(old);
+      await mkdir(recent);
+      const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+      await utimes(old, twoDaysAgo, twoDaysAgo);
+      // Nothing listens on port 1, so the clone itself fails at once.
+      const cli = join(import.meta.dir, "index.ts");
+      const proc = Bun.spawnSync(["bun", cli, "scan", "http://127.0.0.1:1/x.git", "--allow-untrusted", "--no-catalog"], {
+        env: { ...process.env, TMPDIR: temp } as Record<string, string>,
+      });
+      expect(proc.exitCode).toBe(3);
+      expect(await readdir(temp)).toEqual(["aegis-clone-recent"]);
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
 });

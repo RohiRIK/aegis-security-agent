@@ -1743,7 +1743,7 @@ const NETWORK_EXPOSURE_RULES: PatternRule[] = [
       `Access-Control-Allow-Origin["'\`]?\\s*\\]?\\s*(?:[,:=]\\s*|\\s+)["'\`]?(\\*|${REFLECTED_ORIGIN})`,
       "gi",
     ),
-    requiresInFile: /Access-Control-Allow-Credentials["'`]?\s*\]?\s*(?:[,:=]\s*|\s+)["'`]?true\b/i,
+    requiresInFile: /Access-Control-Allow-Credentials["'`]?\s{0,20}\]?\s{0,20}(?:[,:=]\s{0,20}|\s)["'`]?true\b/i,
     classify: (value) => (value === "*" ? "medium" : "high"),
     fix: "Compare the request Origin against an allowlist and echo it only on a match (with `Vary: Origin`); never send credentials with `*` or an unchecked Origin.",
     pathExcludes: TEST_PATH,
@@ -1785,7 +1785,7 @@ const NETWORK_EXPOSURE_RULES: PatternRule[] = [
     languages: ["python"],
     // With both set, django-cors-headers echoes the request Origin.
     regex: /^\s*CORS_(?:ALLOW_ALL_ORIGINS|ORIGIN_ALLOW_ALL)\s*=\s*True\b/g,
-    requiresInFile: /^\s*CORS_ALLOW_CREDENTIALS\s*=\s*True\b/m,
+    requiresInFile: /^[ \t]*CORS_ALLOW_CREDENTIALS[ \t]*=[ \t]*True\b/m,
     fix: "Replace CORS_ALLOW_ALL_ORIGINS with an explicit CORS_ALLOWED_ORIGINS list when CORS_ALLOW_CREDENTIALS is on.",
     pathExcludes: DEV_SETTINGS_PATH,
   },

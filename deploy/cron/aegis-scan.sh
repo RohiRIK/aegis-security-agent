@@ -12,8 +12,13 @@ AEGIS_BIN="${AEGIS_BIN:-bun ${HOME}/projects/aegis-security-agent/dist/cli/index
 LOG_FILE="${AEGIS_HOME}/cron.log"
 LOCK_FILE="${AEGIS_HOME}/cron.lock"
 
-# Ensure AEGIS_HOME exists
+# Aegis refuses a catalog that other users can read, so everything here is private
+# from the start (an existing directory keeps its mode).
+umask 077
 mkdir -p "${AEGIS_HOME}"
+
+# Bun must not take bunfig.toml or .env from the directory the job starts in.
+export BUN_OPTIONS="${BUN_OPTIONS:+$BUN_OPTIONS }--no-env-file --config=/dev/null"
 
 # Logging function
 log() {

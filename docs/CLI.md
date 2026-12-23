@@ -2,7 +2,7 @@
 
 This reference follows the source tree. Check `aegis --version` before comparing it with an installed package. Help text below is the literal output of `aegis --help`, `aegis scan --help`, `aegis report --help` and `aegis tools --help`, with the banner and ANSI colours omitted.
 
-The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/index.js`, so either run `bun src/cli/index.ts …` from a clone or build first and use `bun bin/aegis.ts …` / a global `aegis` after 1.0.0.
+The binary is `bin/aegis.ts` (it starts with `#!/bin/sh` and re-executes itself with `bun --no-env-file --config=/dev/null`, so a `bunfig.toml` or `.env` in the current directory cannot change Aegis) and loads `dist/cli/index.js`, so either run `bun src/cli/index.ts …` from a clone or build first and use `bin/aegis.ts …`, or install the package and use `aegis`.
 
 ## `aegis --help`
 
@@ -12,8 +12,13 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
 
   Commands
     scan     Run the scanners on a directory or git URL and catalog the report (never blocks)
+    check    Experimental: check only staged Git content with built-in rules
+    hook     Experimental: opt in to the staged pre-commit check
     report   Render a catalogued scan as html, md, sarif or json
-    tools    Install (at pinned versions), check, or remove scanner tools
+    history  List private saved scan references
+    compare  Inspect a timeline of selected saved scans
+    review   Inspect provenance, prioritize findings, or draft a private note
+    tools    Install (at pinned versions), show the status of, or remove scanner tools
     help     Show this help, or aegis help <command> for one command
 
   Flags
@@ -28,7 +33,7 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
 
 `aegis` with no arguments prints the same help and exits 0. `aegis help <command>` is the same as `aegis <command> --help`. An unknown command (also after `help`) prints an error and exits **2**. The old top-level `aegis status` alias is gone; use `aegis tools status`.
 
-`aegis --version` (also `-V` and `aegis version`) prints the package version and the commit, e.g. `1.0.0 (abc1234)`, on stdout and exits 0.
+`aegis --version` also works as `-V` and `aegis version`; it prints on stdout and exits 0.
 
 ### Conventions for every command
 
@@ -37,6 +42,8 @@ The binary is `bin/aegis.ts` (shebang `#!/usr/bin/env bun`) and loads `dist/cli/
 - Help goes to stdout and exits 0. Errors and progress go to stderr. Machine-readable output (`scan --json`, `scan --summary`, `report`) is the only thing on stdout.
 
 ## Staged check
+
+**Experimental.** Read the [known limits](#known-limits) before you depend on it.
 
 `aegis check --staged [--json]` reads the regular-file Git blobs selected
 for the commit, not their working-tree counterparts. It checks whole staged
@@ -96,6 +103,14 @@ Aegis only installs the hook when asked. The hook never downloads anything or
 changes code, and a blocked or incomplete check prevents the commit. To remove
 it, inspect the file and delete only the Aegis-managed pre-commit hook.
 
+### Known limits
+
+A pass does not mean the commit holds no secret, and a block does not always mean there is a problem:
+
+- Secrets it can miss: values without quotes in `.env` and YAML files, a literal default after an environment lookup (`process.env.TOKEN || "…"`), and lines with a comment such as `// example`. Findings in test and example paths are lowered and do not block.
+- It can stop a commit that is fine. More than five matches of one rule in a file, even at low severity, make coverage incomplete (exit 3). Git's `--no-verify` is then the only way past the hook.
+- Git does not run `pre-commit` for a merge without conflicts or for a cherry-pick, so content can arrive that way unchecked. A `core.hooksPath` set after the install turns the hook off.
+
 ## `aegis scan --help`
 
 ```
@@ -141,7 +156,7 @@ What each tool does with a diff:
 | Tool | In diff mode |
 |------|--------------|
 | Built-in families | Read only the changed files; every other filter (ignore rules, size, binary, lockfiles) still applies |
-| Semgrep | Runs on the changed files only (uncached), or on the whole target when more than 1000 files changed |
+| Semgrep | Runs on the changed files only, or on the whole target when more than 1000 files changed |
 | TruffleHog | Runs on the changed files only, so a secret added in the change is still checked |
 | Trivy | Lockfiles and manifests describe the whole dependency tree, so Trivy runs on the whole target, but **only when a manifest or lockfile changed** (`package.json`, any lockfile, `go.mod`, `pyproject.toml`, `requirements*.txt`, `pom.xml`, …); otherwise it is skipped with that reason |
 | Gitleaks, njsscan | Skipped (they take one directory only) |
@@ -189,7 +204,9 @@ A scan target is attacker-controlled input whenever you scan code you did not wr
 | Local path with `--ignore-target-config` | ignored | ignored | ignored |
 | Git URL (`--allow-untrusted`) | always ignored | always ignored | always ignored |
 
-Use `--ignore-target-config` for a local checkout of a repo you do not trust (a PR from a fork, a vendor drop), so the repo cannot silence the scan that judges it. The flags (`--scanners`, `--scanner-disable`) are not affected: they come from you, not from the target.
+An `aegis-rules.json` that is not valid JSON, is not an object, is larger than 2 MB or links outside the target is not used: the scan runs with the defaults, prints a warning, and the report's Coverage section says so (`targetConfig: "invalid-rules"`). A key or scanner name Aegis does not know is named in a warning; the rest of the file applies.
+
+Use `--ignore-target-config` for a local checkout of a repo you do not trust (a PR from a fork, a vendor drop), so the repo cannot silence the scan that judges it. For such a target, and for a git URL, the external tools do not honour the target's own settings either: Semgrep ignores `nosemgrep` comments and `.semgrepignore`, zizmor ignores its config and ignore comments, Trivy, Gitleaks and njsscan run outside the target so they do not pick up `trivy.yaml` or `.trivyignore`, and Gitleaks uses its default rules instead of the target's `.gitleaks.toml` and ignores `gitleaks:allow`. `aegis:ignore` comments have no effect on the built-in rules. Some gaps remain because the tools have no switch for them: `trufflehog:ignore` and `trivy:ignore` comments, a `.njsscan` file, and a `.gitleaksignore` in the target's root (its entries must name the absolute path of the file, and the report warns when there is one). Semgrep also skips untracked files that `.gitignore` hides. The flags (`--scanners`, `--scanner-disable`) are not affected: they come from you, not from the target.
 
 ### Exit codes
 
@@ -272,6 +289,8 @@ Auto-update of provisioned tools before a scan is **off** unless `AEGIS_TOOLS_AU
 
 ## Environment variables
 
+Set these in your shell. A `.env` file in the current directory is not read, because the current directory is often the repository being scanned.
+
 | Variable | Effect |
 |----------|--------|
 | `AEGIS_HOME` | Catalog root and default tool root parent (default `~/.aegis`); must be private (`0700`) |
@@ -279,6 +298,7 @@ Auto-update of provisioned tools before a scan is **off** unless `AEGIS_TOOLS_AU
 | `AEGIS_TOOLS_AUTO_UPDATE` | Set to `1` to let a scan re-install a provisioned tool that is not at its pin. Any other value, or unset, means off |
 | `AEGIS_BIN` | Used by `deploy/cron/aegis-scan.sh` (default: `bun $HOME/projects/aegis-security-agent/dist/cli/index.js`) and by the Claude Code plugin's `plugin/scripts/aegis` (first choice when set). A command line, split on spaces |
 | `AEGIS_SOURCE` | Used only by the Claude Code plugin: a checkout of this repository, run as `bun $AEGIS_SOURCE/src/cli/index.ts` |
+| `BUN_OPTIONS` | The plugin, cron and Hermes launchers add `--no-env-file --config=/dev/null`, so Bun takes no settings from the scanned directory. Add the same two flags when you run `bun src/cli/index.ts` yourself inside a repository you do not trust |
 | `NO_COLOR` / `FORCE_COLOR` | Turn ANSI colour off / on (default: on only when stdout is a terminal) |
 | `AEGIS_NOTIFY_CMD` | Used only by the cron wrapper. Command run after the batch, with the highest scan exit code and the target count |
 

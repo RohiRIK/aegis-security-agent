@@ -4,7 +4,7 @@ Read a saved report with `aegis_report` or request a local project review with `
 
 ## Before enabling
 
-Install Bun 1.4.5 or newer and the `aegis-security-agent` npm CLI separately. Run `aegis --version` in the environment Hermes uses. The plugin launches a local subprocess: `aegis_bin` takes precedence over `AEGIS_BIN`, then `aegis` on PATH. Use only a trusted executable. No API key is required.
+Install Bun 1.4.5 or newer and the `aegis-security-agent` npm CLI separately. Run `aegis --version` in the environment Hermes uses. The plugin launches a local subprocess: `aegis_bin` takes precedence over `AEGIS_BIN`, then `aegis` on PATH. Use only a trusted executable, and give an absolute path: the CLI starts in a new empty folder, not in the project, so the project's `bunfig.toml` and `.env` are never loaded. No API key is required.
 
 Direct Git installation (independent of catalog approval):
 

@@ -1,5 +1,4 @@
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readRepoFile } from "../lib/repo-file.ts";
 
 import type { Severity } from "./findings.ts";
 import { BUILTIN_SCANNERS, type BuiltinScannerName } from "./patterns.ts";
@@ -79,13 +78,52 @@ export function parseRulesConfig(text: string): RulesConfig {
   return { exclude_paths, scanners };
 }
 
-/** Loads `aegis-rules.json` from a scan root; returns defaults when absent. */
-export async function loadRulesConfig(root: string): Promise<RulesConfig> {
+/** The config read from a scan root, and what was wrong with the file. */
+export type LoadedRules = {
+  config: RulesConfig;
+  /** The file exists but could not be used at all, so the defaults apply. */
+  invalid?: true;
+  /** Problems to show the operator, naming the file. */
+  warnings: string[];
+};
+
+const TOP_LEVEL_KEYS = ["$schema", "exclude_paths", "scanners", "custom_scanners"];
+
+/** Names in the file that nothing reads: usually a typo that silently changes the scan. */
+function unknownNames(raw: Record<string, unknown>, knownScanners: readonly string[]): string[] {
+  const scanners = [raw.scanners, raw.custom_scanners].filter(isRecord).flatMap((block) => Object.keys(block));
+  return [
+    ...Object.keys(raw).filter((key) => !TOP_LEVEL_KEYS.includes(key)),
+    ...scanners.filter((name) => !knownScanners.includes(name)),
+  ];
+}
+
+/** Loads `aegis-rules.json` from a scan root; defaults when absent, defaults plus a warning when unusable. */
+export async function loadRulesConfig(root: string, knownScanners: readonly string[]): Promise<LoadedRules> {
+  const unusable = (why: string): LoadedRules => ({
+    config: defaultRulesConfig(),
+    invalid: true,
+    warnings: [`${RULES_CONFIG_FILENAME} was ignored and the defaults were used: ${why}`],
+  });
+  let text: string;
   try {
-    return parseRulesConfig(await readFile(join(root, RULES_CONFIG_FILENAME), "utf8"));
-  } catch {
-    return defaultRulesConfig();
+    text = await readRepoFile(root, RULES_CONFIG_FILENAME);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { config: defaultRulesConfig(), warnings: [] };
+    return unusable(error instanceof Error ? error.message : String(error));
   }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return unusable("it is not valid JSON");
+  }
+  if (!isRecord(raw)) return unusable("it is not a JSON object");
+  const unknown = unknownNames(raw, knownScanners);
+  return {
+    config: parseRulesConfig(text),
+    warnings: unknown.length > 0 ? [`${RULES_CONFIG_FILENAME} has names Aegis does not know, which have no effect: ${unknown.join(", ")}`] : [],
+  };
 }
 
 // ---------------------------------------------------------------------------

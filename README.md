@@ -9,9 +9,9 @@
 [![npm version](https://img.shields.io/npm/v/aegis-security-agent.svg)](https://www.npmjs.com/package/aegis-security-agent)
 [![MIT license](https://img.shields.io/badge/license-MIT-245C56.svg)](LICENSE)
 
-**The owl sees. You decide.** `aegis scan` is report-only. For a local gate, use the separate, opt-in [Aegis Shield](#aegis-shield-opt-in) before committing. Neither mode applies fixes.
+**The owl sees. You decide.** `aegis scan` is report-only. For a local gate, you can try the separate, opt-in [Aegis Shield](#aegis-shield-experimental) before committing; it is experimental. Neither mode applies fixes.
 
-[Quick start](#quick-start) · [Aegis Shield](#aegis-shield-opt-in) · [Read the report](#read-the-report) · [Use it from an agent](#use-it-from-an-agent) · [Documentation](#documentation)
+[Quick start](#quick-start) · [Aegis Shield](#aegis-shield-experimental) · [Read the report](#read-the-report) · [Use it from an agent](#use-it-from-an-agent) · [Documentation](#documentation)
 
 ## Quick start
 
@@ -28,7 +28,9 @@ aegis report latest
 
 The first command installs Aegis. The second provisions the four core scanners. The last command reads the saved scan; it doesn't scan again. No server or container runtime is required.
 
-## Aegis Shield (opt-in)
+## Aegis Shield (experimental)
+
+> **Do not rely on Shield as your only secret check.** It misses common cases, such as unquoted secrets in `.env` and YAML files, and it can stop commits that are fine. See [known limits](docs/CLI.md#known-limits).
 
 Shield requires Aegis 1.1.0 or newer. It checks what Git will commit, not your unstaged edits:
 

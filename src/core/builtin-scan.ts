@@ -4,6 +4,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 
 import { runGit } from "../lib/git.ts";
+import { readRepoFile } from "../lib/repo-file.ts";
 import { agentConfigKind, scanAgentConfig, scanHookScript, type AgentConfigScanOptions } from "./agent-config.ts";
 import type { Severity, NormalizedFinding } from "./findings.ts";
 import {
@@ -294,7 +295,7 @@ async function readIgnoreSources(root: string, extra?: string[], useTargetFiles 
   if (!useTargetFiles) return sources;
   for (const name of [".aegisignore", ".gitignore"]) {
     try {
-      const rules = compileIgnoreRules(await readFile(join(root, name), "utf8"));
+      const rules = compileIgnoreRules(await readRepoFile(root, name));
       if (rules.length === 0) continue;
       sources.push({ rules, tracked: name === ".gitignore" ? await listTrackedPaths(root) : undefined });
     } catch {
@@ -521,6 +522,10 @@ export type BuiltinScanOutcome = {
   skippedBinary: number;
   /** Files left out as generated or unfollowable: lockfiles, minified bundles, symlinks. */
   skippedOther: number;
+  /** Lines the content rules did not read because they are over `maxLineLength`. */
+  skippedLongLines: number;
+  /** Vendored and build directories (`SKIP_DIRS`) that were not walked, version-control metadata aside. */
+  skippedDirs: number;
   truncated: boolean;
   /** Rules that hit the per-file match cap, with the matches left out. */
   capped: CappedMatches[];
@@ -529,7 +534,7 @@ export type BuiltinScanOutcome = {
   durationByScanner: Record<BuiltinScannerName, number>;
 };
 
-type Collected = { files: string[]; ignored: number; oversized: number; binary: number; other: number };
+type Collected = { files: string[]; ignored: number; oversized: number; binary: number; other: number; skippedDirs: number };
 
 /** The listed files and every directory that leads to one, for a walk limited to them. */
 function onlySet(paths: string[]): { files: Set<string>; dirs: Set<string> } {
@@ -555,6 +560,7 @@ async function collectFiles(
   let oversized = 0;
   let binary = 0;
   let other = 0;
+  let skippedDirs = 0;
   const only = onlyFiles ? onlySet(onlyFiles) : undefined;
   const queue: string[] = [root];
 
@@ -587,7 +593,10 @@ async function collectFiles(
       }
 
       if (entry.isDirectory()) {
-        if (SKIP_DIRS.has(entry.name)) continue;
+        if (SKIP_DIRS.has(entry.name)) {
+          if (entry.name !== ".git" && entry.name !== ".aegis") skippedDirs++;
+          continue;
+        }
         queue.push(full);
         continue;
       }
@@ -613,7 +622,18 @@ async function collectFiles(
     }
   }
 
-  return { files: files.sort(), ignored, oversized, binary, other };
+  return { files: files.sort(), ignored, oversized, binary, other, skippedDirs };
+}
+
+function countLongLines(content: string, max: number): number {
+  let count = 0;
+  for (let start = 0; start < content.length; ) {
+    const newline = content.indexOf("\n", start);
+    const end = newline === -1 ? content.length : newline;
+    if (end - start > max) count++;
+    start = end + 1;
+  }
+  return count;
 }
 
 /**
@@ -626,8 +646,9 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
   const maxFindings = options?.maxFindings ?? DEFAULTS.maxFindings;
 
   const ignore = await readIgnoreSources(root, options?.extraIgnorePatterns, options?.useTargetIgnoreFile ?? true);
-  const { files, ignored, oversized, binary, other } = await collectFiles(root, ignore, maxFileBytes, options?.onlyFiles);
+  const { files, ignored, oversized, binary, other, skippedDirs } = await collectFiles(root, ignore, maxFileBytes, options?.onlyFiles);
   let binaryByContent = 0;
+  let longLines = 0;
 
   const findings: NormalizedFinding[] = [];
   const timings: ScannerTimings = new Map();
@@ -658,6 +679,7 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
     }
 
     filesScanned++;
+    longLines += countLongLines(content, options?.maxLineLength ?? DEFAULTS.maxLineLength);
     findings.push(...scanContent(rel, content, options, timings, capped));
     const agent = scanAgentConfigFile(rel, content, options, timings, capped);
     findings.push(...agent.findings);
@@ -688,6 +710,8 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
     skippedOversized: oversized,
     skippedBinary: binary + binaryByContent,
     skippedOther: other,
+    skippedLongLines: longLines,
+    skippedDirs,
     truncated: truncated || findings.length > maxFindings,
     capped,
     durationMs: performance.now() - startedAt,
@@ -695,19 +719,4 @@ export async function runBuiltinScan(root: string, options?: BuiltinScanOptions)
       (options?.scanners ?? BUILTIN_SCANNERS).map((s) => [s, timings.get(s) ?? 0]),
     ) as Record<BuiltinScannerName, number>,
   };
-}
-
-/** Splits a builtin outcome into per-family finding lists, preserving order. */
-export function groupByScanner(
-  findings: NormalizedFinding[],
-): Record<BuiltinScannerName, NormalizedFinding[]> {
-  const grouped = Object.fromEntries(BUILTIN_SCANNERS.map((s) => [s, [] as NormalizedFinding[]])) as Record<
-    BuiltinScannerName,
-    NormalizedFinding[]
-  >;
-  for (const finding of findings) {
-    const bucket = grouped[finding.scanner as BuiltinScannerName];
-    if (bucket) bucket.push(finding);
-  }
-  return grouped;
 }

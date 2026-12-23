@@ -10,6 +10,11 @@
 #   4. the marketplace clone Claude Code keeps under ~/.claude/plugins/marketplaces/, run with bun
 set -u
 
+# Bun reads bunfig.toml (which can preload code) and .env from the current
+# directory, and that is the project being scanned. Applies to every bun started
+# below, including one named in AEGIS_BIN.
+export BUN_OPTIONS="${BUN_OPTIONS:+$BUN_OPTIONS }--no-env-file --config=/dev/null"
+
 if [ -n "${AEGIS_BIN:-}" ]; then
   # Word-split on purpose, like deploy/cron/aegis-scan.sh: AEGIS_BIN may be "bun /path/cli.ts".
   # shellcheck disable=SC2086

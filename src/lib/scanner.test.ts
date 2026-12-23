@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import crypto from "node:crypto";
-import { chmod, mkdtemp, readFile, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -14,6 +14,7 @@ import {
   wrapTrivy,
   wrapTrufflehog,
   trufflehogArgv,
+  gitGuardEnv,
   getScannerVersionSafe,
   installScanSignalHandlers,
   interruptedExitCode,
@@ -210,6 +211,7 @@ describe("scanner wrappers", () => {
       expect(runnerSpy).toHaveBeenCalledWith(
         [await resolveScanner("semgrep"), "scan", "--config=p/security-audit", "--config=p/secrets", "--config=p/javascript", "--json", "--metrics=off", targetPath],
         SCANNER_BUDGETS.semgrep,
+        {},
       );
     } finally {
       runnerSpy.mockRestore();
@@ -228,6 +230,7 @@ describe("scanner wrappers", () => {
       expect(runnerSpy).toHaveBeenCalledWith(
         [await resolveScanner("trivy"), "fs", "--format", "json", targetPath],
         SCANNER_BUDGETS.trivy,
+        {},
       );
     } finally {
       runnerSpy.mockRestore();
@@ -263,6 +266,57 @@ describe("scanner wrappers", () => {
       runnerSpy.mockRestore();
       versionSpy.mockRestore();
     }
+  });
+});
+
+describe("an untrusted target cannot steer the external tools", () => {
+  test("Semgrep and Trivy run outside the target, and Semgrep ignores its comments and ignore files", async () => {
+    const run = spyOn(scannerRunner, "runScannerWithTimeout").mockResolvedValue(okResult);
+    const ensure = spyOn(manager, "ensureLatest").mockResolvedValue(undefined);
+    try {
+      await wrapSemgrep("/repo", { trustTargetConfig: false });
+      await wrapTrivy(["fs", "/repo"], { trustTargetConfig: false });
+      const [semgrep, trivy] = run.mock.calls;
+      expect(semgrep![0]).toContain("--disable-nosem");
+      expect(semgrep![0]).toContain("--x-ignore-semgrepignore-files");
+      expect(semgrep![2]).toEqual({ cwd: "/" });
+      expect(trivy![2]).toEqual({ cwd: "/" });
+    } finally {
+      run.mockRestore();
+      ensure.mockRestore();
+    }
+  });
+
+  test("git started by a tool does not run the repo's fsmonitor command", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aegis-git-guard-"));
+    try {
+      const marker = join(root, "ran");
+      await writeFile(join(root, "fsmonitor.sh"), `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o755 });
+      const repo = join(root, "repo");
+      Bun.spawnSync(["git", "init", "-q", repo]);
+      Bun.spawnSync(["git", "-C", repo, "config", "core.fsmonitor", join(root, "fsmonitor.sh")]);
+      await writeFile(join(repo, "a.txt"), "a");
+      Bun.spawnSync(["git", "-C", repo, "add", "a.txt"]);
+      await rm(marker, { force: true });
+
+      const result = await runScannerWithTimeout(["git", "-C", repo, "status", "--porcelain"], 10_000);
+      expect(result.exitCode).toBe(0);
+      expect(await Bun.file(marker).exists()).toBe(false);
+      // Control: the same command without the guard does run it.
+      Bun.spawnSync(["git", "-C", repo, "status", "--porcelain"]);
+      expect(await Bun.file(marker).exists()).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("gitGuardEnv adds to git settings the user already passes", () => {
+    const env = gitGuardEnv({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "safe.directory", GIT_CONFIG_VALUE_0: "*" });
+    expect(env.GIT_CONFIG_COUNT).toBe("3");
+    expect(env.GIT_CONFIG_KEY_0).toBeUndefined();
+    expect(env.GIT_CONFIG_KEY_1).toBe("core.fsmonitor");
+    expect(env.GIT_NO_LAZY_FETCH).toBe("1");
+    expect(env.GIT_ALLOW_PROTOCOL).toBe("");
   });
 });
 

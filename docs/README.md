@@ -1,18 +1,18 @@
 # Documentation index
 
-Aegis is a scan-and-report orchestrator. It reports findings and never blocks. This index is for the current tree (1.0.0). Features marked planned in the README are not documented as if they already work.
+Aegis is a scan-and-report orchestrator. A scan reports findings and never blocks; only the opt-in staged check can stop a commit. This index is for the current tree. Features marked planned in the README are not documented as if they already work.
 
 ## Current
 
-- [../README.md](../README.md) — vision, install (from source today; npm after 1.0.0), what a scan does
+- [../README.md](../README.md) — vision, install, what a scan does
 - [CLI.md](CLI.md) — command reference, matching `aegis --help` today
 - [SCHEMA.md](SCHEMA.md) — `aegis/v2` report and finding schema, de-duplication rules
 - [SIEM.md](SIEM.md) — shipping `report.json`, SARIF or `summary.json`
 - [TOOLS.md](TOOLS.md) — each scanner: behaviour, licence, network use, install; optional TruffleHog pre-commit snippet
 - [ARCHITECTURE.md](ARCHITECTURE.md) — package layout, provisioner, catalog, release pipeline
 - [CRON.md](CRON.md) — `deploy/cron/aegis-scan.sh` setup
-- [SECURITY-HARDENING.md](SECURITY-HARDENING.md) — scan-path hardening (canonicalization, secret handling, cache and catalog permissions)
-- [examples/pre-commit-trufflehog.yaml](examples/pre-commit-trufflehog.yaml) — optional hook, pin 3.95.2, `--no-verification --no-update`
+- [SECURITY-HARDENING.md](SECURITY-HARDENING.md) — scan-path hardening (canonicalization, secret handling, untrusted repositories, catalog permissions)
+- [examples/pre-commit-trufflehog.yaml](examples/pre-commit-trufflehog.yaml) — optional hook, pin 3.95.2, `--no-verification --no-update --trust-local-git-config`
 
 ## Claude Code plugin
 

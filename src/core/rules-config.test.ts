@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
   defaultRulesConfig,
@@ -411,13 +414,11 @@ describe("entropyOverride", () => {
 describe("loadRulesConfig", () => {
   test("absent file returns defaults", async () => {
     const dir = "/tmp/aegis-test-nonexistent-" + Date.now();
-    const config = await loadRulesConfig(dir);
+    const { config } = await loadRulesConfig(dir, []);
     expect(config).toEqual(defaultRulesConfig());
   });
 
   test("valid file returns parsed config", async () => {
-    const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
-    const { join } = await import("node:path");
     const dir = await mkdtemp("/tmp/aegis-test-");
     try {
       await writeFile(
@@ -429,12 +430,41 @@ describe("loadRulesConfig", () => {
           },
         }),
       );
-      const config = await loadRulesConfig(dir);
+      const { config } = await loadRulesConfig(dir, ["hardcoded-ip"]);
       expect(config.exclude_paths).toEqual(["build"]);
       expect(config.scanners["hardcoded-ip"]?.enabled).toBe(false);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("loadRulesConfig reports a file it cannot use", () => {
+  async function load(content: string) {
+    const dir = await mkdtemp(join(tmpdir(), "aegis-rules-"));
+    try {
+      await writeFile(join(dir, "aegis-rules.json"), content);
+      return await loadRulesConfig(dir, ["semgrep", "weak-crypto"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("broken JSON and a non-object fall back to the defaults, with a warning", async () => {
+    for (const content of ['{"exclude_paths": ["docs"],}', "[]"]) {
+      const loaded = await load(content);
+      expect(loaded.config).toEqual(defaultRulesConfig());
+      expect(loaded.invalid).toBe(true);
+      expect(loaded.warnings).toHaveLength(1);
+      expect(loaded.warnings[0]).toContain("aegis-rules.json was ignored");
+    }
+  });
+
+  test("an unknown key or scanner name is named and the rest is applied", async () => {
+    const loaded = await load(JSON.stringify({ exclude_path: ["x"], exclude_paths: ["docs"], scanners: { semgrpe: { enabled: false }, "weak-crypto": { enabled: false } } }));
+    expect(loaded.invalid).toBeUndefined();
+    expect(loaded.config.exclude_paths).toEqual(["docs"]);
+    expect(loaded.warnings).toEqual(["aegis-rules.json has names Aegis does not know, which have no effect: exclude_path, semgrpe"]);
   });
 });
 
@@ -471,7 +501,7 @@ describe("legacy custom_scanners key", () => {
   });
 
   test("the repo's own aegis-rules.json is applied", async () => {
-    const cfg = await loadRulesConfig(new URL("../..", import.meta.url).pathname);
+    const { config: cfg } = await loadRulesConfig(new URL("../..", import.meta.url).pathname, []);
     expect(cfg.scanners["hardcoded-ip"]?.enabled).toBe(false);
   });
 });

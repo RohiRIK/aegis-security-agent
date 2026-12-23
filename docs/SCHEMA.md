@@ -55,11 +55,11 @@ The coverage statement, also rendered as the **Coverage** section of the HTML an
 | `dirty` | boolean? | `true` when the work tree had uncommitted or untracked changes, so the scanned files are not exactly `commitSha`; absent outside git |
 | `builtinsRan` | boolean? | Whether any built-in rule family ran. Absent in older reports. When false, the counts from the built-in walker are not applicable and do not describe external scanners. |
 | `filesScanned` | number | Files the built-in walker read (same as the top-level `filesScanned`). Not a total across scanners. |
-| `excluded` | object | Files the built-in walker left out: `ignoreRules` (paths hidden by `exclude_paths`, `.aegisignore` or `.gitignore`; a hidden directory counts once), `oversized` (over 2 MiB), `binary` (binary extension or NUL byte), `other` (lockfiles, minified bundles, symlinks). Vendored and build directories (`node_modules`, `dist`, …) are not walked and not counted. In diff mode only changed files are counted |
+| `excluded` | object | Files the built-in walker left out: `ignoreRules` (paths hidden by `exclude_paths`, `.aegisignore` or `.gitignore`; a hidden directory counts once), `oversized` (over 2 MiB), `binary` (binary extension or NUL byte), `other` (lockfiles, minified bundles, symlinks). `skippedDirs` counts vendored and build directories that were not walked (`node_modules`, `dist`, …; not `.git`), and `longLines` counts lines over 2000 characters, which the content rules skip; both are absent in older reports. In diff mode only changed files are counted |
 | `toolsRun` | string[] | Tools and built-in families that ran and examined input: status not `skipped` and not `nothing-to-scan` (a `timeout` or `error` ran but is listed in `degraded`) |
 | `toolsSkipped` | object[] | `{ name, reason }` for every skipped tool: `not installed (<hint>)`, `disabled by --scanner-disable`, `not selected: --scanners lists only …`, `disabled by the target's aegis-rules.json` (only when that file was honoured), or a `diff mode: …` reason |
 | `toolsNothingToScan` | object[]? | `{ name, reason }` for every tool that ran but found no input of its kind (Trivy: no lockfile with packages and no IaC file; zizmor: no workflows). Absent in older reports |
-| `targetConfig` | string? | Whether the target's `aegis-rules.json`, `.aegisignore` and `.gitignore` were read: `honoured`, `ignored-flag` (`--ignore-target-config`), `ignored-remote` (cloned git URL) or `ignored`. Absent in older reports |
+| `targetConfig` | string? | Whether the target's `aegis-rules.json`, `.aegisignore` and `.gitignore` were read: `honoured`, `ignored-flag` (`--ignore-target-config`), `ignored-remote` (cloned git URL), `ignored`, or `invalid-rules` (the ignore files were read, but `aegis-rules.json` could not be used). Absent in older reports |
 | `scannerSelection` | object? | `{ only, disabled, enableAll }` from `--scanners` / `--scanner-disable` / `--scanner-enable-all`, when any was given |
 | `aegisVersion` | string? | Aegis version that produced the run |
 
@@ -69,7 +69,7 @@ The coverage statement, also rendered as the **Coverage** section of the HTML an
 |-------|------|---------|
 | `name` | string | `semgrep`, `trivy`, `trufflehog`, `zizmor`, `gitleaks`, `njsscan`, or a built-in family |
 | `version` | string | Tool version (`builtin` for the regex families, `not installed`, or `—` when disabled) |
-| `status` | string | `ok`, `cached`, `nothing-to-scan` (ran, but found no input of its kind; `detail` says what was missing), `timeout`, `error`, or `skipped` |
+| `status` | string | `ok`, `nothing-to-scan` (ran, but found no input of its kind; `detail` says what was missing), `timeout`, `error`, or `skipped`. Reports from before 1.1.2 may also hold `cached` |
 | `durationMs` | number | Run time for this tool |
 | `detail` | string | What the tool was configured to do (rule packs, flags, verification on/off) |
 | `ruleCount` | number? | Built-in families only |

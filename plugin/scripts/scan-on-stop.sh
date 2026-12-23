@@ -24,9 +24,31 @@ key="$(printf '%s' "$project" | cksum | cut -d' ' -f1)"
 state="$data/last-scan-$key"
 lock="$data/scan-$key.lock"
 
-# Fingerprint of the working tree: HEAD plus `git status`. Outside git, fall
-# back to at most one scan every 10 minutes.
-if fp="$(git -C "$project" rev-parse HEAD 2>/dev/null; git -C "$project" status --porcelain 2>/dev/null)" && [ -n "$fp" ]; then
+# Git without the commands the project's own .git/config can name: the file
+# system monitor, hooks, and the fetch a partial clone starts for a missing object.
+safe_git() {
+  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' GIT_TERMINAL_PROMPT=0 \
+    git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -C "$project" "$@"
+}
+
+# HEAD plus `git status`, with every content filter the project configures
+# switched off (same rule as filterOverrides in src/lib/git.ts). Fails when a
+# filter name cannot be written as a -c key.
+fingerprint() {
+  local key name
+  local -a off=(-c core.quotePath=true) # never empty: bash 3.2 with -u rejects an empty array
+  while IFS= read -r -d '' key; do
+    case "$key" in filter.*.*) name="${key%.*}" ;; *) continue ;; esac
+    case "$name" in *=* | *$'\n'*) return 1 ;; esac
+    off+=(-c "$name.clean=" -c "$name.smudge=" -c "$name.process=" -c "$name.required=false")
+  done < <(safe_git config --includes --name-only -z --list)
+  safe_git rev-parse HEAD
+  safe_git "${off[@]}" status --porcelain --ignore-submodules=dirty
+}
+
+# Fingerprint of the working tree. Outside git, fall back to at most one scan
+# every 10 minutes.
+if fp="$(fingerprint 2>/dev/null)" && [ -n "$fp" ]; then
   fp="$(printf '%s' "$fp" | cksum | cut -d' ' -f1)"
 else
   fp="nogit-$(( $(date +%s) / 600 ))"
@@ -70,7 +92,7 @@ process.stdin.on("data", (d) => (s += d)).on("end", () => {
   process.stdout.write(JSON.stringify({ systemMessage: parts.join(" ") }) + "\n");
 });'
 if command -v bun >/dev/null 2>&1; then
-  printf '%s' "$summary" | bun -e "$js" 2>/dev/null
+  printf '%s' "$summary" | bun --no-env-file --config=/dev/null -e "$js" 2>/dev/null
 elif command -v node >/dev/null 2>&1; then
   printf '%s' "$summary" | node -e "$js" 2>/dev/null
 fi

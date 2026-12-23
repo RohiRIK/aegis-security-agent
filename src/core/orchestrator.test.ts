@@ -28,8 +28,23 @@ afterEach(async () => {
 describe("classifyResult", () => {
   const base = { stdout: "", stderr: "", degraded: false, durationMs: 1000 };
   test("accepted exit codes are ok", () => {
-    expect(classifyResult("semgrep", { ...base, status: "ok", exitCode: 1 }).status).toBe("ok");
-    expect(classifyResult("trivy", { ...base, status: "ok", exitCode: 0 }).status).toBe("ok");
+    expect(classifyResult("semgrep", { ...base, status: "ok", exitCode: 1, stdout: "{}" }).status).toBe("ok");
+    expect(classifyResult("trivy", { ...base, status: "ok", exitCode: 0, stdout: "{}" }).status).toBe("ok");
+  });
+
+  test("a success exit code with unreadable output is an error, not a clean run", () => {
+    const run = (tool: "semgrep" | "trivy" | "zizmor" | "gitleaks" | "njsscan" | "trufflehog", stdout: string) =>
+      classifyResult(tool, { ...base, status: "ok", exitCode: 0, stdout }).status;
+    for (const tool of ["semgrep", "trivy", "zizmor", "gitleaks", "njsscan"] as const) {
+      expect(run(tool, "")).toBe("error");
+      expect(run(tool, "<html>proxy login</html>")).toBe("error");
+      expect(run(tool, tool === "zizmor" || tool === "gitleaks" ? "{}" : "[]")).toBe("error");
+      expect(run(tool, tool === "zizmor" || tool === "gitleaks" ? "[]" : "{}")).toBe("ok");
+    }
+    expect(run("gitleaks", "null")).toBe("ok");
+    expect(run("trufflehog", "")).toBe("ok");
+    expect(run("trufflehog", '{"DetectorName":"X"}\n')).toBe("ok");
+    expect(run("trufflehog", '{"DetectorName":"X"}\n{"Detec')).toBe("error");
   });
 
   test("an unexpected exit code is an error with the stderr tail", () => {
@@ -232,6 +247,14 @@ describe("target config trust", () => {
     const untrusted = await scanDirectory(untrustedDir, { locate: nothingInstalled, trustTargetConfig: false });
     expect(trusted.findings.some((f) => f.location?.file === "secrets.js")).toBe(false);
     expect(untrusted.findings.some((f) => f.location?.file === "secrets.js")).toBe(true);
+  });
+
+  test("aegis:ignore comments work only in a trusted target", async () => {
+    const dir = await tempRepo({ "a.js": `eval(process.argv[2]); // ${"aegis"}:ignore\n` });
+    const hits = async (trustTargetConfig: boolean) =>
+      (await scanDirectory(dir, { locate: nothingInstalled, trustTargetConfig })).findings.filter((f) => f.location?.file === "a.js").length;
+    expect(await hits(true)).toBe(0);
+    expect(await hits(false)).toBeGreaterThan(0);
   });
 
   test("a target aegis-rules.json cannot disable scanners unless trusted", async () => {

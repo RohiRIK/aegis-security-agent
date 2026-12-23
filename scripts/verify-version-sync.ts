@@ -11,9 +11,11 @@
  * Source of truth: package.json → version field
  *
  * Checked locations:
- *   - README.md               → "The current version is X.Y.Z"
- *   - docs/ARCHITECTURE.md    → "> Version X.Y.Z" header line
  *   - hermes-plugin/plugin.yaml → "version: X.Y.Z" (Hermes plugin manifest)
+ *   - CHANGELOG.md              → newest released section, "## [X.Y.Z](…)"
+ *
+ * A file or line that cannot be found is a failure: a check that silently
+ * skips would report versions as in sync without having compared them.
  */
 
 import { resolve, join } from "node:path";
@@ -28,26 +30,18 @@ interface VersionCheck {
 
 const checks: VersionCheck[] = [
   {
-    file: "README.md",
-    description: '"current version" statement',
-    extract: (content) => {
-      const match = content.match(/current version is (\d+\.\d+\.\d+)/i);
-      return match?.[1] ?? null;
-    },
-  },
-  {
-    file: "docs/ARCHITECTURE.md",
-    description: "header version line",
-    extract: (content) => {
-      const match = content.match(/^> Version (\d+\.\d+\.\d+)/m);
-      return match?.[1] ?? null;
-    },
-  },
-  {
     file: "hermes-plugin/plugin.yaml",
     description: "Hermes plugin manifest version",
     extract: (content) => {
       const match = content.match(/^version: (\d+\.\d+\.\d+)/m);
+      return match?.[1] ?? null;
+    },
+  },
+  {
+    file: "CHANGELOG.md",
+    description: "newest released section",
+    extract: (content) => {
+      const match = content.match(/^## \[(\d+\.\d+\.\d+)\]\(/m);
       return match?.[1] ?? null;
     },
   },
@@ -67,7 +61,8 @@ async function main(): Promise<void> {
     const file = Bun.file(filePath);
 
     if (!(await file.exists())) {
-      console.log(`  ⚠  SKIP  ${check.file} (file not found)`);
+      console.log(`  ✗  FAIL  ${check.file} (file not found)`);
+      failures++;
       continue;
     }
 
@@ -75,7 +70,8 @@ async function main(): Promise<void> {
     const found = check.extract(content);
 
     if (found === null) {
-      console.log(`  ⚠  SKIP  ${check.file} — ${check.description} (pattern not found)`);
+      console.log(`  ✗  FAIL  ${check.file} — ${check.description} (pattern not found)`);
+      failures++;
       continue;
     }
 

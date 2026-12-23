@@ -1,5 +1,6 @@
-import { realpath } from "node:fs/promises";
-import { basename } from "node:path";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 
 import { changedFilesSince, gitRevision, runGit } from "../lib/git.ts";
 import { captureNpmEvidence } from "./npm-capture.ts";
@@ -11,6 +12,7 @@ import {
   runScannerWithTimeout,
   wrapSemgrep,
   wrapTrivy,
+  scannerCwd,
   wrapTrufflehog,
   wrapZizmor,
   type ScannerResult,
@@ -28,7 +30,9 @@ import { dedupeFindings, relativizeFinding } from "./dedupe.ts";
 import { withConfidence } from "./confidence.ts";
 import { buildCoverage, planDiffRun, runOnFiles, scannableFiles } from "./diff-scan.ts";
 import {
+  GITLEAKS_DEFAULT_CONFIG,
   gitleaksArgv,
+  gitleaksIgnoreWarning,
   gitleaksToNormalized,
   njsscanArgv,
   njsscanToNormalized,
@@ -156,22 +160,61 @@ export function summarizeStderr(stderr: string, max = 300): string {
  * Classifies a finished tool process. `timeout` and spawn errors pass through;
  * an unexpected exit code becomes `error` with the tool's stderr attached.
  */
+type OutputShape = "object" | "array";
+
+/** The top-level JSON each tool prints. TruffleHog prints one object per line and is checked apart. */
+const OUTPUT_SHAPE: Record<Exclude<ExternalTool, "trufflehog">, OutputShape> = {
+  semgrep: "object",
+  trivy: "object",
+  zizmor: "array",
+  gitleaks: "array",
+  njsscan: "object",
+};
+
+function jsonShape(text: string): OutputShape | "null" | undefined {
+  try {
+    const value: unknown = JSON.parse(text);
+    if (value === null) return "null";
+    if (typeof value !== "object") return undefined;
+    return Array.isArray(value) ? "array" : "object";
+  } catch {
+    return undefined;
+  }
+}
+
+/** Why a tool's stdout is not a report Aegis can read, or undefined when it is. */
+export function unreadableOutput(tool: ExternalTool, stdout: string): string | undefined {
+  if (tool === "trufflehog") {
+    // JSON lines; no output at all means no secrets.
+    const bad = stdout.split("\n").filter((line) => line.trim().length > 0 && jsonShape(line) !== "object").length;
+    return bad > 0 ? `unreadable output: ${bad} line(s) are not JSON objects` : undefined;
+  }
+  if (stdout.trim().length === 0) return "unreadable output: the tool printed nothing";
+  const shape = jsonShape(stdout);
+  // A Go tool with no results may print `null` for an empty list.
+  if (shape === OUTPUT_SHAPE[tool] || (tool === "gitleaks" && shape === "null")) return undefined;
+  return shape === undefined ? "unreadable output: not JSON" : `unreadable output: expected a JSON ${OUTPUT_SHAPE[tool]}`;
+}
+
 export function classifyResult(tool: ExternalTool, result: ScannerResult): { status: string; error?: string } {
   if (result.status === "timeout") {
     const ms = result.durationMs;
     return { status: "timeout", error: `timed out after ${ms < 1000 ? `${Math.round(ms)}ms` : `${Number((ms / 1000).toFixed(1))}s`}` };
   }
   if (result.status === "error") return { status: "error", error: summarizeStderr(result.stderr) || "failed to start" };
-  if (result.status === "cached") return { status: "cached" };
   if (!OK_EXIT_CODES[tool].includes(result.exitCode)) {
     const why = summarizeStderr(result.stderr);
     return { status: "error", error: `exit ${result.exitCode}${why ? `: ${why}` : ""}` };
   }
+  // A success exit code with output Aegis cannot read is a failed run: every
+  // parser would return no findings, which must not look like a clean scan.
+  const unreadable = unreadableOutput(tool, result.stdout);
+  if (unreadable) return { status: "error", error: unreadable };
   return { status: "ok" };
 }
 
-/** A tool run that finished, fresh or from the scanner cache (a cached result keeps its stdout, stderr and exit code). */
-const finished = (result: ScannerResult): boolean => result.status === "ok" || result.status === "cached";
+/** A tool run that finished (whatever its exit code). */
+const finished = (result: ScannerResult): boolean => result.status === "ok";
 
 /** Status of a tool that ran but found no input of its kind (no workflows, no lockfile or IaC file). */
 export const NOTHING_TO_SCAN = "nothing-to-scan";
@@ -217,12 +260,25 @@ export function trivyFsArgs(dir: string, evidence = false): string[] {
   return ["fs", "--scanners", "vuln,misconfig", "--severity", "MEDIUM,HIGH,CRITICAL", "--format", "json", ...(evidence ? ["--list-all-pkgs"] : []), dir];
 }
 
+/** An untrusted target gets a config file of our own, because gitleaks would otherwise load the target's. */
+async function runGitleaks(dir: string, budgetMs: number, trustTargetConfig: boolean): Promise<ScannerResult> {
+  if (trustTargetConfig) return runScannerWithTimeout(gitleaksArgv(dir), budgetMs);
+  const own = await mkdtemp(join(tmpdir(), "aegis-gitleaks-"));
+  try {
+    const config = join(own, "gitleaks.toml");
+    await writeFile(config, GITLEAKS_DEFAULT_CONFIG);
+    return await runScannerWithTimeout(gitleaksArgv(dir, config), budgetMs, scannerCwd(false));
+  } finally {
+    await rm(own, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolean; semgrepPacks: readonly string[]; npmEvidence: boolean }): ExternalSpec[] {
   return [
     {
       tool: "semgrep",
       detail: `rule packs: ${opts.semgrepPacks.join(", ")} (fetched from the registry at run time; language / IaC packs added for files found in the target) — ERROR-severity results only`,
-      run: (dir, timeoutMs) => wrapSemgrep(dir, { timeoutMs, configs: opts.semgrepPacks }),
+      run: (dir, timeoutMs) => wrapSemgrep(dir, { timeoutMs, configs: opts.semgrepPacks, trustTargetConfig: opts.trustTargetConfig }),
       parse: (stdout, dir) => semgrepToNormalized(parseSemgrepFindings(stdout), dir, dir),
       warnings: (stdout, dir) => semgrepWarnings(stdout, dir),
     },
@@ -230,7 +286,7 @@ function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolea
       tool: "trivy",
       detail:
         "dependency CVEs from lockfiles (HIGH,CRITICAL) and IaC misconfigurations in Terraform, CloudFormation, Kubernetes, Helm and Dockerfiles (MEDIUM,HIGH,CRITICAL)",
-      run: (dir, timeoutMs) => wrapTrivy(trivyFsArgs(dir, opts.npmEvidence), { timeoutMs, fresh: opts.npmEvidence }),
+      run: (dir, timeoutMs) => wrapTrivy(trivyFsArgs(dir, opts.npmEvidence), { timeoutMs, trustTargetConfig: opts.trustTargetConfig }),
       parse: (stdout) => trivyToNormalized(stdout, "", { minVulnSeverity: "high" }),
       // Trivy exits 0 with no Results when it found no lockfile with packages
       // and no IaC file: that is "nothing to scan", not a clean "ok".
@@ -265,13 +321,14 @@ function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolea
       // run uncached and only its normalized (value-free) findings are kept.
       tool: "gitleaks",
       detail: "optional — directory mode, default gitleaks rule set; never cached (raw output embeds secrets)",
-      run: (dir, timeoutMs) => runScannerWithTimeout(gitleaksArgv(dir), timeoutMs ?? SCANNER_BUDGETS.trufflehog),
+      run: (dir, timeoutMs) => runGitleaks(dir, timeoutMs ?? SCANNER_BUDGETS.trufflehog, opts.trustTargetConfig),
       parse: (stdout, dir) => gitleaksToNormalized(stdout, dir),
+      warnings: (_stdout, dir) => (opts.trustTargetConfig ? undefined : gitleaksIgnoreWarning(dir)),
     },
     {
       tool: "njsscan",
       detail: "optional — Node.js SAST, semantic rules for express/template injection sinks",
-      run: (dir, timeoutMs) => runScannerWithTimeout(njsscanArgv(dir), timeoutMs ?? SCANNER_BUDGETS.semgrep),
+      run: (dir, timeoutMs) => runScannerWithTimeout(njsscanArgv(dir), timeoutMs ?? SCANNER_BUDGETS.semgrep, scannerCwd(opts.trustTargetConfig)),
       parse: (stdout, dir) => njsscanToNormalized(stdout, dir),
     },
   ];
@@ -280,7 +337,7 @@ function externalSpecs(opts: { verifySecrets: boolean; trustTargetConfig: boolea
 async function runExternal(
   spec: ExternalSpec,
   dir: string,
-  options: { selection: ScannerSelection; config: RulesConfig; timeoutMs?: number; locate: ToolLocator; diff?: DiffTargets },
+  options: { selection: ScannerSelection; config: RulesConfig; timeoutMs?: number; locate: ToolLocator; diff?: DiffTargets; trustTargetConfig: boolean },
 ): Promise<ScannerOutcome> {
   const { tool } = spec;
   if (!isScannerEnabled(tool, options.selection, options.config)) {
@@ -303,7 +360,7 @@ async function runExternal(
       const { files } = plan;
       const verify = options.diff.verifySecrets;
       detail = `${spec.detail}; diff mode: ${files.length} changed file(s)`;
-      run = () => runOnFiles(tool as "semgrep" | "trufflehog", files, options.timeoutMs, verify, options.diff?.semgrepPacks);
+      run = () => runOnFiles(tool as "semgrep" | "trufflehog", files, options.timeoutMs, verify, options.diff?.semgrepPacks, options.trustTargetConfig);
     }
   }
 
@@ -398,10 +455,11 @@ async function runBuiltins(
         severityOverrides,
         entropyOverrides,
         useTargetIgnoreFile: trustTargetConfig,
+        useInlineIgnores: trustTargetConfig,
         ...(onlyFiles ? { onlyFiles } : {}),
       })
     : {
-        findings: [], filesScanned: 0, ignoredByRules: 0, skippedOversized: 0, skippedBinary: 0, skippedOther: 0,
+        findings: [], filesScanned: 0, ignoredByRules: 0, skippedOversized: 0, skippedBinary: 0, skippedOther: 0, skippedLongLines: 0, skippedDirs: 0,
         durationByScanner: {} as Record<string, number>, truncated: false, capped: [],
       };
 
@@ -453,6 +511,8 @@ async function runBuiltins(
       oversized: outcome.skippedOversized,
       binary: outcome.skippedBinary,
       other: outcome.skippedOther,
+      longLines: outcome.skippedLongLines,
+      skippedDirs: outcome.skippedDirs,
     },
   };
 }
@@ -477,7 +537,8 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
   const startedAt = new Date();
   const t0 = performance.now();
   const selection = options?.selection ?? emptySelection();
-  const config = options?.trustTargetConfig ? await loadRulesConfig(dir) : defaultRulesConfig();
+  const loaded = options?.trustTargetConfig ? await loadRulesConfig(dir, ALL_SCAN_TOOLS) : { config: defaultRulesConfig(), warnings: [] };
+  const { config } = loaded;
   const locate = options?.locate ?? defaultLocator;
   // The pack walk only runs when Semgrep will; a skipped row lists the base packs.
   const semgrepPacks =
@@ -510,7 +571,7 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
 
   const [builtinResult, ...externals] = await Promise.all([
     runBuiltins(dir, selection, config, options?.trustTargetConfig ?? false, changed),
-    ...specs.map((spec) => runExternal(spec, dir, { selection, config, timeoutMs: options?.timeoutMs, locate, diff: diffTargets })),
+    ...specs.map((spec) => runExternal(spec, dir, { selection, config, timeoutMs: options?.timeoutMs, locate, diff: diffTargets, trustTargetConfig: options?.trustTargetConfig ?? false })),
   ]);
 
   // Tools may echo either the path they were given or its realpath (macOS
@@ -551,9 +612,10 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
       filesScanned: builtinResult.filesScanned,
       excluded: builtinResult.excluded,
       scanners,
-      targetConfig: options?.trustTargetConfig ? "honoured" : options?.targetConfigIgnoredBy === "flag" ? "ignored-flag" : options?.targetConfigIgnoredBy === "remote" ? "ignored-remote" : "ignored",
+      targetConfig: options?.trustTargetConfig ? (loaded.invalid ? "invalid-rules" : "honoured") : options?.targetConfigIgnoredBy === "flag" ? "ignored-flag" : options?.targetConfigIgnoredBy === "remote" ? "ignored-remote" : "ignored",
       selection,
     }),
     project,
+    ...(loaded.warnings.length > 0 ? { configWarnings: loaded.warnings } : {}),
   };
 }

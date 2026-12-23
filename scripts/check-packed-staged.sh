@@ -11,6 +11,8 @@ npm --prefix "$prefix" install --ignore-scripts --no-audit --no-fund "${packages
 cli="$prefix/node_modules/.bin/aegis"
 "$cli" --version
 cd "$tmp/repo"
+# The developer's own git settings (a global core.hooksPath) must not decide the result.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 git init -q
 git config user.name "Aegis fixture"
 git config user.email "fixture@example.invalid"
