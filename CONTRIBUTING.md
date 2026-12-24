@@ -37,7 +37,11 @@ When you add or change commands or flags, update [docs/CLI.md](docs/CLI.md) so i
 
 ## Releases and npm publish
 
-Update package.json, hermes-plugin/plugin.yaml and CHANGELOG.md together through dev and main. After CI passes, run **Actions → Release (one click)** on main. No GitHub App is needed. The workflow creates `aegis-security-agent-vX.Y.Z` at the tested commit, then publishes the packed CLI using the repository `NPM_TOKEN`. Retry failed jobs on the same commit; never move tags. Check npm latest and the installed CLI version.
+Update package.json, hermes-plugin/plugin.yaml and CHANGELOG.md together through dev and main. After CI passes, run **Actions → Release (one click)** on main. No GitHub App is needed.
+
+The workflow first checks the CI, docs-sync and CodeQL runs for the push of that exact commit to main. If a job failed, was cancelled or skipped, is missing or is still running, it stops before creating a release and names the job. Rerun that job or wait for it, then start the release again: the latest attempt counts. When you add, rename or remove a CI job, update the list in `scripts/check-ci-passed.ts`; a test fails until they match. To check a commit yourself, run `bun scripts/check-ci-passed.ts RohiRIK/aegis-security-agent <full commit SHA>` with the GitHub CLI signed in.
+
+After that it creates `aegis-security-agent-vX.Y.Z` at the tested commit and publishes the packed CLI using the repository `NPM_TOKEN`. Retry failed jobs on the same commit; never move tags. Check npm latest and the installed CLI version.
 
 From a clean checkout of the released commit with GitHub and ClawHub CLIs authenticated, run `bash scripts/publish-clawhub.sh --dry-run`, then `bash scripts/publish-clawhub.sh --publish`. The helper uses local authentication, not a stored CI token. Check `clawhub inspect aegis-security-agent` after moderation. Submit the Hermes catalog pin separately against the released commit.
 

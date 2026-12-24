@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A new version is released only if every CI job passed on that exact commit. Before, a release could go out while a check had failed, was cancelled or was still running.
 - npm refuses to install Aegis on systems other than macOS and Linux, which it does not support.
 
 ### Fixed
