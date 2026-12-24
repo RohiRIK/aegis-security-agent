@@ -37,7 +37,7 @@ describe("semgrep provisioner", () => {
         return makeProcess({ exitCode: 1 });
       }
 
-      if (command === "pipx install semgrep==1.2.3") {
+      if (command === "pipx install --force semgrep==1.2.3") {
         return makeProcess({ exitCode: 0 });
       }
 
@@ -55,7 +55,7 @@ describe("semgrep provisioner", () => {
       expect(result.toolPath).toBe("semgrep");
       expect(spawnSpy.mock.calls.map((call: any[]) => call[0].join(" "))).toEqual([
         "which semgrep",
-        "pipx install semgrep==1.2.3",
+        "pipx install --force semgrep==1.2.3",
         "which semgrep",
       ]);
     } finally {
@@ -73,7 +73,7 @@ describe("semgrep provisioner", () => {
         return makeProcess({ exitCode: 1 });
       }
 
-      if (command === "pipx install semgrep==2.0.0") {
+      if (command === "pipx install --force semgrep==2.0.0") {
         return makeProcess({ exitCode: 1, stderr: "pipx failed" });
       }
 
@@ -94,7 +94,7 @@ describe("semgrep provisioner", () => {
       expect(result.success).toBe(true);
       expect(spawnSpy.mock.calls.map((call: any[]) => call[0].join(" "))).toEqual([
         "which semgrep",
-        "pipx install semgrep==2.0.0",
+        "pipx install --force semgrep==2.0.0",
         "uv tool install semgrep==2.0.0",
         "which semgrep",
       ]);
@@ -113,7 +113,7 @@ describe("semgrep provisioner", () => {
         return makeProcess({ exitCode: 1 });
       }
 
-      if (command === "pipx install semgrep==3.1.4") {
+      if (command === "pipx install --force semgrep==3.1.4") {
         return makeProcess({ exitCode: 1, stderr: "pipx install failed" });
       }
 

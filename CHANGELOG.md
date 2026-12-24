@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Shield and `aegis scan` now find secrets they used to miss: values without quotes in `.env` and YAML files, a literal default after an environment lookup (`process.env.TOKEN || "…"`), and secrets on a line that ends with a comment such as `// example`. Placeholders and references to a variable or a secret store still pass. Shield is still experimental; see the [known limits](docs/CLI.md#known-limits).
 - Shield no longer stops a commit only because one rule matched more than five times in a file at medium or low severity. It says how many matches it did not list. If a high or critical match is left out, the check still does not pass.
+- `aegis tools install` now updates Semgrep and zizmor when they were installed with pipx. Before, it kept the old version and reported success.
 
 ## [1.1.2](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.2) (2026-12-23)
 

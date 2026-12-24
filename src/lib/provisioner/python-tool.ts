@@ -97,7 +97,9 @@ export async function provisionPythonTool(name: string, version: string): Promis
       stderr: e instanceof Error ? e.message : String(e),
     }));
 
-  const pipx = await attempt(["pipx", "install", spec]);
+  // Without --force, pipx keeps an older version that is already installed and
+  // still exits 0. PIPX_HOME is Aegis's own, so no other pipx tool is touched.
+  const pipx = await attempt(["pipx", "install", "--force", spec]);
   if (pipx.exitCode === 0) {
     return { success: true, toolPath: (await locateTool(name)) || name, via: `pipx install ${spec}` };
   }
