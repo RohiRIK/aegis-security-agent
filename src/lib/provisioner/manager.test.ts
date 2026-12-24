@@ -77,14 +77,14 @@ afterEach(async () => {
 describe("getToolStatus", () => {
   test("returns installed when provisioned binary matches expected version", async () => {
     const platformSpy = spyOn(platform, "detectPlatform").mockReturnValue("darwin-arm64");
-    const toolPath = join(getToolPath("trivy", "0.70.0", "darwin-arm64"), "trivy");
+    const toolPath = join(getToolPath("trivy", "0.77.0", "darwin-arm64"), "trivy");
     await createExecutable(toolPath);
 
     const spawnSpy = spyOn(Bun, "spawn") as any;
     spawnSpy.mockImplementation((cmd: string[], _opts?: any) => {
       const command = cmd.join(" ");
       if (command === `${toolPath} --version`) {
-        return makeProcess({ exitCode: 0, stdout: "Version: 0.70.0\n" });
+        return makeProcess({ exitCode: 0, stdout: "Version: 0.77.0\n" });
       }
 
       throw new Error(`Unexpected spawn: ${command}`);
@@ -96,7 +96,7 @@ describe("getToolStatus", () => {
     expect(info).toEqual({
       name: "trivy",
       state: "installed",
-      version: "0.70.0",
+      version: "0.77.0",
       path: toolPath,
       source: "provisioned",
     });
@@ -143,7 +143,7 @@ describe("installTool", () => {
     spawnSpy.mockImplementation((cmd: string[], _opts?: any) => {
       const command = cmd.join(" ");
       if (command === "/tmp/aegis-tools/trivy --version") {
-        return makeProcess({ exitCode: 0, stdout: "Version: 0.70.0\n" });
+        return makeProcess({ exitCode: 0, stdout: "Version: 0.77.0\n" });
       }
 
       throw new Error(`Unexpected spawn: ${command}`);
@@ -152,18 +152,18 @@ describe("installTool", () => {
     const result = await installTool("trivy");
 
     expect(downloadSpy).toHaveBeenCalledWith(
-      "https://github.com/aquasecurity/trivy/releases/download/v0.70.0/trivy_0.70.0_macOS-ARM64.tar.gz",
-      `${process.env.AEGIS_TOOLS_DIR}/trivy/0.70.0/darwin-arm64/`,
+      "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_macOS-ARM64.tar.gz",
+      `${process.env.AEGIS_TOOLS_DIR}/trivy/0.77.0/darwin-arm64/`,
       "trivy",
-      "68e543c51dcc96e1c344053a4fde9660cf602c25565d9f09dc17dd41e13b838a",
+      "83a0ed9b360e31c07b9bdfed3dadea01136f83fbe3b7f6f57112b2aa033783c5",
     );
-    expect(result).toEqual({ success: true, toolPath: "/tmp/aegis-tools/trivy", via: "sha256-pinned release archive (0.70.0)" });
+    expect(result).toEqual({ success: true, toolPath: "/tmp/aegis-tools/trivy", via: "sha256-pinned release archive (0.77.0)" });
   });
 });
 
 describe("removeTool", () => {
   test("removes the binary directory tree", async () => {
-    const toolPath = join(getToolPath("trivy", "0.70.0", "darwin-arm64"), "trivy");
+    const toolPath = join(getToolPath("trivy", "0.77.0", "darwin-arm64"), "trivy");
     await createExecutable(toolPath);
 
     await removeTool("trivy");
@@ -205,7 +205,7 @@ describe("resolveToolPath", () => {
     spyOn(platform, "detectPlatform").mockReturnValue("darwin-arm64");
     const whichSpy = spyOn(Bun, "which") as any;
 
-    const provisionedPath = join(getToolPath("trivy", "0.70.0", "darwin-arm64"), "trivy");
+    const provisionedPath = join(getToolPath("trivy", "0.77.0", "darwin-arm64"), "trivy");
     await createExecutable(provisionedPath);
     expect(resolveToolPath("trivy")).toBe(provisionedPath);
 
@@ -222,13 +222,13 @@ describe("resolveToolPath", () => {
 describe("ensureLatest", () => {
   test("skips install when tool version matches manifest", async () => {
     spyOn(platform, "detectPlatform").mockReturnValue("darwin-arm64");
-    const provisionedPath = join(getToolPath("trivy", "0.70.0", "darwin-arm64"), "trivy");
+    const provisionedPath = join(getToolPath("trivy", "0.77.0", "darwin-arm64"), "trivy");
     await createExecutable(provisionedPath);
 
     const spawnSpy = spyOn(Bun, "spawn") as any;
     spawnSpy.mockImplementation((cmd: string[]) => {
       if (cmd[1] === "--version") {
-        return makeProcess({ exitCode: 0, stdout: "0.70.0" });
+        return makeProcess({ exitCode: 0, stdout: "0.77.0" });
       }
       throw new Error(`Unexpected spawn: ${cmd}`);
     });
@@ -242,7 +242,7 @@ describe("ensureLatest", () => {
 
   test("triggers install when tool is outdated", async () => {
     spyOn(platform, "detectPlatform").mockReturnValue("darwin-arm64");
-    const provisionedPath = join(getToolPath("trivy", "0.70.0", "darwin-arm64"), "trivy");
+    const provisionedPath = join(getToolPath("trivy", "0.77.0", "darwin-arm64"), "trivy");
     await createExecutable(provisionedPath);
 
     const spawnSpy = spyOn(Bun, "spawn") as any;
@@ -268,13 +268,13 @@ describe("ensureLatest", () => {
 
   test("caches check per session — second call is a no-op", async () => {
     spyOn(platform, "detectPlatform").mockReturnValue("darwin-arm64");
-    const provisionedPath = join(getToolPath("trivy", "0.70.0", "darwin-arm64"), "trivy");
+    const provisionedPath = join(getToolPath("trivy", "0.77.0", "darwin-arm64"), "trivy");
     await createExecutable(provisionedPath);
 
     const spawnSpy = spyOn(Bun, "spawn") as any;
     spawnSpy.mockImplementation((cmd: string[]) => {
       if (cmd[1] === "--version") {
-        return makeProcess({ exitCode: 0, stdout: "0.70.0" });
+        return makeProcess({ exitCode: 0, stdout: "0.77.0" });
       }
       throw new Error(`Unexpected spawn: ${cmd}`);
     });
@@ -324,7 +324,7 @@ describe("installTool provisioning chain", () => {
         return makeProcess({ exitCode: 0, stdout: "Homebrew 4.0.0" });
       }
       if (cmd[1] === "--version") {
-        return makeProcess({ exitCode: 0, stdout: "0.70.0" });
+        return makeProcess({ exitCode: 0, stdout: "0.77.0" });
       }
       throw new Error(`Unexpected spawn: ${cmd.join(" ")}`);
     });
@@ -339,8 +339,8 @@ describe("installTool provisioning chain", () => {
     expect(result.success).toBe(true);
     expect(downloadSpy).toHaveBeenCalledTimes(1);
     const [url, , , sha256] = downloadSpy.mock.calls[0] as unknown as [string, string, string, string];
-    expect(url).toContain("trivy_0.70.0_macOS-ARM64.tar.gz");
-    expect(sha256).toBe("68e543c51dcc96e1c344053a4fde9660cf602c25565d9f09dc17dd41e13b838a");
+    expect(url).toContain("trivy_0.77.0_macOS-ARM64.tar.gz");
+    expect(sha256).toBe("83a0ed9b360e31c07b9bdfed3dadea01136f83fbe3b7f6f57112b2aa033783c5");
     expect(spawned.some((c) => c.startsWith("brew"))).toBe(false);
   });
 
@@ -356,7 +356,7 @@ describe("installTool provisioning chain", () => {
 
     expect(result.success).toBe(false);
     expect(result.error).toContain("sha256 mismatch");
-    expect(result.error).toContain("pinned trufflehog 3.95.2");
+    expect(result.error).toContain("pinned trufflehog 3.100.2");
   });
 
   test("semgrep goes to the pipx/uv provisioner at the pin, never brew", async () => {
@@ -372,7 +372,7 @@ describe("installTool provisioning chain", () => {
     const result = await installTool("semgrep");
 
     expect(result.success).toBe(true);
-    expect(provision).toHaveBeenCalledWith("1.158.0");
+    expect(provision).toHaveBeenCalledWith("1.190.0");
   });
 
   test("zizmor is provisioned at its manifest pin with pipx/uv", async () => {
@@ -396,12 +396,12 @@ describe("installTool provisioning chain", () => {
 
     const strict = await installTool("semgrep", { ci: true });
     expect(strict.success).toBe(false);
-    expect(strict.error).toContain("not the pinned 1.158.0");
+    expect(strict.error).toContain("not the pinned 1.190.0");
   });
 
   test("--ci passes when the resolved tool is at the pin", async () => {
     spyOn(semgrepModule, "provisionSemgrep").mockResolvedValue({ success: true, toolPath: "/usr/bin/semgrep" });
-    spyOn(semgrepModule, "isSemgrepAvailable").mockResolvedValue({ available: true, version: "1.158.0", path: "/usr/bin/semgrep" });
+    spyOn(semgrepModule, "isSemgrepAvailable").mockResolvedValue({ available: true, version: "1.190.0", path: "/usr/bin/semgrep" });
 
     expect((await installTool("semgrep", { ci: true })).success).toBe(true);
   });
@@ -442,7 +442,7 @@ describe("auto-update policy", () => {
   test("ensureLatest does check when AEGIS_TOOLS_AUTO_UPDATE=1", async () => {
     manager._setAutoUpdateOverride(undefined);
     process.env.AEGIS_TOOLS_AUTO_UPDATE = "1";
-    const status = spyOn(semgrepModule, "isSemgrepAvailable").mockResolvedValue({ available: true, version: "1.158.0", path: "/x/semgrep" });
+    const status = spyOn(semgrepModule, "isSemgrepAvailable").mockResolvedValue({ available: true, version: "1.190.0", path: "/x/semgrep" });
 
     await ensureLatest("semgrep");
 

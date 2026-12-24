@@ -30,7 +30,7 @@ A core tool that is not installed is reported as **skipped (not installed)** wit
   The packs used are listed in the Semgrep row of the report. Many rules in the IaC packs are `WARNING` severity, which the `ERROR`-only filter drops; Trivy (below) is the main IaC check.
 - **Licence:** The Semgrep engine is LGPL. Registry rules are fetched at runtime under the Semgrep Rules License; Aegis does not vendor rule text.
 - **Network:** Downloads rule packs from the Semgrep registry when those configs are used. `--metrics=off` turns off Semgrep's usage metrics. Your source stays on the machine. Aegis does not cache raw scanner stdout.
-- **Install:** Manifest pin **1.158.0**: `pipx install semgrep==1.158.0`, falling back to `uv tool install semgrep==1.158.0`. Python tools are pinned **by version only**: there is no archive hash to check (unlike Trivy and TruffleHog), so integrity rests on PyPI and your pip configuration.
+- **Install:** Manifest pin **1.190.0**: `pipx install semgrep==1.190.0`, falling back to `uv tool install semgrep==1.190.0`. Python tools are pinned **by version only**: there is no archive hash to check (unlike Trivy and TruffleHog), so integrity rests on PyPI and your pip configuration.
 - **If missing:** **skipped (not installed)**, with the hint `aegis tools install semgrep`; other scanners still run.
 
 ### Trivy
@@ -42,7 +42,7 @@ A core tool that is not installed is reported as **skipped (not installed)** wit
   - **Not covered:** Docker Compose files (Trivy has no Compose checks; Semgrep's `p/docker-compose` pack is added instead), and checks that need the whole cluster, such as a namespace with no `NetworkPolicy`.
 - **Licence:** Apache-2.0.
 - **Network:** Downloads Trivy's vulnerability database and its misconfiguration checks bundle (from `ghcr.io`); if the checks bundle cannot be downloaded, Trivy falls back to the checks built into the binary. Your project is not uploaded. Aegis does not cache raw scanner stdout; Trivy's own database cache is separate.
-- **Install:** Manifest pin **0.70.0**, sha256-pinned GitHub release archives into `~/.aegis/bin/trivy/0.70.0/<platform>/`, on every platform (also when `brew` is present).
+- **Install:** Manifest pin **0.77.0**, sha256-pinned GitHub release archives into `~/.aegis/bin/trivy/0.77.0/<platform>/`, on every platform (also when `brew` is present).
 - **If missing:** **skipped (not installed)**; neither dependency CVEs nor IaC misconfigurations are checked.
 
 ### TruffleHog
@@ -51,7 +51,7 @@ A core tool that is not installed is reported as **skipped (not installed)** wit
 - **How Aegis runs it:** `trufflehog filesystem --json --no-update --no-verification <path>`. `--no-update` is always passed. `--no-verification` is dropped only when you pass `aegis scan --verify-secrets`. With verification off every hit is HIGH; with it on, verified hits are CRITICAL. Raw secret values never enter a finding: the value is hashed in memory to de-duplicate against other secret scanners, and the hash is not written anywhere. This scanner's stdout is never written to the scan cache.
 - **Licence:** AGPL-3.0. Aegis shells out to an external binary; it does not vendor TruffleHog source.
 - **Network:** **Verification is off by default**, so no candidate secret is sent anywhere. Opt in with `aegis scan --verify-secrets`: TruffleHog then calls each provider's API with the candidate to check whether it still works. `--no-update` stops the official binary from self-updating in place, which would otherwise replace the sha256-pinned install.
-- **Install:** Manifest pin **3.95.2**, sha256-pinned GitHub release archives into `~/.aegis/bin/trufflehog/3.95.2/<platform>/`, on every platform.
+- **Install:** Manifest pin **3.100.2**, sha256-pinned GitHub release archives into `~/.aegis/bin/trufflehog/3.100.2/<platform>/`, on every platform.
 - **If missing:** **skipped (not installed)**.
 
 ## Built-in scanners (no extra install)
@@ -118,7 +118,7 @@ Copy [examples/pre-commit-trufflehog.yaml](examples/pre-commit-trufflehog.yaml) 
 ```yaml
 repos:
   - repo: https://github.com/trufflesecurity/trufflehog
-    rev: v3.95.2
+    rev: v3.100.2
     hooks:
       - id: trufflehog
         name: TruffleHog secret scan
@@ -130,4 +130,4 @@ repos:
 
 `--trust-local-git-config` makes TruffleHog scan your repository itself. Without it, TruffleHog scans a temporary clone that has no staged changes, and the hook passes every commit.
 
-This requires the `trufflehog` binary 3.95.2 on `PATH` (`language: system`). `aegis tools install trufflehog` provisions that pin under `~/.aegis/bin`; put it on `PATH` (or use the full path) for the hook.
+This requires the `trufflehog` binary 3.100.2 on `PATH` (`language: system`). `aegis tools install trufflehog` provisions that pin under `~/.aegis/bin`; put it on `PATH` (or use the full path) for the hook.

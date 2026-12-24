@@ -73,7 +73,7 @@ Internally each adapter emits a `NormalizedFinding` (`src/core/findings.ts`); th
 
 ## 3. Scanner provisioning
 
-Versions and (for binaries) sha256-pinned URLs live in `scanners-manifest.json`. Current pins: Trivy **0.70.0**, TruffleHog **3.95.2**, Semgrep **1.158.0**, zizmor **1.33.1**.
+Versions and (for binaries) sha256-pinned URLs live in `scanners-manifest.json`. Current pins: Trivy **0.77.0**, TruffleHog **3.100.2**, Semgrep **1.190.0**, zizmor **1.33.1**.
 
 `aegis tools install [tool]` (no tool = all four) installs at the pin and never uses Homebrew:
 
