@@ -41,6 +41,51 @@ async function start(argv: string[], env: Record<string, string> = {}) {
   return { out: proc.stdout.toString(), preloaded: await Bun.file(marker).exists() };
 }
 
+describe("the installed aegis command checks for Bun", () => {
+  /** Runs aegis with nothing on PATH but, optionally, a bun that reports this version. */
+  async function startWith(version?: string) {
+    const bin = await mkdtemp(join(root, "path-"));
+    if (version !== undefined) {
+      await writeFile(join(bin, "bun"), `#!/bin/sh\n[ "$1" = --version ] && echo "${version}" || echo started\n`);
+      await chmod(join(bin, "bun"), 0o755);
+    }
+    const proc = Bun.spawnSync([join(root, "aegis"), "scan"], { cwd: hostile, env: { PATH: bin } });
+    return { code: proc.exitCode, out: proc.stdout.toString(), err: proc.stderr.toString() };
+  }
+
+  test("the version it asks for is engines.bun", async () => {
+    const { engines } = await Bun.file(join(REPO, "package.json")).json();
+    const { err } = await startWith();
+    expect(`>=${/Bun (\S+) or newer/.exec(err)?.[1]}`).toBe(engines.bun);
+  });
+
+  test("without Bun it says what is missing and how to get it", async () => {
+    const { code, out, err } = await startWith();
+    expect(code).toBe(127);
+    expect(out).toBe("");
+    expect(err).toContain("Bun was not found on PATH");
+    expect(err).toContain("https://bun.sh");
+  });
+
+  test.each(["0.8.1", "1.0.0", "1.3.14", "1.4.4"])("Bun %s is too old", async (version) => {
+    const { code, out, err } = await startWith(version);
+    expect(code).toBe(127);
+    expect(out).toBe("");
+    expect(err).toContain(`bun is ${version}.`);
+    expect(err).toContain("bun upgrade");
+  });
+
+  test("a Bun that reports no version is not started", async () => {
+    const { code, err } = await startWith("");
+    expect(code).toBe(127);
+    expect(err).toContain("bun is not working.");
+  });
+
+  test.each(["1.4.5", "1.4.10", "1.4.6-canary.1", "1.10.0", "2.0.0"])("Bun %s is started", async (version) => {
+    expect(await startWith(version)).toEqual({ code: 0, out: "started\n", err: "" });
+  });
+});
+
 describe("the current directory cannot configure Bun", () => {
   test("control: plain bun does load bunfig.toml and .env from it", async () => {
     const { out, preloaded } = await start(["bun", join(root, "pkg/src/cli/index.ts")]);

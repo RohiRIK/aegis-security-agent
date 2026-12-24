@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - A new version is released only if every CI job passed on that exact commit. Before, a release could go out while a check had failed, was cancelled or was still running.
+- npm refuses to install Aegis on systems other than macOS and Linux, which it does not support.
+
+### Fixed
+
+- Without Bun, or with a Bun older than 1.4.5, `aegis` now says which version it needs and how to get it. Before, it stopped with only `bun: not found`, or started on an old Bun.
 
 ## [1.1.3](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.3) (2026-12-24)
 

@@ -2,7 +2,7 @@
 
 This reference follows the source tree. Check `aegis --version` before comparing it with an installed package. Help text below is the literal output of `aegis --help`, `aegis scan --help`, `aegis report --help` and `aegis tools --help`, with the banner and ANSI colours omitted.
 
-The binary is `bin/aegis.ts` (it starts with `#!/bin/sh` and re-executes itself with `bun --no-env-file --config=/dev/null`, so a `bunfig.toml` or `.env` in the current directory cannot change Aegis) and loads `dist/cli/index.js`, so either run `bun src/cli/index.ts …` from a clone or build first and use `bin/aegis.ts …`, or install the package and use `aegis`.
+The binary is `bin/aegis.ts` (it starts with `#!/bin/sh` and re-executes itself with `bun --no-env-file --config=/dev/null`, so a `bunfig.toml` or `.env` in the current directory cannot change Aegis; if Bun is missing or older than 1.4.5 it says so and exits 127) and loads `dist/cli/index.js`, so either run `bun src/cli/index.ts …` from a clone or build first and use `bin/aegis.ts …`, or install the package and use `aegis`.
 
 ## `aegis --help`
 
