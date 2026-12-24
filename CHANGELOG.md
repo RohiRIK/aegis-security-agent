@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.3](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.3) (2026-12-24)
+
 ### Changed
 
-- Scanner versions updated: Trivy 0.77.0 (was 0.70.0), TruffleHog 3.100.2 (was 3.95.2) and Semgrep 1.190.0 (was 1.158.0). The Trivy update fixes a high severity path traversal (GHSA-mcj4-mphf-j9ff). Run `aegis tools install` to get them.
+- Scanner versions updated: Trivy 0.77.0 (was 0.70.0), TruffleHog 3.100.2 (was 3.95.2) and Semgrep 1.190.0 (was 1.158.0). The Trivy update fixes a high severity path traversal (GHSA-mcj4-mphf-j9ff). Run `aegis tools install` after updating: until then, scans skip Trivy and TruffleHog if Aegis installed them, and say so.
 
 ### Fixed
 
