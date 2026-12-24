@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The npm package now names its GitHub repository, homepage and issue tracker, so the npm page can link to them.
 
+### Changed
+
+- npm refuses to install Aegis on systems other than macOS and Linux, which it does not support.
+
+### Fixed
+
+- Without Bun, or with a Bun older than 1.4.5, `aegis` now says which version it needs and how to get it. Before, it stopped with only `bun: not found`, or started on an old Bun.
+
 ## [1.1.3](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.3) (2026-12-24)
 
 ### Changed

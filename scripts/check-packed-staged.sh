@@ -10,6 +10,20 @@ mkdir -p "$prefix" "$tmp/repo"
 npm --prefix "$prefix" install --ignore-scripts --no-audit --no-fund "${packages[0]}"
 cli="$prefix/node_modules/.bin/aegis"
 "$cli" --version
+mkdir "$tmp/no-bun" "$tmp/other-os"
+# npm's --os flag only affects optional dependencies, so tell npm itself it runs elsewhere.
+echo 'Object.defineProperty(process, "platform", { value: "freebsd" });' > "$tmp/freebsd.cjs"
+set +e
+PATH="$tmp/no-bun" "$cli" --version 2> "$tmp/no-bun.log"
+no_bun=$?
+NODE_OPTIONS="--require=$tmp/freebsd.cjs" npm --prefix "$tmp/other-os" install --ignore-scripts --no-audit --no-fund "${packages[0]}" > "$tmp/other-os.log" 2>&1
+other_os=$?
+set -e
+test "$no_bun" = 127
+grep -q 'Aegis needs Bun .* or newer' "$tmp/no-bun.log"
+test "$other_os" != 0
+grep -q 'EBADPLATFORM' "$tmp/other-os.log"
+echo "Packed install check: missing Bun is explained, unsupported system is refused."
 cd "$tmp/repo"
 # The developer's own git settings (a global core.hooksPath) must not decide the result.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
