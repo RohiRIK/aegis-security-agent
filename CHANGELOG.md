@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The npm package now names its GitHub repository, homepage and issue tracker, so the npm page can link to them.
 
+### Changed
+
+- `aegis tools install` removes older Trivy and TruffleHog copies that Aegis installed, once the new one is in place and works. A copy that is still running stays until the next install.
+
+### Fixed
+
+- After an Aegis update, a scan now says which scanners are behind and gives one command to update them. Before, it called Trivy and TruffleHog not installed, or used another version from `PATH` without saying so.
+- `aegis tools status` shows an older Trivy or TruffleHog that Aegis installed as `outdated`, not as `not_installed` or `system`.
+- `AEGIS_TOOLS_AUTO_UPDATE=1` now also updates Trivy and TruffleHog when only an older copy is installed. Before, the scan skipped them.
+
 ## [1.1.3](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.3) (2026-12-24)
 
 ### Changed

@@ -75,7 +75,7 @@ The coverage statement, also rendered as the **Coverage** section of the HTML an
 | `ruleCount` | number? | Built-in families only |
 | `installHint` | string? | Set when `skipped` because the tool is not installed |
 | `error` | string? | Set on `timeout` / `error`: exit code and the last lines of stderr |
-| `warning` | string? | Set when the tool ran but reported problems of its own, e.g. `semgrep reported 2 error(s) — PartialParsing in 2 file(s): …` (files Semgrep could only partly analyse). The status stays `ok` |
+| `warning` | string? | Set when the tool ran but reported problems of its own, e.g. `semgrep reported 2 error(s) — PartialParsing in 2 file(s): …` (files Semgrep could only partly analyse). The status stays `ok`. Also set, including on a `skipped` tool, when the copy Aegis installed is older than the version it needs |
 
 ### `findings[]`
 

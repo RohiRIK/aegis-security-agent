@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
-import { chmod, mkdtemp, mkdir, rm } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -11,7 +11,9 @@ import * as pythonTool from "./python-tool.ts";
 import * as manager from "./manager.ts";
 import {
   _resetAutoUpdateCache,
+  behindPin,
   ensureLatest,
+  findOlderCopies,
   getToolStatus,
   installTool,
   listTools,
@@ -447,5 +449,143 @@ describe("auto-update policy", () => {
     await ensureLatest("semgrep");
 
     expect(status).toHaveBeenCalled();
+  });
+});
+
+describe("copies left behind by an older Aegis version", () => {
+  const PIN = "0.77.0";
+  const versionScript = (version: string) => `#!/bin/sh\necho "Version: ${version}"\n`;
+  const copyPath = (version: string) => join(getToolPath("trivy", version, platform.detectPlatform()), "trivy");
+  const versionDir = (version: string) => join(process.env.AEGIS_TOOLS_DIR!, "trivy", version);
+  const addCopy = (version: string) => createExecutable(copyPath(version), versionScript(version));
+
+  /** A download that puts a working pinned binary in place, without the network. */
+  function mockDownload(reportedVersion = PIN) {
+    return spyOn(downloader, "atomicDownload").mockImplementation(async (_url, destDir, binaryName) => {
+      const toolPath = join(destDir, binaryName);
+      await createExecutable(toolPath, versionScript(reportedVersion));
+      return { success: true, toolPath };
+    });
+  }
+
+  test("status is outdated, with the version from the folder name, and the old binary is not run", async () => {
+    const marker = join(process.env.AEGIS_TOOLS_DIR!, "ran");
+    await createExecutable(copyPath("0.70.0"), `#!/bin/sh\ntouch "${marker}"\n`);
+
+    expect(await getToolStatus("trivy")).toEqual({
+      name: "trivy", state: "outdated", version: "0.70.0", path: copyPath("0.70.0"), source: "provisioned",
+    });
+    expect(await Bun.file(marker).exists()).toBe(false);
+  });
+
+  test("an old copy is never the one a scan runs", async () => {
+    await addCopy("0.70.0");
+    const which = spyOn(Bun, "which") as any;
+    which.mockReturnValue(null);
+    expect(resolveToolPath("trivy")).toBeNull();
+  });
+
+  test("lists only older version folders that hold the binary, newest first", async () => {
+    await Promise.all(["0.9.0", "0.70.0", PIN, "0.99.0", "not-a-version"].map(addCopy));
+    await mkdir(versionDir("0.60.0"), { recursive: true });
+    expect(findOlderCopies("trivy").map((c) => c.version)).toEqual(["0.70.0", "0.9.0"]);
+    expect(findOlderCopies("semgrep")).toEqual([]);
+  });
+
+  test("behindPin compares what the scan used with the pin", async () => {
+    expect(behindPin("trivy", null)).toBeUndefined();
+    await addCopy("0.70.0");
+    const behind = { installed: "0.70.0", required: PIN };
+    expect(behindPin("trivy", null)).toEqual(behind);
+    expect(behindPin("trivy", "/usr/bin/trivy", "0.60.0")).toEqual(behind);
+    expect(behindPin("trivy", "/usr/bin/trivy", PIN)).toBeUndefined();
+    await addCopy(PIN);
+    expect(behindPin("trivy", copyPath(PIN), "unknown")).toBeUndefined();
+
+    const semgrep = join(process.env.AEGIS_TOOLS_DIR!, "python", "bin", "semgrep");
+    expect(behindPin("semgrep", semgrep, "1.158.0")).toEqual({ installed: "1.158.0", required: "1.190.0" });
+    expect(behindPin("semgrep", semgrep, "1.190.0")).toBeUndefined();
+    expect(behindPin("semgrep", semgrep, "unknown")).toBeUndefined();
+    expect(behindPin("semgrep", "/usr/bin/semgrep", "1.158.0")).toBeUndefined();
+  });
+
+  test("a verified install removes older copies and nothing else", async () => {
+    await Promise.all(["0.60.0", "0.70.0", "0.99.0", "not-a-version"].map(addCopy));
+    const other = join(process.env.AEGIS_TOOLS_DIR!, "trufflehog", "3.0.0", "keep");
+    await createExecutable(other);
+    mockDownload();
+
+    const result = await installTool("trivy");
+
+    expect(result.success).toBe(true);
+    expect(result.olderCopies).toEqual({ removed: ["0.70.0", "0.60.0"], kept: [] });
+    expect(findOlderCopies("trivy")).toEqual([]);
+    for (const version of [PIN, "0.99.0", "not-a-version"]) expect(await Bun.file(copyPath(version)).exists()).toBe(true);
+    expect(await Bun.file(other).exists()).toBe(true);
+  });
+
+  test("a failed or unverified install keeps older copies", async () => {
+    await addCopy("0.70.0");
+    const download = spyOn(downloader, "atomicDownload").mockResolvedValue({ success: false, toolPath: "", error: "SHA256 mismatch" });
+    expect((await installTool("trivy")).success).toBe(false);
+    expect(await Bun.file(copyPath("0.70.0")).exists()).toBe(true);
+    download.mockRestore();
+
+    mockDownload("0.76.0");
+    expect((await installTool("trivy")).olderCopies).toBeUndefined();
+    expect((await installTool("trivy", { ci: true })).success).toBe(false);
+    expect(await Bun.file(copyPath("0.70.0")).exists()).toBe(true);
+  });
+
+  test("symlinked folders are never followed or removed", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "aegis-outside-"));
+    try {
+      const realCopy = join(outside, platform.detectPlatform(), "trivy");
+      await createExecutable(realCopy, versionScript("0.70.0"));
+      await mkdir(join(process.env.AEGIS_TOOLS_DIR!, "trivy"), { recursive: true });
+      await symlink(outside, versionDir("0.70.0"));
+      mockDownload();
+
+      expect((await installTool("trivy")).olderCopies).toBeUndefined();
+      expect(await Bun.file(realCopy).exists()).toBe(true);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("a symlinked tool directory keeps its older copies", async () => {
+    await addCopy("0.70.0");
+    const real = process.env.AEGIS_TOOLS_DIR!;
+    const link = `${real}-link`;
+    await symlink(real, link);
+    try {
+      process.env.AEGIS_TOOLS_DIR = `${link}/`;
+      mockDownload();
+      const result = await installTool("trivy");
+      expect(result.success).toBe(true);
+      expect(result.olderCopies).toEqual({ removed: [], kept: [{ version: "0.70.0", reason: "the tool directory is a symlink" }] });
+    } finally {
+      process.env.AEGIS_TOOLS_DIR = real;
+      await rm(link);
+    }
+    expect(await Bun.file(copyPath("0.70.0")).exists()).toBe(true);
+  });
+
+  test("a copy that is running stays until the next install", async () => {
+    await createExecutable(copyPath("0.70.0"), "#!/bin/sh\necho started\nwhile :; do sleep 0.1; done\n");
+    const running = Bun.spawn([copyPath("0.70.0")], { stdout: "pipe" });
+    mockDownload();
+    try {
+      await running.stdout.getReader().read();
+      const first = await installTool("trivy");
+      expect(first.success).toBe(true);
+      expect(first.olderCopies?.removed).toEqual([]);
+      expect(first.olderCopies?.kept[0]?.reason).toContain("running scan");
+      expect(await Bun.file(copyPath("0.70.0")).exists()).toBe(true);
+    } finally {
+      running.kill("SIGKILL");
+      await running.exited;
+    }
+    expect((await installTool("trivy")).olderCopies).toEqual({ removed: ["0.70.0"], kept: [] });
   });
 });

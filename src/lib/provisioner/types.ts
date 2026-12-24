@@ -48,6 +48,14 @@ export type ProvisionResult = {
   error?: string;
   /** How the tool was installed or found (`uv tool install semgrep==1.158.0`, `already installed`), for the install output. */
   via?: string;
+  /** Older copies of the tool found after a successful install; absent when there were none. */
+  olderCopies?: OlderCopiesCleanup;
+};
+
+/** Versions of older copies that were deleted, and those left in place with the reason. */
+export type OlderCopiesCleanup = {
+  removed: string[];
+  kept: { version: string; reason: string }[];
 };
 
 /** Default tool root when neither AEGIS_TOOLS_DIR nor AEGIS_HOME is set. */

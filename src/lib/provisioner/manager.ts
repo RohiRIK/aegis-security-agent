@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -8,7 +8,7 @@ import * as platformModule from "./platform.ts";
 import { getExpectedVersion, loadManifest, resolveToolEntry } from "./registry.ts";
 import * as pythonToolModule from "./python-tool.ts";
 import * as semgrepModule from "./semgrep.ts";
-import { aegisHomeDir, getToolsDir, pythonBinDir, type ProvisionResult, type ScannerName, type ToolInfo } from "./types.ts";
+import { aegisHomeDir, getToolsDir, pythonBinDir, type OlderCopiesCleanup, type ProvisionResult, type ScannerName, type ToolInfo } from "./types.ts";
 import { ensurePrivateDirectory } from "../private-dir.ts";
 import { mkdir } from "node:fs/promises";
 
@@ -112,6 +112,105 @@ function getProvisionedBinaryPath(scanner: ScannerName): string | null {
   return join(platformModule.getToolPath(scanner, entry.version, platform), resolvedEntry.binaryName);
 }
 
+/** `1.2.3`, optionally with a pre-release or build suffix: the version folder names Aegis creates. */
+const VERSION_NAME = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
+
+/** True when both are plain versions and `version` comes before `other`. */
+function isOlderVersion(version: string, other: string): boolean {
+  return VERSION_NAME.test(version) && VERSION_NAME.test(other) && Bun.semver.order(version, other) < 0;
+}
+
+function isRealDirectory(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+}
+
+/** A copy of a binary tool that an earlier Aegis version installed. */
+type OlderCopy = { version: string; dir: string; path: string };
+
+/**
+ * Copies of a binary tool under `<tools>/<tool>/<version>/<platform>/` that are
+ * older than the pin, newest first. Symlinks are skipped, and nothing is run:
+ * the version is the folder name.
+ */
+export function findOlderCopies(scanner: ScannerName): OlderCopy[] {
+  const manifest = loadManifest();
+  if (manifest.scanners[scanner]?.kind !== "binary") return [];
+  const pin = getExpectedVersion(manifest, scanner);
+  const root = join(getToolsDir(), scanner);
+  if (!isRealDirectory(root)) return [];
+
+  const platform = platformModule.detectPlatform();
+  const entry = resolveToolEntry(manifest, scanner, platform);
+  if ("kind" in entry) return [];
+  return readdirSync(root)
+    .filter((version) => isOlderVersion(version, pin))
+    .map((version) => ({ version, dir: join(root, version), path: join(root, version, platform, entry.binaryName) }))
+    .filter(({ dir, path }) =>
+      isRealDirectory(dir) && isRealDirectory(join(dir, platform)) && lstatSync(path, { throwIfNoEntry: false })?.isFile())
+    .sort((a, b) => Bun.semver.order(b.version, a.version));
+}
+
+/**
+ * Whether the copy Aegis installed is behind the pin, given what a scan used:
+ * `usedPath` is null when it found no copy to run. Undefined when the scan used
+ * the pinned version or Aegis never installed an older one.
+ */
+export function behindPin(
+  scanner: ScannerName,
+  usedPath: string | null,
+  usedVersion?: string,
+): { installed: string; required: string } | undefined {
+  const manifest = loadManifest();
+  const required = getExpectedVersion(manifest, scanner);
+  if (usedVersion === required) return undefined;
+  if (manifest.scanners[scanner]?.kind === "python-tool") {
+    const isOlder = usedPath === join(pythonBinDir(), scanner) && usedVersion !== undefined && isOlderVersion(usedVersion, required);
+    return isOlder ? { installed: usedVersion, required } : undefined;
+  }
+  if (usedPath !== null && usedPath === getProvisionedBinaryPath(scanner)) return undefined;
+  const older = findOlderCopies(scanner)[0];
+  return older && { installed: older.version, required };
+}
+
+/** Whether a process is running a binary from this version folder. True when that cannot be checked. */
+async function mayBeRunning(scanner: ScannerName, version: string): Promise<boolean> {
+  const pattern = `/${scanner}/${version}/`.replace(/[.+]/g, "\\$&");
+  try {
+    // 0: a process matched, 1: none did, anything else: pgrep failed.
+    return (await runCommandCapture(["pgrep", "-f", pattern])).exitCode !== 1;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Deletes the older copies of a binary tool. Call it only once the pinned copy
+ * is installed and verified. A copy that a running scan may be using stays
+ * until the next install, and a failed delete does not fail the install.
+ */
+async function removeOlderCopies(scanner: ScannerName): Promise<OlderCopiesCleanup | undefined> {
+  const copies = findOlderCopies(scanner);
+  if (copies.length === 0) return undefined;
+  const result: OlderCopiesCleanup = { removed: [], kept: [] };
+  // resolve() drops a trailing slash, which would make lstat follow a symlink.
+  const toolsDirIsReal = isRealDirectory(resolve(getToolsDir()));
+  for (const { version, dir } of copies) {
+    if (!toolsDirIsReal) {
+      result.kept.push({ version, reason: "the tool directory is a symlink" });
+    } else if (await mayBeRunning(scanner, version)) {
+      result.kept.push({ version, reason: "a running scan may be using it; the next install removes it" });
+    } else {
+      try {
+        await rm(dir, { recursive: true, force: true });
+        result.removed.push(version);
+      } catch (error) {
+        result.kept.push({ version, reason: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  }
+  return result;
+}
+
 export async function getToolStatus(scanner: ScannerName): Promise<ToolInfo> {
   const manifest = loadManifest();
   const expectedVersion = getExpectedVersion(manifest, scanner);
@@ -151,6 +250,11 @@ export async function getToolStatus(scanner: ScannerName): Promise<ToolInfo> {
     };
   }
 
+  const older = findOlderCopies(scanner)[0];
+  if (older) {
+    return { name: scanner, state: "outdated", version: older.version, path: older.path, source: "provisioned" };
+  }
+
   const whichResult = await runCommandCapture(["which", scanner]);
   if (whichResult.exitCode === 0 && whichResult.stdout) {
     const systemPath = whichResult.stdout;
@@ -178,6 +282,9 @@ export async function getToolStatus(scanner: ScannerName): Promise<ToolInfo> {
  * With `ci: true` the install also fails unless the tool that now resolves
  * reports exactly the pinned version (for example, an older Semgrep earlier on
  * PATH would shadow the pinned one).
+ *
+ * After a successful install of a binary tool, older copies that Aegis
+ * installed are removed (see {@link removeOlderCopies}).
  */
 export async function installTool(scanner: ScannerName, options?: { ci?: boolean }): Promise<ProvisionResult> {
   const manifest = loadManifest();
@@ -185,19 +292,27 @@ export async function installTool(scanner: ScannerName, options?: { ci?: boolean
 
   await prepareToolsDir();
   const result = await installToolBinary(scanner, manifest, expectedVersion);
-  if (!result.success || !options?.ci) {
+  if (!result.success) {
     return result;
   }
 
-  const status = await getToolStatus(scanner);
-  if (status.state !== "installed") {
-    return {
-      success: false,
-      toolPath: status.path || result.toolPath,
-      error: `--ci: ${scanner} resolves to ${status.version || "an unknown version"} at ${status.path || "?"}, not the pinned ${expectedVersion}`,
-    };
+  if (options?.ci) {
+    const status = await getToolStatus(scanner);
+    if (status.state !== "installed") {
+      return {
+        success: false,
+        toolPath: status.path || result.toolPath,
+        error: `--ci: ${scanner} resolves to ${status.version || "an unknown version"} at ${status.path || "?"}, not the pinned ${expectedVersion}`,
+      };
+    }
   }
-  return result;
+
+  const isBinary = manifest.scanners[scanner]?.kind === "binary";
+  if (!isBinary || (await getCommandVersion(result.toolPath)) !== expectedVersion) {
+    return result;
+  }
+  const olderCopies = await removeOlderCopies(scanner);
+  return olderCopies ? { ...result, olderCopies } : result;
 }
 
 async function installToolBinary(

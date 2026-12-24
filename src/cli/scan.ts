@@ -249,6 +249,15 @@ export function noExternalScannerWarning(report: ScanReport): string | null {
   return `WARNING: no external scanner ran — ${why}. Only the built-in pattern checks were applied, so the absence of findings is weak evidence.`;
 }
 
+/** One line that names every scanner behind this Aegis version, with one command that updates them. */
+export function behindToolsWarning(report: ScanReport): string | null {
+  const behind = report.behindTools ?? [];
+  if (behind.length === 0) return null;
+  const list = behind.map((t) => `${t.name} ${t.installed} (needs ${t.required})`).join(", ");
+  const command = behind.length === 1 ? `aegis tools install ${behind[0]!.name}` : "aegis tools install";
+  return `WARNING: scanners behind this version of Aegis: ${list}. Update with: ${command}`;
+}
+
 /** Prints to stderr with control characters removed: names and tool messages come from the scanned repo. */
 const printErr = (text: string) => process.stderr.write(stripControls(text));
 
@@ -543,6 +552,8 @@ export async function runScan(flags: ScanFlags): Promise<number> {
     }
 
     for (const w of report.configWarnings ?? []) printErr(`[AEGIS] WARNING: ${w}\n`);
+    const behind = behindToolsWarning(report);
+    if (behind) printErr(`[AEGIS] ${behind}\n`);
     const warning = noExternalScannerWarning(report);
     if (flags.json) {
       await writeStdout(JSON.stringify(doc, null, 2) + "\n");
