@@ -112,6 +112,34 @@ test("a real value in an example file is reported without blocking", async () =>
   expect(result.findings.map((f) => f.severity)).toContain("low");
 });
 
+const repeat = (n: number, line: (i: number) => string) => Array.from({ length: n }, (_, i) => line(i)).join("\n") + "\n";
+const unnamed = (i: number) => `const v${i} = "${derived(`unnamed ${i}`)}";`;
+
+test.each([
+  ["low", "a.ts", repeat(9, unnamed), 4],
+  ["medium", "app.py", repeat(8, () => "app.run(debug=True)"), 3],
+  ["high in an example file", "app.sample.py", repeat(5, () => "app.run(debug=True)") + 'app.run(host="0.0.0.0", debug=True)\n', 1],
+])("repeated %s matches pass and are counted", async (_name, path, content, omitted) => {
+  const result = await staged(path, content);
+  expect(result.gaps).toEqual([]);
+  expect(result.status).toBe("passed");
+  expect(result.findings.length).toBeGreaterThanOrEqual(5);
+  expect(result.omitted).toBe(omitted);
+});
+
+test("a high match left out behind medium ones does not pass", async () => {
+  const result = await staged("app.py", repeat(5, () => "app.run(debug=True)") + 'app.run(host="0.0.0.0", debug=True)\n');
+  const listed = result.findings.filter((f) => f.rule.endsWith("/flask-debug-enabled"));
+  expect(listed.map((f) => f.severity)).toEqual(Array(5).fill("medium"));
+  expect(result.status).not.toBe("passed");
+  expect(result.gaps).toEqual([{ path: "app.py", reason: "network-exposure/flask-debug-enabled matched too often to list, and a high match was left out" }]);
+});
+
+test("repeated high matches still block", async () => {
+  const result = await staged(".env", repeat(8, (i) => `API_KEY=${derived(`many ${i}`)}`));
+  expect(result.status).toBe("blocked");
+});
+
 test("ignores a staged deletion and an unstaged file", async () => {
   const repo = fixture();
   writeFileSync(join(repo, "safe.txt"), clean);
