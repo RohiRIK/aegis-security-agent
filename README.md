@@ -30,7 +30,7 @@ The first command installs Aegis. The second provisions the four core scanners. 
 
 ## Aegis Shield (experimental)
 
-> **Do not rely on Shield as your only secret check.** It misses common cases, such as unquoted secrets in `.env` and YAML files, and it can stop commits that are fine. See [known limits](docs/CLI.md#known-limits).
+> **Do not rely on Shield as your only secret check.** It misses some secrets, such as short passwords and names it does not know, and it can stop commits that are fine. See [known limits](docs/CLI.md#known-limits).
 
 Shield requires Aegis 1.1.0 or newer. It checks what Git will commit, not your unstaged edits:
 

@@ -21,7 +21,8 @@ password="$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
 printf 'url = "https://user:%s@db.example.net/x"\n' "$password" >settings.txt
 
 list="$(IFS=,; echo "${tools[*]}")"
-bun "$root/src/cli/index.ts" scan . --no-catalog --json --strict-tools --scanners "$list" >"$tmp/report.json"
+# On a new machine Trivy first downloads its database, which can take over a minute.
+bun "$root/src/cli/index.ts" scan . --no-catalog --json --strict-tools --timeout 300 --scanners "$list" >"$tmp/report.json"
 python3 - "$tmp/report.json" "$password" "${tools[@]}" <<'PY'
 import json, sys
 text = open(sys.argv[1]).read()

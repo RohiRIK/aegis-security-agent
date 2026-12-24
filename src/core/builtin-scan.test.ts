@@ -13,6 +13,7 @@ import {
   runBuiltinScan,
   scanContent,
   scanPath,
+  type CappedMatches,
 } from "./builtin-scan.ts";
 import { BUILTIN_SCANNERS, isCommentLine, isPublicValue, isRecursiveForce, looksLikeIdentifier, PATH_RULES, PATTERN_RULES, scriptsObjectLines } from "./patterns.ts";
 
@@ -799,14 +800,14 @@ describe("scanContent — the per-rule, per-file cap says so", () => {
   const lines = (n: number) => Array.from({ length: n }, (_, i) => `const h${i} = "8.8.${i % 200}.4";`).join("\n");
 
   test("matches past the cap are not reported but are counted", () => {
-    const capped: { ruleId: string; file: string; omitted: number }[] = [];
+    const capped: CappedMatches[] = [];
     const found = scanContent("src/net.ts", lines(9), undefined, undefined, capped).filter((f) => f.ruleId === "hardcoded-ip/hardcoded-ipv4");
     expect(found).toHaveLength(5);
-    expect(capped).toEqual([{ ruleId: "hardcoded-ip/hardcoded-ipv4", file: "src/net.ts", omitted: 4 }]);
+    expect(capped).toEqual([{ ruleId: "hardcoded-ip/hardcoded-ipv4", file: "src/net.ts", omitted: 4, severity: "medium" }]);
   });
 
   test("a file at or under the cap reports no overflow", () => {
-    const capped: { ruleId: string; file: string; omitted: number }[] = [];
+    const capped: CappedMatches[] = [];
     scanContent("src/net.ts", lines(5), undefined, undefined, capped);
     expect(capped).toEqual([]);
   });
@@ -823,7 +824,7 @@ describe("scanContent — the per-rule, per-file cap says so", () => {
       await Bun.write(join(dir, "net.ts"), lines(8));
       const outcome = await runBuiltinScan(dir, { scanners: ["hardcoded-ip"] });
       expect(outcome.findings).toHaveLength(5);
-      expect(outcome.capped).toEqual([{ ruleId: "hardcoded-ip/hardcoded-ipv4", file: "net.ts", omitted: 3 }]);
+      expect(outcome.capped).toEqual([{ ruleId: "hardcoded-ip/hardcoded-ipv4", file: "net.ts", omitted: 3, severity: "medium" }]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

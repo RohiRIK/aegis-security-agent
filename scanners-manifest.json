@@ -1,65 +1,65 @@
 {
   "scanners": {
     "trivy": {
-      "version": "0.70.0",
+      "version": "0.77.0",
       "kind": "binary",
       "platforms": {
         "darwin-arm64": {
-          "url": "https://github.com/aquasecurity/trivy/releases/download/v0.70.0/trivy_0.70.0_macOS-ARM64.tar.gz",
-          "sha256": "68e543c51dcc96e1c344053a4fde9660cf602c25565d9f09dc17dd41e13b838a",
+          "url": "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_macOS-ARM64.tar.gz",
+          "sha256": "83a0ed9b360e31c07b9bdfed3dadea01136f83fbe3b7f6f57112b2aa033783c5",
           "binaryName": "trivy"
         },
         "darwin-x64": {
-          "url": "https://github.com/aquasecurity/trivy/releases/download/v0.70.0/trivy_0.70.0_macOS-64bit.tar.gz",
-          "sha256": "52d531452b19e7593da29366007d02a810e1e0080d02f9cf6a1afb46c35aaa93",
+          "url": "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_macOS-64bit.tar.gz",
+          "sha256": "80418b41b3371b2013a28d438f6051e0d430ba6619a71efb4bcb423b367fdfd7",
           "binaryName": "trivy"
         },
         "linux-arm64": {
-          "url": "https://github.com/aquasecurity/trivy/releases/download/v0.70.0/trivy_0.70.0_Linux-ARM64.tar.gz",
-          "sha256": "2f6bb988b553a1bbac6bdd1ce890f5e412439564e17522b88a4541b4f364fc8d",
+          "url": "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-ARM64.tar.gz",
+          "sha256": "fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595",
           "binaryName": "trivy"
         },
         "linux-x64": {
-          "url": "https://github.com/aquasecurity/trivy/releases/download/v0.70.0/trivy_0.70.0_Linux-64bit.tar.gz",
-          "sha256": "8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9",
+          "url": "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz",
+          "sha256": "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6",
           "binaryName": "trivy"
         }
       },
-      "checksumUrl": "https://github.com/aquasecurity/trivy/releases/download/v0.70.0/trivy_0.70.0_checksums.txt"
+      "checksumUrl": "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_checksums.txt"
     },
     "trufflehog": {
-      "version": "3.95.2",
+      "version": "3.100.2",
       "kind": "binary",
       "platforms": {
         "darwin-arm64": {
-          "url": "https://github.com/trufflesecurity/trufflehog/releases/download/v3.95.2/trufflehog_3.95.2_darwin_arm64.tar.gz",
-          "sha256": "382c719794eda239e6d4944ea40efbdce65e8b6a36cd030948254068e666185c",
+          "url": "https://github.com/trufflesecurity/trufflehog/releases/download/v3.100.2/trufflehog_3.100.2_darwin_arm64.tar.gz",
+          "sha256": "a80f1a5414c21d37ca9d3a02db71f5a104e6e0107e2214caed75136475a8786c",
           "binaryName": "trufflehog"
         },
         "darwin-x64": {
-          "url": "https://github.com/trufflesecurity/trufflehog/releases/download/v3.95.2/trufflehog_3.95.2_darwin_amd64.tar.gz",
-          "sha256": "e414f488fcf0c39f2b2ce283eaa15ab37cab4569e03a5763d19dc592ca4b0cdd",
+          "url": "https://github.com/trufflesecurity/trufflehog/releases/download/v3.100.2/trufflehog_3.100.2_darwin_amd64.tar.gz",
+          "sha256": "abd5a73baabf48339625fcda60c460db47947614248ef6042e21fa48498cb0fe",
           "binaryName": "trufflehog"
         },
         "linux-arm64": {
-          "url": "https://github.com/trufflesecurity/trufflehog/releases/download/v3.95.2/trufflehog_3.95.2_linux_arm64.tar.gz",
-          "sha256": "5588f09da2d52e840273b6a8c57751021709182dff42574f09dbaf81ebdf8366",
+          "url": "https://github.com/trufflesecurity/trufflehog/releases/download/v3.100.2/trufflehog_3.100.2_linux_arm64.tar.gz",
+          "sha256": "50c31206b9a4e8db118b673af3085d5b4d326d73e472219232724bf0a2685a63",
           "binaryName": "trufflehog"
         },
         "linux-x64": {
-          "url": "https://github.com/trufflesecurity/trufflehog/releases/download/v3.95.2/trufflehog_3.95.2_linux_amd64.tar.gz",
-          "sha256": "fded1c139fe4d3872d9fde65e1428d82d5556d655439e82f492d87ae8d846779",
+          "url": "https://github.com/trufflesecurity/trufflehog/releases/download/v3.100.2/trufflehog_3.100.2_linux_amd64.tar.gz",
+          "sha256": "95768c11ecada399e88df145e9ea00fee3a83f473a63498892b492b168b06ee6",
           "binaryName": "trufflehog"
         }
       },
-      "checksumUrl": "https://github.com/trufflesecurity/trufflehog/releases/download/v3.95.2/trufflehog_3.95.2_checksums.txt"
+      "checksumUrl": "https://github.com/trufflesecurity/trufflehog/releases/download/v3.100.2/trufflehog_3.100.2_checksums.txt"
     },
     "semgrep": {
-      "version": "1.158.0",
+      "version": "1.190.0",
       "kind": "python-tool",
       "commands": [
-        "pipx install semgrep==1.158.0",
-        "uv tool install semgrep==1.158.0"
+        "pipx install semgrep==1.190.0",
+        "uv tool install semgrep==1.190.0"
       ]
     },
     "zizmor": {

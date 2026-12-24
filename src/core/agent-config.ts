@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { posix } from "node:path";
 
 import { AGENT_CONFIG_RULES, type AgentConfigRule } from "./agent-config-rules.ts";
-import type { NormalizedFinding, Severity } from "./findings.ts";
+import { severityRank, type NormalizedFinding, type Severity } from "./findings.ts";
 import {
   IGNORE_MARKER,
   looksLikeIdentifier,
@@ -97,9 +97,18 @@ export type AgentConfigScanOptions = {
   severityPin?: Severity;
   /** Cap per rule per file (default 5). */
   maxMatchesPerRulePerFile?: number;
-  /** Told how many matches a rule left out once it hit the cap. */
-  onCapped?: (ruleId: string, omitted: number) => void;
+  /** Told what a rule left out once it hit the cap. */
+  onCapped?: (ruleId: string, omitted: Omitted) => void;
 };
+
+/** Matches a rule left out at the cap: how many, and the worst severity among them. */
+export type Omitted = { omitted: number; severity: Severity };
+
+export function addOmitted(previous: Omitted | undefined, severity: Severity): Omitted {
+  if (!previous) return { omitted: 1, severity };
+  const worse = severityRank(severity) < severityRank(previous.severity);
+  return { omitted: previous.omitted + 1, severity: worse ? severity : previous.severity };
+}
 
 export type AgentConfigScan = {
   findings: NormalizedFinding[];
@@ -115,7 +124,7 @@ class Emitter {
   readonly findings: NormalizedFinding[] = [];
   private readonly seen = new Set<string>();
   private readonly counts = new Map<string, number>();
-  private readonly omitted = new Map<string, number>();
+  private readonly omitted = new Map<string, Omitted>();
 
   constructor(
     private readonly path: string,
@@ -133,10 +142,11 @@ class Emitter {
     if (this.options.useInlineIgnores !== false && line != null && this.lines[line - 1]?.includes(IGNORE_MARKER)) return;
 
     const fullId = `${AGENT_CONFIG_SCANNER}/${ruleId}`;
+    const severity = this.options.severityPin ?? extra?.severity ?? rule.severity;
     const max = this.options.maxMatchesPerRulePerFile ?? 5;
     const count = this.counts.get(ruleId) ?? 0;
     if (count >= max) {
-      this.omitted.set(fullId, (this.omitted.get(fullId) ?? 0) + 1);
+      this.omitted.set(fullId, addOmitted(this.omitted.get(fullId), severity));
       return;
     }
     this.counts.set(ruleId, count + 1);
@@ -145,7 +155,7 @@ class Emitter {
       ruleId: fullId,
       // Title only — the matched text is never included.
       message: rule.title,
-      severity: this.options.severityPin ?? extra?.severity ?? rule.severity,
+      severity,
       location: line != null ? { file: this.path, startLine: line } : { file: this.path },
       fingerprint: crypto
         .createHash("sha256")
@@ -567,7 +577,8 @@ export function isInsecureRemoteUrl(url: string): boolean {
   return host.length > 0 && !LOOPBACK_HOST.test(host) && !/^\$\{/.test(host);
 }
 
-const SECRET_RULES: PatternRule[] = PATTERN_RULES.filter((r) => r.scanner === "gitleaks-replacement");
+// Rules for one file type (`pathIncludes`) do not apply to a synthetic line.
+const SECRET_RULES: PatternRule[] = PATTERN_RULES.filter((r) => r.scanner === "gitleaks-replacement" && !r.pathIncludes);
 
 /** Reuses the built-in secret family's detectors on one synthetic `key="value"` line. */
 function matchesSecretRule(line: string): boolean {

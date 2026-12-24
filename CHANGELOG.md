@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.3](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.3) (2026-12-24)
+
+### Changed
+
+- Scanner versions updated: Trivy 0.77.0 (was 0.70.0), TruffleHog 3.100.2 (was 3.95.2) and Semgrep 1.190.0 (was 1.158.0). The Trivy update fixes a high severity path traversal (GHSA-mcj4-mphf-j9ff). Run `aegis tools install` after updating: until then, scans skip Trivy and TruffleHog if Aegis installed them, and say so.
+
+### Fixed
+
+- Shield and `aegis scan` now find secrets they used to miss: values without quotes in `.env` and YAML files, a literal default after an environment lookup (`process.env.TOKEN || "…"`), and secrets on a line that ends with a comment such as `// example`. Placeholders and references to a variable or a secret store still pass. Shield is still experimental; see the [known limits](docs/CLI.md#known-limits).
+- Shield no longer stops a commit only because one rule matched more than five times in a file at medium or low severity. It says how many matches it did not list. If a high or critical match is left out, the check still does not pass.
+- `aegis tools install` now updates Semgrep and zizmor when they were installed with pipx. Before, it kept the old version and reported success.
+
 ## [1.1.2](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.2) (2026-12-23)
 
 ### Security

@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +46,98 @@ test("blocks staged secret-shaped content after the working copy was cleaned wit
   expect(result.status).toBe("blocked");
   expect(result.findings.some((f) => f.rule.endsWith("/private-key-block"))).toBe(true);
   expect(JSON.stringify(result)).not.toContain("not-a-real-key");
+});
+
+// Secret-shaped values are derived at run time, so none is written in this file.
+const derived = (seed: string, length = 32) =>
+  createHash("sha256").update(`aegis fixture ${seed}`).digest("base64url").replace(/[-_]/g, "x").slice(0, length);
+const secret = derived("secret");
+const password = derived("password", 14);
+const hex = createHash("sha256").update("aegis fixture hex").digest("hex").slice(0, 32);
+const token = "ghp_" + derived("token", 36);
+
+async function staged(path: string, content: string) {
+  const repo = fixture();
+  writeFileSync(join(repo, path), content);
+  git(repo, "add", "-f", "--", path);
+  return stagedCheck(repo);
+}
+
+test.each([
+  ["an unquoted key in .env", ".env", `STRIPE_SECRET_KEY=${secret}\n`],
+  ["an exported key in .env.local", ".env.local", `export API_KEY=${hex}\n`],
+  ["a quoted, prefixed key in .env", ".env", `MY_API_KEY="${secret}"\n`],
+  ["a password in prod.env", "prod.env", `DB_PASSWORD=${password}\r\n`],
+  ["a .env value with a comment", ".env", `AUTH_TOKEN=${secret} # example\n`],
+  ["an unquoted key in YAML", "config.yaml", `service:\n  apiKey: ${secret}\n`],
+  ["an unquoted password in YAML", "values.yml", `db:\n  password: ${password}\n`],
+  ["a compose environment entry", "compose.yml", `environment:\n  - JWT_SECRET=${secret}\n`],
+  ["a || default", "a.ts", `const t = process.env.API_TOKEN || "${secret}";\n`],
+  ["a ?? default with brackets", "a.ts", `const t = process.env["API_TOKEN"] ?? '${hex}';\n`],
+  ["a provider token as a default", "a.ts", `const t = process.env.GH || "${token}";\n`],
+  ["a getenv default", "a.py", `t = os.getenv("API_TOKEN", "${secret}")\n`],
+  ["an environ.get(...) or default", "a.py", `t = os.environ.get("DB_PASSWORD") or "${secret}"\n`],
+  ["an ENV.fetch default", "a.rb", `t = ENV.fetch("API_TOKEN", "${secret}")\n`],
+  ["a shell default", "a.sh", `T="\${API_TOKEN:-${secret}}"\n`],
+  ["a // example comment", "a.ts", `const apiKey = "${secret}"; // example\n`],
+  ["a # placeholder comment", "a.py", `api_key = "${secret}"  # placeholder, see os.environ\n`],
+  ["a provider token with a comment", "a.ts", `const t = "${token}"; // sample\n`],
+])("blocks %s", async (_name, path, content) => {
+  const result = await staged(path, content);
+  expect(result.status).toBe("blocked");
+  for (const value of [secret, password, hex, token]) expect(JSON.stringify(result)).not.toContain(value);
+});
+
+test.each([
+  ["placeholders in .env", ".env", "API_KEY=your-api-key-goes-here\nAUTH_TOKEN=<your-auth-token>\nDB_PASSWORD=changeme-123456\nSECRET=\n"],
+  ["references in .env", ".env", "API_KEY=${OTHER_API_KEY_NAME}\nAUTH_TOKEN=$OTHER_AUTH_TOKEN\nDB_PASSWORD=$(pass show db/Password1)\nSECRET=op://Vault1/Item/credential\n"],
+  ["names that only mention a secret", ".env", `TOKEN_URL=https://login.test/v1/oAuth2/token\nMAX_TOKENS=1234\nPUBLIC_API_KEY=${secret}\n`],
+  ["references in YAML", "deploy.yml", "token: ${{ secrets.DEPLOY_TOKEN }}\npassword: {{ .Values.db.Password1 }}\napiKey: !vault |\nclientSecret: ENC[AES256_GCM,data:Ab12Cd34Ef56]\nsecret: my-app-tls-prod-v2\n"],
+  ["labels in YAML", "de.yaml", "password: Vergessen?\nforgot_password: Contraseña:\ntoken: The 2nd value from Settings\n"],
+  ["a sealed secret", "sealed.yaml", `kind: SealedSecret\nspec:\n  encryptedData:\n    password: ${secret}\n`],
+  ["lookups without a literal default", "a.ts", 'const a = process.env.API_TOKEN;\nconst b = process.env.API_TOKEN || "";\nconst c = process.env.API_TOKEN ?? process.env.OTHER_TOKEN;\n'],
+  ["placeholder defaults", "a.py", 'a = os.getenv("API_TOKEN", "your-token-goes-here")\nb = os.getenv("API_TOKEN", "dev-only-not-a-secret")\n'],
+  ["a URL default", "a.ts", 'const u = process.env.ISSUER_TOKEN || "https://login.test/V1/token";\n'],
+  ["names that say example", "a.ts", `const EXAMPLE = { apiKey: "${secret}" };\n`],
+  ["a connection string to an example host", "a.ts", `const u = "postgres://user:${password}@db.example.com/app"; // local\n`],
+])("passes %s", async (_name, path, content) => {
+  const result = await staged(path, content);
+  expect(result.findings.filter((f) => f.severity === "high" || f.severity === "critical")).toEqual([]);
+  expect(result.status).toBe("passed");
+});
+
+test("a real value in an example file is reported without blocking", async () => {
+  const result = await staged(".env.example", `API_KEY=${secret}\n`);
+  expect(result.status).toBe("passed");
+  expect(result.findings.map((f) => f.severity)).toContain("low");
+});
+
+const repeat = (n: number, line: (i: number) => string) => Array.from({ length: n }, (_, i) => line(i)).join("\n") + "\n";
+const unnamed = (i: number) => `const v${i} = "${derived(`unnamed ${i}`)}";`;
+
+test.each([
+  ["low", "a.ts", repeat(9, unnamed), 4],
+  ["medium", "app.py", repeat(8, () => "app.run(debug=True)"), 3],
+  ["high in an example file", "app.sample.py", repeat(5, () => "app.run(debug=True)") + 'app.run(host="0.0.0.0", debug=True)\n', 1],
+])("repeated %s matches pass and are counted", async (_name, path, content, omitted) => {
+  const result = await staged(path, content);
+  expect(result.gaps).toEqual([]);
+  expect(result.status).toBe("passed");
+  expect(result.findings.length).toBeGreaterThanOrEqual(5);
+  expect(result.omitted).toBe(omitted);
+});
+
+test("a high match left out behind medium ones does not pass", async () => {
+  const result = await staged("app.py", repeat(5, () => "app.run(debug=True)") + 'app.run(host="0.0.0.0", debug=True)\n');
+  const listed = result.findings.filter((f) => f.rule.endsWith("/flask-debug-enabled"));
+  expect(listed.map((f) => f.severity)).toEqual(Array(5).fill("medium"));
+  expect(result.status).not.toBe("passed");
+  expect(result.gaps).toEqual([{ path: "app.py", reason: "network-exposure/flask-debug-enabled matched too often to list, and a high match was left out" }]);
+});
+
+test("repeated high matches still block", async () => {
+  const result = await staged(".env", repeat(8, (i) => `API_KEY=${derived(`many ${i}`)}`));
+  expect(result.status).toBe("blocked");
 });
 
 test("ignores a staged deletion and an unstaged file", async () => {

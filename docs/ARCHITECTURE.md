@@ -73,12 +73,12 @@ Internally each adapter emits a `NormalizedFinding` (`src/core/findings.ts`); th
 
 ## 3. Scanner provisioning
 
-Versions and (for binaries) sha256-pinned URLs live in `scanners-manifest.json`. Current pins: Trivy **0.70.0**, TruffleHog **3.95.2**, Semgrep **1.158.0**, zizmor **1.33.1**.
+Versions and (for binaries) sha256-pinned URLs live in `scanners-manifest.json`. Current pins: Trivy **0.77.0**, TruffleHog **3.100.2**, Semgrep **1.190.0**, zizmor **1.33.1**.
 
 `aegis tools install [tool]` (no tool = all four) installs at the pin and never uses Homebrew:
 
 1. Trivy and TruffleHog: download the platform archive, verify sha256, extract atomically into `~/.aegis/bin/<tool>/<version>/<platform>/` (`<AEGIS_HOME>/bin` by default, `AEGIS_TOOLS_DIR` overrides it; a temp file lock avoids concurrent downloads). A first install creates `AEGIS_HOME` at `0700`, so the catalog that shares it is not refused later. A failed download is an error that names the pin and suggests an unpinned build you can install yourself (`brew` on macOS, the release page elsewhere).
-2. Semgrep and zizmor (`python-tool` entries): `pipx install <tool>==<pin>`, then `uv tool install <tool>==<pin>`, with pipx and uv pointed at `<tool root>/python/` so the commands land in `<tool root>/python/bin` (`src/lib/provisioner/python-tool.ts`). One of pipx or uv must be installed.
+2. Semgrep and zizmor (`python-tool` entries): `pipx install --force <tool>==<pin>`, then `uv tool install <tool>==<pin>`, with pipx and uv pointed at `<tool root>/python/` so the commands land in `<tool root>/python/bin` (`src/lib/provisioner/python-tool.ts`). One of pipx or uv must be installed.
 3. With `--ci`, the install fails unless the tool now resolving reports exactly the pin; without it, a mismatch is a warning.
 
 `aegis tools status` lists state (`installed`, `system`, `outdated`, `not_installed`) and path. `aegis tools remove <tool>` deletes a provisioned tree. Auto-update before a scan is opt-in: exactly `AEGIS_TOOLS_AUTO_UPDATE=1` (tested); it also installs at the pin.
@@ -109,7 +109,7 @@ Aegis does not write into `.opencode/`, hook directories, or a Docker sandbox. T
 
 ## 5. Built-in scanners and rules
 
-`src/core/patterns.ts` defines 114 regex rules in six families (counts from this tree): `custom-patterns` 35, `gitleaks-replacement` 33, `path-traversal` 11, `hardcoded-ip` 2, `weak-crypto` 15, `network-exposure` 18. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
+`src/core/patterns.ts` defines 117 regex rules in six families (counts from this tree): `custom-patterns` 35, `gitleaks-replacement` 36, `path-traversal` 11, `hardcoded-ip` 2, `weak-crypto` 15, `network-exposure` 18. Language selection is extension- and shebang-based; generic rules run on every included file. Entropy gates are per-rule (`minEntropy`); a config `entropy_threshold` only overrides rules that already have a gate.
 
 A seventh, structural family, `agent-config` (15 rules, `src/core/agent-config.ts`, catalog in `agent-config-rules.ts`), parses agent configuration files (Claude settings, hooks, MCP server lists, SKILL.md/CLAUDE.md/AGENTS.md) and the scripts hooks run; `builtin-scan.ts` calls it from the same walk.
 
@@ -139,9 +139,9 @@ Rules that match on shape rather than a vendor prefix carry noise filters, kept 
 
 The manual `release.yml` workflow validates the selected main commit, builds a tarball, creates a GitHub release with the workflow token and publishes the archive to npm. A signed-in maintainer runs the separate ClawHub helper against the released tag. See [release instructions](../CONTRIBUTING.md#releases-and-npm-publish).
 
-### CI workflow (`ci.yml`)
+### CI workflows (`ci.yml`, `docs-sync.yml`)
 
-Runs on every push to `main` and every pull request, with read-only permissions (`contents: read`) and Bun 1.4.5:
+`ci.yml` runs on every push to `main` and every pull request, with read-only permissions (`contents: read`) and Bun 1.4.5:
 
 The `test` job:
 
@@ -151,7 +151,9 @@ checkout → setup Bun → bun install --frozen-lockfile → bunx tsc --noEmit �
 
 `packed-staged` installs the packed npm archive on Linux and macOS and runs the staged check.
 
-`docs-sync` fails when `src/cli/**` changes in a pull request (or a push) without a corresponding change to `README.md`, `docs/`, or `CHANGELOG.md`, unless the pull request has the `docs-skip` label. It does not use `pull_request_target`. See [CONTRIBUTING.md](../CONTRIBUTING.md).
+`real-scanners` installs the scanners at their manifest pins on Linux and runs `scripts/check-real-scanners.sh`, where each one must find a problem planted for it. Aegis then scans this repository, and the finding counts and coverage are shown in the job summary. Findings do not fail the job; a scanner that times out or crashes does.
+
+`docs-sync` is in its own workflow, so changing a label on a pull request reruns only that check. It fails when `src/cli/**` changes in a pull request (or a push) without a corresponding change to `README.md`, `docs/`, or `CHANGELOG.md`, unless the pull request has the `docs-skip` label. It does not use `pull_request_target`. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ---
 

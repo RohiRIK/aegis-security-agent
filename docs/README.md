@@ -12,7 +12,7 @@ Aegis is a scan-and-report orchestrator. A scan reports findings and never block
 - [ARCHITECTURE.md](ARCHITECTURE.md) — package layout, provisioner, catalog, release pipeline
 - [CRON.md](CRON.md) — `deploy/cron/aegis-scan.sh` setup
 - [SECURITY-HARDENING.md](SECURITY-HARDENING.md) — scan-path hardening (canonicalization, secret handling, untrusted repositories, catalog permissions)
-- [examples/pre-commit-trufflehog.yaml](examples/pre-commit-trufflehog.yaml) — optional hook, pin 3.95.2, `--no-verification --no-update --trust-local-git-config`
+- [examples/pre-commit-trufflehog.yaml](examples/pre-commit-trufflehog.yaml) — optional hook, pin 3.100.2, `--no-verification --no-update --trust-local-git-config`
 
 ## Claude Code plugin
 

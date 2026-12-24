@@ -19,9 +19,9 @@ describe("registry", () => {
       throw new Error("expected scanners to exist in manifest");
     }
 
-    expect(trivy.version).toBe("0.70.0");
-    expect(trufflehog.version).toBe("3.95.2");
-    expect(semgrep.version).toBe("1.158.0");
+    expect(trivy.version).toBe("0.77.0");
+    expect(trufflehog.version).toBe("3.100.2");
+    expect(semgrep.version).toBe("1.190.0");
   });
 
   test.each([
@@ -49,8 +49,8 @@ describe("registry", () => {
     }
 
     expect(entry.commands).toEqual([
-      "pipx install semgrep==1.158.0",
-      "uv tool install semgrep==1.158.0",
+      "pipx install semgrep==1.190.0",
+      "uv tool install semgrep==1.190.0",
     ]);
   });
 

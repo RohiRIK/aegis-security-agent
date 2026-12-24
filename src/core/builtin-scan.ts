@@ -5,10 +5,11 @@ import { isAbsolute, join, relative, sep } from "node:path";
 
 import { runGit } from "../lib/git.ts";
 import { readRepoFile } from "../lib/repo-file.ts";
-import { agentConfigKind, scanAgentConfig, scanHookScript, type AgentConfigScanOptions } from "./agent-config.ts";
+import { addOmitted, agentConfigKind, scanAgentConfig, scanHookScript, type AgentConfigScanOptions } from "./agent-config.ts";
 import type { Severity, NormalizedFinding } from "./findings.ts";
 import {
   BUILTIN_SCANNERS,
+  codeAroundValue,
   detectLanguage,
   fileGatePasses,
   IGNORE_MARKER,
@@ -83,8 +84,8 @@ export const MAX_MATCHES_PER_RULE_PER_FILE = DEFAULTS.maxMatchesPerRulePerFile;
 /** Default global cap on built-in findings across a walk. */
 export const MAX_BUILTIN_FINDINGS = DEFAULTS.maxFindings;
 
-/** A rule that hit the per-file cap: how many further matches were not reported. */
-export type CappedMatches = { ruleId: string; file: string; omitted: number };
+/** A rule that hit the per-file cap: how many further matches were not reported, and the worst severity among them. */
+export type CappedMatches = { ruleId: string; file: string; omitted: number; severity: Severity };
 
 /** Directories never worth scanning: vendored code, build output, VCS metadata. */
 export const SKIP_DIRS = new Set([
@@ -316,13 +317,14 @@ function matchValue(match: RegExpExecArray): string {
 /** True when the rule should reject this match (path, entropy, placeholder). */
 function rejects(
   rule: PatternRule,
-  value: string,
+  match: RegExpExecArray,
   line: string,
   path: string,
   entropyGate?: number,
   inScripts = false,
   content = "",
 ): boolean {
+  const value = matchValue(match);
   if (rule.pathExcludes?.test(path)) return true;
   if (rule.lineExcludes?.test(line)) return true;
   if (rule.rejectInFile?.(line, content)) return true;
@@ -333,10 +335,9 @@ function rejects(
   if (minEntropy != null && shannonEntropy(value) < minEntropy && !rule.skipEntropyIf?.(value)) return true;
   // Placeholder screening applies to secrets only: a "sample" IP or an
   // "example" MD5 call is still a real finding.
-  if (rule.scanner === "gitleaks-replacement" && (looksLikePlaceholder(value) || looksLikePlaceholder(line))) {
-    return true;
-  }
-  return false;
+  if (rule.scanner !== "gitleaks-replacement") return false;
+  const start = match.index + match[0].lastIndexOf(value);
+  return looksLikePlaceholder(value) || looksLikePlaceholder(codeAroundValue(line, start, start + value.length));
 }
 
 const RULES_BY_SCANNER: Record<BuiltinScannerName, PatternRule[]> = Object.fromEntries(
@@ -367,7 +368,7 @@ export function scanContent(
   const findings: NormalizedFinding[] = [];
   const perRuleCount = new Map<string, number>();
   // Matches past the cap are still counted (not reported), so the scan can say so.
-  const omittedByRule = new Map<string, number>();
+  const omittedByRule = new Map<string, { omitted: number; severity: Severity }>();
   const lines = content.split("\n");
   // Language gates the tagged rules: Python sinks must not fire on TypeScript,
   // and PowerShell cmdlet names are ordinary words in prose.
@@ -381,7 +382,7 @@ export function scanContent(
     const startedAt = timings ? performance.now() : 0;
     // File-level gates (`requiresInFile` / `unlessInFile`) are checked once per file.
     const rules = RULES_BY_SCANNER[scanner].filter(
-      (rule) => ruleAppliesTo(rule, language) && fileGatePasses(rule, content),
+      (rule) => ruleAppliesTo(rule, language) && fileGatePasses(rule, path, content),
     );
     const entropyGate = options?.entropyOverrides?.[scanner];
     const severityPin = options?.severityOverrides?.[scanner];
@@ -399,7 +400,7 @@ export function scanContent(
           if (match[0].length === 0) rule.regex.lastIndex++;
 
           const value = matchValue(match);
-          const matched = rejects(rule, value, line, path, entropyGate, scriptLines?.[i] ?? false, content)
+          const matched = rejects(rule, match, line, path, entropyGate, scriptLines?.[i] ?? false, content)
             ? null
             : rule.classify
               ? rule.classify(value)
@@ -410,7 +411,7 @@ export function scanContent(
           if (severity !== null) {
             const ruleId = `${rule.scanner}/${rule.id}`;
             if ((perRuleCount.get(rule.id) ?? 0) >= maxPerRule) {
-              omittedByRule.set(ruleId, (omittedByRule.get(ruleId) ?? 0) + 1);
+              omittedByRule.set(ruleId, addOmitted(omittedByRule.get(ruleId), severity));
               continue;
             }
             findings.push({
@@ -451,7 +452,7 @@ export function scanContent(
   }
 
   if (capped) {
-    for (const [ruleId, omitted] of omittedByRule) capped.push({ ruleId, file: path, omitted });
+    for (const [ruleId, omitted] of omittedByRule) capped.push({ ruleId, file: path, ...omitted });
   }
   return findings;
 }
@@ -476,7 +477,7 @@ export function scanAgentConfigFile(
     severityPin: options?.severityOverrides?.["agent-config"],
     useInlineIgnores: options?.useInlineIgnores,
     maxMatchesPerRulePerFile: options?.maxMatchesPerRulePerFile ?? DEFAULTS.maxMatchesPerRulePerFile,
-    onCapped: (ruleId, omitted) => capped?.push({ ruleId, file: path, omitted }),
+    onCapped: (ruleId, omitted) => capped?.push({ ruleId, file: path, ...omitted }),
   };
   const result = asHookScript
     ? { findings: scanHookScript(path, content, scanOptions), scripts: [] }
