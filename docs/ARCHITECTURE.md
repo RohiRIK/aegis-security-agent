@@ -139,9 +139,9 @@ Rules that match on shape rather than a vendor prefix carry noise filters, kept 
 
 The manual `release.yml` workflow validates the selected main commit, builds a tarball, creates a GitHub release with the workflow token and publishes the archive to npm. A signed-in maintainer runs the separate ClawHub helper against the released tag. See [release instructions](../CONTRIBUTING.md#releases-and-npm-publish).
 
-### CI workflow (`ci.yml`)
+### CI workflows (`ci.yml`, `docs-sync.yml`)
 
-Runs on every push to `main` and every pull request, with read-only permissions (`contents: read`) and Bun 1.4.5:
+`ci.yml` runs on every push to `main` and every pull request, with read-only permissions (`contents: read`) and Bun 1.4.5:
 
 The `test` job:
 
@@ -151,7 +151,9 @@ checkout → setup Bun → bun install --frozen-lockfile → bunx tsc --noEmit �
 
 `packed-staged` installs the packed npm archive on Linux and macOS and runs the staged check.
 
-`docs-sync` fails when `src/cli/**` changes in a pull request (or a push) without a corresponding change to `README.md`, `docs/`, or `CHANGELOG.md`, unless the pull request has the `docs-skip` label. It does not use `pull_request_target`. See [CONTRIBUTING.md](../CONTRIBUTING.md).
+`real-scanners` installs the scanners at their manifest pins on Linux and runs `scripts/check-real-scanners.sh`, where each one must find a problem planted for it. Aegis then scans this repository, and the finding counts and coverage are shown in the job summary. Findings do not fail the job; a scanner that times out or crashes does.
+
+`docs-sync` is in its own workflow, so changing a label on a pull request reruns only that check. It fails when `src/cli/**` changes in a pull request (or a push) without a corresponding change to `README.md`, `docs/`, or `CHANGELOG.md`, unless the pull request has the `docs-skip` label. It does not use `pull_request_target`. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ---
 

@@ -15,7 +15,7 @@ bun test
 bun run build
 ```
 
-Tests run with a temporary `HOME` and without your `AEGIS_*` variables (`tests/preload.ts`). `scripts/check-real-scanners.sh` runs the installed scanners on a small sample.
+Tests run with a temporary `HOME` and without your `AEGIS_*` variables (`tests/preload.ts`). `scripts/check-real-scanners.sh` runs the installed scanners on a small sample; CI runs it with the pinned versions.
 
 `dist/` is build output and is not committed. `bin/aegis.ts` loads `dist/cli/index.js`, so run `bun run build` before exercising the CLI or the `aegis` bin.
 
