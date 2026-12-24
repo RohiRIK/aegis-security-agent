@@ -1,5 +1,6 @@
 import { buildEnv } from "./base.ts";
 
+import { ownSemgrepPathEnv } from "./provisioner/python-tool.ts";
 import { purgeLegacyCache } from "./scan-cache.ts";
 
 export async function resolveScanner(scanner: string): Promise<string> {
@@ -93,7 +94,7 @@ const inFlight = new Set<GroupLeader>();
 export function spawnTracked(argv: string[], options?: { cwd?: string; env?: Record<string, string | undefined> }) {
   const proc = Bun.spawn(argv, {
     cwd: options?.cwd,
-    env: buildEnv(options?.env),
+    env: buildEnv({ ...options?.env, ...ownSemgrepPathEnv(argv[0], options?.env?.PATH) }),
     stdout: "pipe",
     stderr: "pipe",
     detached: true,

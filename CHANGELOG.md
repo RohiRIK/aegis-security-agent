@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The npm package now names its GitHub repository, homepage and issue tracker, so the npm page can link to them.
 
+### Fixed
+
+- Aegis now runs the Semgrep it installed when another one, such as Homebrew's, is on `PATH`. Before, the other version ran, and `aegis tools install` and `aegis tools status` showed its version. A Semgrep you installed yourself still runs when Aegis has not installed one.
+
 ## [1.1.3](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.3) (2026-12-24)
 
 ### Changed
