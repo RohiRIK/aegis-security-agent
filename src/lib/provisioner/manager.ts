@@ -172,7 +172,7 @@ export async function getToolStatus(scanner: ScannerName): Promise<ToolInfo> {
  * - binary tools (Trivy, TruffleHog): the sha256-pinned release archive, on
  *   every platform. Homebrew is never used, even when `brew` is on PATH,
  *   because brew installs its own latest and would defeat the pin.
- * - python tools (Semgrep, zizmor): `pipx install <tool>==<pin>`, then
+ * - python tools (Semgrep, zizmor): `pipx install --force <tool>==<pin>`, then
  *   `uv tool install <tool>==<pin>`.
  *
  * With `ci: true` the install also fails unless the tool that now resolves
