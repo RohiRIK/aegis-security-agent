@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Scanner versions updated: Trivy 0.77.0 (was 0.70.0), TruffleHog 3.100.2 (was 3.95.2) and Semgrep 1.190.0 (was 1.158.0). The Trivy update fixes a high severity path traversal (GHSA-mcj4-mphf-j9ff). Run `aegis tools install` to get them.
+
 ### Fixed
 
 - Shield and `aegis scan` now find secrets they used to miss: values without quotes in `.env` and YAML files, a literal default after an environment lookup (`process.env.TOKEN || "…"`), and secrets on a line that ends with a comment such as `// example`. Placeholders and references to a variable or a secret store still pass. Shield is still experimental; see the [known limits](docs/CLI.md#known-limits).
