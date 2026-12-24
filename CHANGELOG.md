@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The npm package now names its GitHub repository, homepage and issue tracker, so the npm page can link to them.
+
 ### Changed
 
 - A new version is released only if every CI job passed on that exact commit. Before, a release could go out while a check had failed, was cancelled or was still running.
