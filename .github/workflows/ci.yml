@@ -87,7 +87,7 @@ jobs:
       - name: Aegis scans this repository
         run: |
           set -euo pipefail
-          bun src/cli/index.ts scan . --strict-tools --summary >/dev/null
+          bun src/cli/index.ts scan . --strict-tools --timeout 300 --summary >/dev/null
           bun src/cli/index.ts report latest --format md >"$RUNNER_TEMP/report.md"
           awk '/^## / { show = ($2 == "Coverage") } NR == 1 || /^- Findings: / || show' "$RUNNER_TEMP/report.md" |
             tee -a "$GITHUB_STEP_SUMMARY"
