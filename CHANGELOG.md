@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A new version is released only if every CI job passed on that exact commit. Before, a release could go out while a check had failed, was cancelled or was still running.
+
 ## [1.1.3](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.3) (2026-12-24)
 
 ### Changed

@@ -137,7 +137,7 @@ Rules that match on shape rather than a vendor prefix carry noise filters, kept 
 
 ## npm Publish Pipeline
 
-The manual `release.yml` workflow validates the selected main commit, builds a tarball, creates a GitHub release with the workflow token and publishes the archive to npm. A signed-in maintainer runs the separate ClawHub helper against the released tag. See [release instructions](../CONTRIBUTING.md#releases-and-npm-publish).
+The manual `release.yml` workflow stops unless every CI job passed on the selected main commit (`scripts/check-ci-passed.ts`). It then validates the commit, builds a tarball, creates a GitHub release with the workflow token and publishes the archive to npm. A signed-in maintainer runs the separate ClawHub helper against the released tag. See [release instructions](../CONTRIBUTING.md#releases-and-npm-publish).
 
 ### CI workflows (`ci.yml`, `docs-sync.yml`)
 
