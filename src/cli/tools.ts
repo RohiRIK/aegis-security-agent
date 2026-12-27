@@ -86,6 +86,9 @@ export async function runToolsInstall(flags: ToolsFlags): Promise<number> {
       continue;
     }
     println(`  ${icon.pass}  ${c.green(scanner)}  ${c.dim(result.toolPath)}${result.via ? c.dim(`  (${result.via})`) : ""}`);
+    const { removed = [], kept = [] } = result.olderCopies ?? {};
+    if (removed.length > 0) println(`      ${c.dim(`removed older ${scanner}: ${removed.join(", ")}`)}`);
+    for (const copy of kept) println(`      ${c.yellow("warning")} kept older ${scanner} ${copy.version}: ${copy.reason}`);
     if (!flags.ci) {
       // --ci already enforced this inside installTool.
       const status = await manager.getToolStatus(scanner).catch(() => null);

@@ -17,7 +17,8 @@ import {
   wrapZizmor,
   type ScannerResult,
 } from "../lib/scanner.ts";
-import { resolveToolPath } from "../lib/provisioner/manager.ts";
+import { behindPin, ensureLatest, findOlderCopies, resolveToolPath } from "../lib/provisioner/manager.ts";
+import type { ScannerName } from "../lib/provisioner/types.ts";
 import { optionalInstallHint } from "./optional-tools.ts";
 import {
   createPathExcluder,
@@ -60,7 +61,7 @@ import { parseSemgrepFindings, semgrepToNormalized, semgrepWarnings, trivyToNorm
 import { semgrepPacksFor } from "./semgrep-packs.ts";
 import { applyProjectProfile, detectProjectProfile } from "./project-profile.ts";
 import { tallySeverities } from "./severity.ts";
-import type { CoverageExclusions, ScanReport, ScannerRun } from "../report/types.ts";
+import type { BehindTool, CoverageExclusions, ScanReport, ScannerRun } from "../report/types.ts";
 
 /** External tools `aegis scan` drives, in report order. */
 export const EXTERNAL_TOOLS = ["semgrep", "trivy", "trufflehog", "zizmor", "gitleaks", "njsscan"] as const;
@@ -95,12 +96,27 @@ const OK_EXIT_CODES: Record<ExternalTool, number[]> = {
 /** Detection: provisioned pin first, then `Bun.which` on PATH. */
 export type ToolLocator = (tool: ExternalTool) => string | null;
 
-export const defaultLocator: ToolLocator = (tool) => {
-  if (tool === "semgrep" || tool === "trivy" || tool === "trufflehog" || tool === "zizmor") {
-    return resolveToolPath(tool);
-  }
-  return Bun.which(tool) ?? null;
-};
+export const defaultLocator: ToolLocator = (tool) => (isProvisioned(tool) ? resolveToolPath(tool) : Bun.which(tool) ?? null);
+
+/** Tools `aegis tools` installs, as opposed to the optional ones. */
+function isProvisioned(tool: ExternalTool): tool is ScannerName {
+  return tool === "semgrep" || tool === "trivy" || tool === "trufflehog" || tool === "zizmor";
+}
+
+/** The tool with its versions when the copy Aegis installed is behind the pin. `used` is the copy the scan ran, or null. */
+function findBehind(tool: ExternalTool, used: { path: string; version: string } | null): BehindTool | undefined {
+  const behind = isProvisioned(tool) ? behindPin(tool, used?.path ?? null, used?.version) : undefined;
+  return behind && { name: tool, ...behind };
+}
+
+/** The report's warning for a tool that is behind: what the scan did instead. */
+function behindWarning({ name, installed, required }: BehindTool, usedVersion?: string): string {
+  const effect =
+    usedVersion === undefined ? "so it did not run"
+    : usedVersion === installed ? "and the scan used the older one"
+    : `so the scan used another copy from PATH (${usedVersion})`;
+  return `Aegis installed ${name} ${installed}, but this version of Aegis needs ${required}, ${effect}. Update it with: aegis tools install ${name}`;
+}
 
 export type ScanDirectoryOptions = {
   /** CLI scanner selection (`--scanners` / `--scanner-disable` / `--scanner-enable-all`). */
@@ -142,6 +158,7 @@ type ScannerOutcome = {
   run: ScannerRun;
   findings: NormalizedFinding[];
   degraded: boolean;
+  behind?: BehindTool;
   coveredNpmLock?: boolean;
 };
 
@@ -343,11 +360,15 @@ async function runExternal(
   if (!isScannerEnabled(tool, options.selection, options.config)) {
     return skippedRun(tool, disabledReason(tool, options.selection, options.config));
   }
-  if (!options.locate(tool)) {
-    return skippedRun(tool, `skipped (not installed) — ${spec.detail}`, {
+  const path = options.locate(tool);
+  if (!path) {
+    const behind = findBehind(tool, null);
+    const skipped = skippedRun(tool, `skipped (not installed) — ${spec.detail}`, {
       version: "not installed",
       installHint: INSTALL_HINTS[tool],
+      ...(behind ? { warning: behindWarning(behind) } : {}),
     });
+    return behind ? { ...skipped, behind } : skipped;
   }
 
   let detail = spec.detail;
@@ -370,11 +391,15 @@ async function runExternal(
   const outputSchemaVersion = tool === "trivy" && (status === "ok" || status === NOTHING_TO_SCAN) ? trivyOutputSchema(result.stdout) : undefined;
   const failed = status === "error" || status === "timeout";
   const findings = failed || emptyNote ? [] : spec.parse(result.stdout, dir);
-  const warning = failed ? undefined : spec.warnings?.(result.stdout, dir, result.stderr);
+  const version = await getScannerVersionSafe(tool);
+  const behind = findBehind(tool, { path, version });
+  const warning = [failed ? undefined : spec.warnings?.(result.stdout, dir, result.stderr), behind && behindWarning(behind, version)]
+    .filter(Boolean)
+    .join("; ");
   return {
     run: {
       name: tool,
-      version: await getScannerVersionSafe(tool),
+      version,
       status,
       durationMs: result.durationMs,
       detail: emptyNote ?? detail,
@@ -384,6 +409,7 @@ async function runExternal(
     },
     findings,
     degraded: failed,
+    ...(behind ? { behind } : {}),
     ...(tool === "trivy" && result.status === "ok" && status === "ok" && trivyCoveredNpm(result.stdout) ? { coveredNpmLock: true } : {}),
   };
 }
@@ -540,6 +566,13 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
   const loaded = options?.trustTargetConfig ? await loadRulesConfig(dir, ALL_SCAN_TOOLS) : { config: defaultRulesConfig(), warnings: [] };
   const { config } = loaded;
   const locate = options?.locate ?? defaultLocator;
+  // An older copy is never located, so the scan would skip the tool before the
+  // opt-in update is reached. `ensureLatest` does nothing unless it is on.
+  await Promise.all(
+    EXTERNAL_TOOLS.filter(isProvisioned)
+      .filter((tool) => isScannerEnabled(tool, selection, config) && !locate(tool) && findOlderCopies(tool).length > 0)
+      .map((tool) => ensureLatest(tool)),
+  );
   // The pack walk only runs when Semgrep will; a skipped row lists the base packs.
   const semgrepPacks =
     isScannerEnabled("semgrep", selection, config) && locate("semgrep")
@@ -587,6 +620,7 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
   const raw = outcomes.flatMap((o) => o.findings);
   const findings = withConfidence(dedupeFindings(raw));
   const scanners = outcomes.map((o) => o.run);
+  const behindTools = outcomes.flatMap((o) => (o.behind ? [o.behind] : []));
   const revision = await gitRevision(dir);
   const npmAfter = npmBefore && externals.some(o => o.coveredNpmLock) ? await captureNpmEvidence(dir, revision) : undefined;
 
@@ -617,5 +651,6 @@ export async function scanDirectory(dir: string, options?: ScanDirectoryOptions)
     }),
     project,
     ...(loaded.warnings.length > 0 ? { configWarnings: loaded.warnings } : {}),
+    ...(behindTools.length > 0 ? { behindTools } : {}),
   };
 }

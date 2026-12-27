@@ -124,6 +124,18 @@ describe("runToolsInstall", () => {
     expect(output).toContain("not the pinned version");
   });
 
+  test("says which older copies were removed or kept", async () => {
+    installSpy.mockImplementationOnce(async () => ({
+      success: true,
+      toolPath: "/mock/bin/trivy",
+      olderCopies: { removed: ["0.60.0"], kept: [{ version: "0.70.0", reason: "in use" }] },
+    }));
+    const { code, output } = await captureOutput(() => runToolsInstall({ tool: "trivy", all: false, ci: false }));
+    expect(code).toBe(0);
+    expect(output).toContain("removed older trivy: 0.60.0");
+    expect(output).toContain("kept older trivy 0.70.0: in use");
+  });
+
   test("returns 1 when installTool fails", async () => {
     installSpy.mockImplementationOnce(async () => ({
       success: false,
