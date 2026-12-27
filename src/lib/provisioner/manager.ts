@@ -174,7 +174,7 @@ export function behindPin(
 
 /** Whether a process is running a binary from this version folder. True when that cannot be checked. */
 async function mayBeRunning(scanner: ScannerName, version: string): Promise<boolean> {
-  const pattern = `/${scanner}/${version}/`.replace(/[.+]/g, "\\$&");
+  const pattern = `/${scanner}/${version}/`.replace(/[\\.+]/g, "\\$&");
   try {
     // 0: a process matched, 1: none did, anything else: pgrep failed.
     return (await runCommandCapture(["pgrep", "-f", pattern])).exitCode !== 1;
