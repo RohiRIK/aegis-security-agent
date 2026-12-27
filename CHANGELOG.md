@@ -14,9 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `aegis tools install` removes older Trivy and TruffleHog copies that Aegis installed, once the new one is in place and works. A copy that is still running stays until the next install.
+- A new version is released only if every CI job passed on that exact commit. Before, a release could go out while a check had failed, was cancelled or was still running.
+- npm refuses to install Aegis on systems other than macOS and Linux, which it does not support.
 
 ### Fixed
 
+- Without Bun, or with a Bun older than 1.4.5, `aegis` now says which version it needs and how to get it. Before, it stopped with only `bun: not found`, or started on an old Bun.
+- Aegis now runs the Semgrep it installed when another one, such as Homebrew's, is on `PATH`. Before, the other version ran, and `aegis tools install` and `aegis tools status` showed its version. A Semgrep you installed yourself still runs when Aegis has not installed one.
 - After an Aegis update, a scan now says which scanners are behind and gives one command to update them. Before, it called Trivy and TruffleHog not installed, or used another version from `PATH` without saying so.
 - `aegis tools status` shows an older Trivy or TruffleHog that Aegis installed as `outdated`, not as `not_installed` or `system`.
 - `AEGIS_TOOLS_AUTO_UPDATE=1` now also updates Trivy and TruffleHog when only an older copy is installed. Before, the scan skipped them.
