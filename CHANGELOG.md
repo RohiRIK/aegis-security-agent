@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.4](https://github.com/RohiRIK/aegis-security-agent/releases/tag/aegis-security-agent-v1.1.4) (2026-12-27)
+
 ### Added
 
 - The npm package now names its GitHub repository, homepage and issue tracker, so the npm page can link to them.
