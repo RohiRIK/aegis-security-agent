@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { buildEnv } from "../base.ts";
 import { pythonBinDir, pythonToolEnv, type ProvisionResult } from "./types.ts";
 
@@ -31,7 +31,7 @@ async function readStreamText(stream: ReadableStream<Uint8Array> | null | undefi
 
 async function spawnCommand(argv: string[], extraEnv?: Record<string, string>): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   const proc = Bun.spawn(argv, {
-    env: { ...buildEnv(), ...extraEnv },
+    env: { ...buildEnv(), ...ownSemgrepPathEnv(argv[0]), ...extraEnv },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -52,6 +52,23 @@ export function extractVersion(output: string): string {
 export function aegisPythonToolPath(name: string): string | null {
   const local = join(pythonBinDir(), name);
   return existsSync(local) ? local : null;
+}
+
+/**
+ * PATH for a command, with Aegis's own folder first when the command is the
+ * Semgrep that Aegis installed. That `semgrep` adds its folder at the end of
+ * PATH and then starts the first `pysemgrep` it finds, so another Semgrep
+ * earlier on PATH (Homebrew's, for example) would run instead. Empty for every
+ * other command, a Semgrep the user installed included.
+ */
+export function ownSemgrepPathEnv(command: string | undefined, path = process.env.PATH): { PATH?: string } {
+  if (command !== join(pythonBinDir(), "semgrep")) return {};
+  // Absolute, because a relative entry would be looked up in the scanned
+  // project. A folder with the delimiter in its name cannot be put on PATH.
+  const dir = resolve(pythonBinDir());
+  if (dir.includes(delimiter)) return {};
+  // No trailing delimiter when PATH is empty: it would mean the current directory.
+  return { PATH: path ? `${dir}${delimiter}${path}` : dir };
 }
 
 async function whichTool(name: string): Promise<string> {

@@ -17,11 +17,13 @@ export type ScannerRun = {
   installHint?: string;
   /** Set on `timeout` / `error`: what went wrong (tool stderr tail, exit code). */
   error?: string;
-  /** Set when the tool ran but reported problems of its own (e.g. Semgrep files it could only partly parse). */
+  /** Set when the tool reported problems of its own (e.g. Semgrep files it could only partly parse), or when the copy Aegis installed is older than the version it needs. */
   warning?: string;
   /** Native output schema number, not a ruleset or advisory DB version. */
   outputSchemaVersion?: number;
 };
+
+export type BehindTool = { name: string; installed: string; required: string };
 
 export type ScanReport = {
   repo: string;
@@ -51,6 +53,8 @@ export type ScanReport = {
   coverage?: ScanCoverage;
   /** Problems with the target's `aegis-rules.json`, printed with the scan summary; not saved in the report. */
   configWarnings?: string[];
+  /** Scanners whose Aegis-installed copy is older than the pin, printed with the scan summary; not saved in the report. */
+  behindTools?: BehindTool[];
   npmEvidence?: NpmEvidence;
   /** What the project is and ships, each statement with its file and line. */
   project?: ProjectProfile;

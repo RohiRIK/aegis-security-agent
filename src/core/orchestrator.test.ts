@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
+import * as downloader from "../lib/provisioner/downloader.ts";
 import * as manager from "../lib/provisioner/manager.ts";
+import { detectPlatform, getToolPath } from "../lib/provisioner/platform.ts";
+import { behindToolsWarning } from "../cli/scan.ts";
+import { buildReportDocument, parseReportDocument } from "../report/document.ts";
 import { scannerRunner } from "../lib/scanner.ts";
 import { gitleaksToNormalized, njsscanToNormalized } from "./external-scanners.ts";
 import { parseSemgrepFindings, semgrepToNormalized, trufflehogToNormalized } from "./security.ts";
@@ -511,5 +515,106 @@ describe("scanDirectory — IaC misconfiguration and Semgrep packs", () => {
     const semgrep = report.scanners.find((s) => s.name === "semgrep")!;
     expect(semgrep.detail).toContain("p/security-audit, p/secrets, p/javascript");
     expect(semgrep.detail).not.toContain("p/python");
+  });
+});
+
+describe("scanners left behind by an Aegis update", () => {
+  const PIN = "0.77.0";
+  const onlyTrivy = { ...emptySelection(), only: ["trivy"] };
+  const fakeTrivy = (version: string) =>
+    `#!/bin/sh\nif [ "$1" = --version ]; then echo "Version: ${version}"; exit 0; fi\necho '{"Results":[]}'\n`;
+
+  /** An older Aegis-installed Trivy, with PATH lookups returning `onPath`. */
+  async function withOldTrivy(onPath: string | null, run: (repo: string) => Promise<void>): Promise<void> {
+    process.env.AEGIS_TOOLS_DIR = await tempRepo();
+    await writeTrivy(getToolPath("trivy", "0.70.0", detectPlatform()), "0.70.0");
+    manager._resetAutoUpdateCache();
+    const which = spyOn(Bun, "which").mockReturnValue(onPath);
+    try {
+      await run(await tempRepo({ "a.txt": "hello" }));
+    } finally {
+      which.mockRestore();
+      manager._setAutoUpdateOverride(undefined);
+      manager._resetAutoUpdateCache();
+      delete process.env.AEGIS_TOOLS_DIR;
+    }
+  }
+
+  async function writeTrivy(dir: string, version: string): Promise<string> {
+    const path = join(dir, "trivy");
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, fakeTrivy(version), { mode: 0o755 });
+    return path;
+  }
+
+  test("with no other copy the tool is skipped, named with its versions, and nothing is downloaded", async () => {
+    await withOldTrivy(null, async (repo) => {
+      const download = spyOn(downloader, "atomicDownload");
+      try {
+        const report = await scanDirectory(repo, { selection: onlyTrivy });
+        const trivy = report.scanners.find((s) => s.name === "trivy")!;
+        expect(trivy).toMatchObject({ status: "skipped", version: "not installed", installHint: "aegis tools install trivy" });
+        expect(trivy.warning).toContain(`installed trivy 0.70.0, but this version of Aegis needs ${PIN}, so it did not run`);
+        expect(report.skipped).toEqual(["trivy"]);
+        expect(report.degraded).toEqual([]);
+        expect(behindToolsWarning(report)).toBe(
+          `WARNING: scanners behind this version of Aegis: trivy 0.70.0 (needs ${PIN}). Update with: aegis tools install trivy`,
+        );
+        expect(download).not.toHaveBeenCalled();
+
+        // The saved report keeps its fields: the warning is there, the internal list is not.
+        const doc = buildReportDocument(report, "test");
+        expect(doc).not.toHaveProperty("behindTools");
+        expect(parseReportDocument(JSON.stringify(doc)).tools).toEqual(doc.tools);
+      } finally {
+        download.mockRestore();
+      }
+    });
+  });
+
+  test("a different version on PATH still runs, with a warning", async () => {
+    const onPath = await writeTrivy(await tempRepo(), "0.60.0");
+    await withOldTrivy(onPath, async (repo) => {
+      const report = await scanDirectory(repo, { selection: onlyTrivy });
+      const trivy = report.scanners.find((s) => s.name === "trivy")!;
+      expect(trivy.status).toBe("nothing-to-scan");
+      // The version probe is cached per process, so other tests decide which number is shown.
+      expect(trivy.warning).toContain("another copy from PATH (");
+      expect(report.behindTools).toEqual([{ name: "trivy", installed: "0.70.0", required: PIN }]);
+    });
+  });
+
+  test("a disabled tool is not reported", async () => {
+    await withOldTrivy(null, async (repo) => {
+      const report = await scanDirectory(repo, { selection: { ...emptySelection(), only: ["weak-crypto"] } });
+      expect(report.behindTools).toBeUndefined();
+      expect(behindToolsWarning(report)).toBeNull();
+    });
+  });
+
+  test("with auto-update on, the scan installs the pin first and runs it", async () => {
+    await withOldTrivy(null, async (repo) => {
+      manager._setAutoUpdateOverride(true);
+      const download = spyOn(downloader, "atomicDownload").mockImplementation(async (_url, dir) => ({ success: true, toolPath: await writeTrivy(dir, PIN) }));
+      try {
+        const report = await scanDirectory(repo, { selection: onlyTrivy });
+        expect(download).toHaveBeenCalledTimes(1);
+        expect(report.scanners.find((s) => s.name === "trivy")!.status).toBe("nothing-to-scan");
+        expect(report.behindTools).toBeUndefined();
+        expect(manager.findOlderCopies("trivy")).toEqual([]);
+      } finally {
+        download.mockRestore();
+      }
+    });
+  });
+
+  test("several tools behind get one command", () => {
+    const behindTools = [
+      { name: "trivy", installed: "0.70.0", required: PIN },
+      { name: "semgrep", installed: "1.158.0", required: "1.190.0" },
+    ];
+    expect(behindToolsWarning({ behindTools } as never)).toEndWith(
+      `trivy 0.70.0 (needs ${PIN}), semgrep 1.158.0 (needs 1.190.0). Update with: aegis tools install`,
+    );
   });
 });

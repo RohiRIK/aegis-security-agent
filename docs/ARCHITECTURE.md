@@ -45,7 +45,7 @@ Source, tests, `.github/`, and most of `docs/` are not published. There are no r
 `aegis scan` parses flags (any usage error → exit 2 before anything runs), resolves the target, then `scanDirectory()` (`src/core/orchestrator.ts`) runs the selected external tools (Semgrep, Trivy, TruffleHog, zizmor, optional Gitleaks / njsscan) and the enabled built-in families **in parallel** (`Promise.all`), each external tool under its own timeout (`--timeout` overrides).
 
 - Selection (`--scanners`, `--scanner-disable`, `--scanner-enable-all`, `aegis-rules.json` `enabled`) applies to every tool and family. Disabled → `skipped`.
-- Detection: provisioned pin first, then `PATH` (`Bun.which`). Not installed → `skipped` with an install hint, not degraded.
+- Detection: provisioned pin first, then `PATH` (`Bun.which`). Not installed → `skipped` with an install hint, not degraded. When the copy Aegis installed is older than the pin, the run gets a `warning` with the update command; an older Trivy or TruffleHog copy is never run.
 - Timeout → `timeout`; unexpected exit code or unreadable output → `error` with the reason. Both are **degraded** (named in `report.json`, `summary.json`, the HTML banner and the stderr summary) and contribute no findings. The process still exits 0, or 3 with `--strict-tools`.
 - TruffleHog always gets `--no-update`, and `--no-verification` unless `--verify-secrets`.
 - A tool that ran but reported its own problems (Semgrep's `errors[]`, e.g. files it could only partly parse) stays `ok` with a `warning`, shown in every report and in `summary.json`.
@@ -81,7 +81,7 @@ Versions and (for binaries) sha256-pinned URLs live in `scanners-manifest.json`.
 2. Semgrep and zizmor (`python-tool` entries): `pipx install --force <tool>==<pin>`, then `uv tool install <tool>==<pin>`, with pipx and uv pointed at `<tool root>/python/` so the commands land in `<tool root>/python/bin` (`src/lib/provisioner/python-tool.ts`). One of pipx or uv must be installed.
 3. With `--ci`, the install fails unless the tool now resolving reports exactly the pin; without it, a mismatch is a warning.
 
-`aegis tools status` lists state (`installed`, `system`, `outdated`, `not_installed`) and path. `aegis tools remove <tool>` deletes a provisioned tree. Auto-update before a scan is opt-in: exactly `AEGIS_TOOLS_AUTO_UPDATE=1` (tested); it also installs at the pin.
+`aegis tools status` lists state (`installed`, `system`, `outdated`, `not_installed`) and path; an older Trivy or TruffleHog that Aegis installed is `outdated`. A verified install removes those older copies, except one that may be running. `aegis tools remove <tool>` deletes a provisioned tree. Auto-update before a scan is opt-in: exactly `AEGIS_TOOLS_AUTO_UPDATE=1` (tested); it also installs at the pin.
 
 Gitleaks and njsscan are optional and not provisioned.
 
@@ -137,7 +137,7 @@ Rules that match on shape rather than a vendor prefix carry noise filters, kept 
 
 ## npm Publish Pipeline
 
-The manual `release.yml` workflow validates the selected main commit, builds a tarball, creates a GitHub release with the workflow token and publishes the archive to npm. A signed-in maintainer runs the separate ClawHub helper against the released tag. See [release instructions](../CONTRIBUTING.md#releases-and-npm-publish).
+The manual `release.yml` workflow stops unless every CI job passed on the selected main commit (`scripts/check-ci-passed.ts`). It then validates the commit, builds a tarball, creates a GitHub release with the workflow token and publishes the archive to npm. A signed-in maintainer runs the separate ClawHub helper against the released tag. See [release instructions](../CONTRIBUTING.md#releases-and-npm-publish).
 
 ### CI workflows (`ci.yml`, `docs-sync.yml`)
 
