@@ -17,8 +17,10 @@ ROOT = Path(__file__).resolve().parents[2]
 PLUGIN_DIR = ROOT / "hermes-plugin"
 
 # Files the installable package may hold. Hermes installs and scans only this
-# folder, so docs, tests and detector sources must stay outside it.
+# folder, so other docs, tests and detector sources must stay outside it. The
+# README is here because the Hermes marketplace reads it from this folder.
 ALLOWED_FILES = {
+    "README.md",
     "plugin.yaml",
     "__init__.py",
     "runner.py",
